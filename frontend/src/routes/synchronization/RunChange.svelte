@@ -8,7 +8,7 @@ import { Button, Chip, type ChipTone, Notice } from "@trakkin/svelte";
 import { formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
 import { untrack } from "svelte";
 import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "#/lib/api/generated/client.ts";
-import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import type { LibraryDirectoryEntry } from "#/lib/api/library-directory.ts";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
 import { libraryName } from "#/lib/presentation/connections.ts";
 import { catalogHref } from "#/lib/presentation/links.ts";
@@ -18,7 +18,7 @@ import WriteEvidence from "#/routes/synchronization/WriteEvidence.svelte";
 
 type Props = {
   write: WriteDetail;
-  libraries: Map<string, SourceDirectoryEntry>;
+  libraries: Map<string, LibraryDirectoryEntry>;
   busy: boolean;
   showRoute: boolean;
   nested: boolean;
@@ -43,7 +43,7 @@ let confirming = $state(false);
 const document = $derived(write.document);
 const destination = $derived(libraries.get(document.destination));
 const sources = $derived([
-  ...new Set(document.contributors.map(({ source }) => libraries.get(source)?.source.displayName).filter(Boolean)),
+  ...new Set(document.contributors.map(({ source }) => libraries.get(source)?.library.displayName).filter(Boolean)),
 ]);
 const title = $derived(document.title || document.itemKey);
 const removing = $derived(document.operation === "remove");

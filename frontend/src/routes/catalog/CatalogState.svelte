@@ -1,13 +1,24 @@
 <script lang="ts">
 import ListChecks from "@lucide/svelte/icons/list-checks";
-import Lock from "@lucide/svelte/icons/lock";
+import LockIcon from "@lucide/svelte/icons/lock";
 import Pencil from "@lucide/svelte/icons/pencil";
 import Unlock from "@lucide/svelte/icons/unlock";
 import { Button, IconButton, Notice, Panel, SectionHeading, Select, Textarea, TextInput } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import * as Api from "#/lib/api/generated/client.ts";
+import {
+  editItem,
+  getProfile,
+  getRun,
+  listItemLocks,
+  Status,
+  unlockField,
+  type Item,
+  type Lock,
+  type Profile,
+  type Protection,
+} from "#/lib/api/generated/client.ts";
 import { pollTask } from "#/lib/api/polling.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import SaveActions from "#/lib/components/SaveActions.svelte";
@@ -15,15 +26,15 @@ import { runHref } from "#/lib/presentation/links.ts";
 import { fieldKey, fieldLabel, valueLabel, lockOptions, isActive } from "#/lib/presentation/synchronization.ts";
 import { editText, editValue, stateRows, type StateRow } from "#/routes/catalog/state.ts";
 
-type Props = { sourceId: string; inspection: Api.Item; onchanged: () => Promise<void> };
+type Props = { libraryId: string; inspection: Item; onchanged: () => Promise<void> };
 
-let { sourceId, inspection, onchanged }: Props = $props();
+let { libraryId, inspection, onchanged }: Props = $props();
 
-let profile = $state.raw<Api.Profile>();
-let locks = $state.raw<Api.Lock[]>([]);
+let profile = $state.raw<Profile>();
+let locks = $state.raw<Lock[]>([]);
 let editing = $state.raw<StateRow>();
 let input = $state("");
-let lock = $state<Api.Protection>("until_sources_change");
+let lock = $state<Protection>("until_sources_change");
 let accessError = $state("");
 let error = $state("");
 let busy = $state(false);
@@ -34,7 +45,7 @@ let revision = $state(0);
 const key = $derived(utf8Hex(inspection.key));
 const rows = $derived(stateRows(inspection, profile, locks));
 const writable = $derived(inspection.state?.tracked && profile && profile.maximumWrites > 0);
-const statuses = Object.values(Api.Status).map((value) => ({ value, label: sentenceLabel(value) }));
+const statuses = Object.values(Status).map((value) => ({ value, label: sentenceLabel(value) }));
 
 $effect(() => {
   void revision;
@@ -47,7 +58,7 @@ async function loadAccess(signal: AbortSignal) {
   locks = [];
   accessError = "";
   try {
-    const loaded = await Promise.all([Api.profile(sourceId, { signal }), Api.itemLocks(sourceId, key, { signal })]);
+    const loaded = await Promise.all([getProfile(libraryId, { signal }), listItemLocks(libraryId, key, { signal })]);
     if (!signal.aborted) [profile, locks] = loaded;
   } catch (cause) {
     if (!signal.aborted)
@@ -70,12 +81,12 @@ async function save() {
   error = "";
   try {
     const fields = [{ field: editing.field, value: editValue(editing, input) }];
-    const initial = await Api.editItem(sourceId, key, { fields, lock: lock === "none" ? null : lock }, { signal });
+    const initial = await editItem(libraryId, key, { fields, lock: lock === "none" ? null : lock }, { signal });
     signal.throwIfAborted();
     submitted = initial.run.id;
     const { result } = await pollTask(
       { id: submitted, result: initial },
-      async (id, signal) => ({ id, result: await Api.run(id, { signal }) }),
+      async (id, signal) => ({ id, result: await getRun(id, { signal }) }),
       {
         signal,
         interval: 500,
@@ -109,7 +120,7 @@ async function release(row: StateRow) {
   busy = true;
   error = "";
   try {
-    await Api.removeLock(sourceId, key, row.field, { signal });
+    await unlockField(libraryId, key, row.field, { signal });
     if (!signal.aborted) locks = locks.filter((lock) => fieldKey(lock.value.field) !== row.id);
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't release the lock.");
@@ -202,7 +213,7 @@ async function release(row: StateRow) {
         </div>
         {#if row.lock}
           <p class="mt-2 flex items-center gap-2 text-meta text-text-muted">
-            <Lock
+            <LockIcon
               size={12}
               aria-hidden="true"
             />{sentenceLabel(row.lock.mode)}
@@ -267,7 +278,7 @@ async function release(row: StateRow) {
               disabled={busy}
               items={lockOptions}
               onValueChange={(value) => {
-                lock = value as Api.Protection;
+                lock = value as Protection;
               }}
             />
             <SaveActions

@@ -4,8 +4,8 @@ import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import ListChecks from "@lucide/svelte/icons/list-checks";
 import { Button, EmptyState, Panel } from "@trakkin/svelte";
 import { countLabel, formatTimestamp, joined } from "@trakkin/svelte/format";
-import { findings, type Finding, type Policy } from "#/lib/api/generated/client.ts";
-import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { listFindings, type Finding, type Policy } from "#/lib/api/generated/client.ts";
+import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { libraryName } from "#/lib/presentation/connections.ts";
 import { findingLabels } from "#/lib/presentation/synchronization.ts";
@@ -15,7 +15,7 @@ import FindingGroupDetails from "#/routes/synchronization/FindingGroupDetails.sv
 type Props = {
   runId?: string;
   revision?: number;
-  directory: SourceDirectory;
+  directory: LibraryDirectory;
   policies: Policy[];
   onopen?: (id: string) => void;
   onedit: (policy: Policy) => void;
@@ -32,7 +32,7 @@ $effect(() => {
   const id = runId;
   results.start(
     async (cursor, signal) => {
-      const { groups: items, nextCursor } = await findings({ runId: id, cursor }, { signal });
+      const { groups: items, nextCursor } = await listFindings({ runId: id, cursor }, { signal });
       return { items, nextCursor };
     },
     id ? undefined : () => (open ? undefined : 15_000),
@@ -64,10 +64,10 @@ $effect(() => {
               >
                 <span class="min-w-0">
                   <span class="block wrap-anywhere text-label font-semibold">{findingLabels[finding.kind]}</span>
-                  {#if finding.sourceId || !runId}
+                  {#if finding.libraryId || !runId}
                     <span class="mt-0.5 block wrap-anywhere text-meta text-text-muted">
                       {joined(
-                        finding.sourceId && libraryName(directory.byId.get(finding.sourceId)),
+                        finding.libraryId && libraryName(directory.byId.get(finding.libraryId)),
                         !runId && finding.runName,
                         !runId && formatTimestamp(finding.createdAt),
                       )}

@@ -13,7 +13,7 @@ export function policy(overrides: Partial<Policy> = {}): Policy {
       enabled: true,
       name: "Library merge",
       review: true,
-      request: { sources: [libraryId], destinations: [destinationId], progressCounting: "contiguous" },
+      route: { sources: [libraryId], destinations: [destinationId], progressCounting: "contiguous" },
     },
     ...overrides,
   };

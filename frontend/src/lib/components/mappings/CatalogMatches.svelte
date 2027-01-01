@@ -37,11 +37,11 @@ let { items }: Props = $props();
     <SectionHeading level={4}>In catalog</SectionHeading>
     <div class="grid gap-2 @2xl:grid-cols-2">
       {#each items as item (item.reference)}
-        {const source = $derived(joined(...new Set([item.connectionName, item.sourceName])))}
+        {const source = $derived(joined(...new Set([item.connectionName, item.libraryName])))}
         <div class="min-w-0 rounded-control border border-border-subtle bg-white/2">
           <a
             class="interactive-row group flex items-center gap-2 rounded-control px-2 py-1.5"
-            href={catalogHref(item.connectionId, item.sourceId, item.itemKey)}
+            href={catalogHref(item.connectionId, item.libraryId, item.itemKey)}
           >
             {@render artwork(item)}
             <span class="grid min-w-0 gap-0.5">

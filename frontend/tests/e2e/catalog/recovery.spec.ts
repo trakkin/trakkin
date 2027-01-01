@@ -26,14 +26,17 @@ const version = {
 test("a library can be restored from a complete scan, but not from a partial one", async ({ page }) => {
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage([catalogEntry("Northstar", "movie/1")]),
-    "GET /sources/*/checkpoints": [
-      { id: "new", capturedAt: 23, complete: false, revision: 7, providerVersion: "2.0" },
-      { id: "old", capturedAt: 12, complete: true, revision: 2, providerVersion: "1.0", scanId: "scan" },
-    ],
+    "GET /libraries/*/items": catalogPage([catalogEntry("Northstar", "movie/1")]),
+    "GET /libraries/*/checkpoints": {
+      checkpoints: [
+        { id: "new", capturedAt: 23, complete: false, revision: 7, providerVersion: "2.0" },
+        { id: "old", capturedAt: 12, complete: true, revision: 2, providerVersion: "1.0", scanId: "scan" },
+      ],
+      nextCursor: null,
+    },
     "POST /sync/recoveries": ({ body }) => {
       expect(body).toEqual({
-        target: { kind: "library", source: libraryId, checkpoint: "old" },
+        target: { kind: "library", libraryId, checkpoint: "old" },
         protection: "until_sources_change",
         includeRemovals: false,
       });
@@ -52,17 +55,17 @@ test("a library can be restored from a complete scan, but not from a partial one
 test("a removed entry is unlocked first and restores only the chosen fields", async ({ page }) => {
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage([]),
-    "GET /sources/*/checkpoints": [],
-    "GET /sources/*/versions": [{ ...version, validUntil: 8 }],
-    "GET /sources/*/items/*/locks": [{ value: { field: { kind: "tracking" } } }],
-    "DELETE /sources/*/items/*/locks": ({ body }) => {
+    "GET /libraries/*/items": catalogPage([]),
+    "GET /libraries/*/checkpoints": { checkpoints: [], nextCursor: null },
+    "GET /libraries/*/versions": { versions: [{ ...version, validUntil: 8 }], nextCursor: null },
+    "GET /libraries/*/items/*/locks": [{ value: { field: { kind: "tracking" } } }],
+    "DELETE /libraries/*/items/*/locks": ({ body }) => {
       expect(body).toEqual({ kind: "tracking" });
     },
     "POST /sync/recoveries": ({ body }) => {
       expect(body.target).toEqual({
         kind: "item",
-        source: libraryId,
+        libraryId,
         key: "movie/1",
         revision: 7,
         fields: [{ kind: "rating" }],
@@ -91,9 +94,9 @@ test("a removed entry is unlocked first and restores only the chosen fields", as
 
 test("a removed library keeps its saved entries readable", async ({ page }) => {
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [library({ availability: "removed" })] })],
-    "GET /sources/*/checkpoints": [],
-    "GET /sources/*/versions": [version],
+    "GET /connections": [connection({ libraries: [library({ availability: "removed" })] })],
+    "GET /libraries/*/checkpoints": { checkpoints: [], nextCursor: null },
+    "GET /libraries/*/versions": { versions: [version], nextCursor: null },
   });
   await page.goto("/catalog");
   await page.getByText("History for unavailable or unselected libraries").click();

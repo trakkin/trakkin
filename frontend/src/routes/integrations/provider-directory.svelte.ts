@@ -1,12 +1,7 @@
 import { onDestroy, onMount } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import {
-  listProviders,
-  listProviderSources,
-  type ProviderResponse as Provider,
-  type ProviderSourceResponse as ProviderSource,
-} from "#/lib/api/generated/client.ts";
+import { listProviders, listProviderSources, type Provider, type ProviderSource } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 
 export class ProviderDirectory {

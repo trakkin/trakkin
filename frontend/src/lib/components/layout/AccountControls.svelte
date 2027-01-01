@@ -3,7 +3,7 @@ import { resolve } from "$app/paths";
 import CircleUser from "@lucide/svelte/icons/circle-user";
 import { AccountMenu, AlertDialog } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { logout } from "#/lib/api/generated/client.ts";
+import { signOut } from "#/lib/api/generated/client.ts";
 import { currentUser, signedOut } from "#/lib/state/session.ts";
 
 type Props = { compact?: boolean };
@@ -14,12 +14,12 @@ let busy = $state(false);
 let error = $state("");
 const name = $derived($currentUser?.name ?? "");
 
-async function signOut() {
+async function endSession() {
   if (busy) return;
   busy = true;
   error = "";
   try {
-    await logout();
+    await signOut();
     signedOut();
     location.replace(resolve("activity"));
   } catch (cause) {
@@ -42,7 +42,7 @@ async function signOut() {
     {compact}
     avatar={compact ? avatar : undefined}
     disabled={busy}
-    onsignout={signOut}
+    onsignout={endSession}
   >
     {#if compact}<p class="px-2 py-1.5 text-meta wrap-anywhere text-text-muted">{name}</p>{/if}
   </AccountMenu>

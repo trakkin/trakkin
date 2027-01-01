@@ -12,7 +12,7 @@ const tracking = library({ id: destinationId, displayName: "Tracking library" })
 
 function policyReading(...sources: string[]): Policy {
   const { draft, ...saved } = policy();
-  return { ...saved, draft: { ...draft, request: { ...draft.request, sources } } };
+  return { ...saved, draft: { ...draft, route: { ...draft.route, sources } } };
 }
 
 test("a policy deletion asks first, keeps errors in the dialog and restores focus", async ({ page }) => {
@@ -49,9 +49,9 @@ test("a policy deletion asks first, keeps errors in the dialog and restores focu
 test("a new policy only syncs data that its route supports", async ({ page }) => {
   let saved: unknown;
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [main, tracking] })],
-    [`GET /sources/${libraryId}/profile`]: { ...completed, listEvents: true },
-    "GET /sources/*/profile": profile(
+    "GET /connections": [connection({ libraries: [main, tracking] })],
+    [`GET /libraries/${libraryId}/profile`]: { ...completed, listEvents: true },
+    "GET /libraries/*/profile": profile(
       [
         { field: { kind: "progress", axis: "episode" }, writable: true, clearable: false },
         { field: { kind: "status" }, writable: true, clearable: false },
@@ -100,12 +100,12 @@ test("a new policy only syncs data that its route supports", async ({ page }) =>
     .poll(() => saved)
     .toMatchObject({
       review: false,
-      request: {
+      route: {
         rules: { deriveStatus: false },
         sources: [libraryId],
         destinations: [destinationId],
         progressCounting: "highest",
-        selections: [{ data: "progress" }],
+        channels: [{ channel: "progress" }],
       },
     });
 });
@@ -113,8 +113,8 @@ test("a new policy only syncs data that its route supports", async ({ page }) =>
 test("the source order can be changed from the keyboard and decides conflicts", async ({ page }) => {
   let saved: unknown;
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [main, backup, tracking] })],
-    "GET /sources/*/profile": completed,
+    "GET /connections": [connection({ libraries: [main, backup, tracking] })],
+    "GET /libraries/*/profile": completed,
     "GET /sync/policies": [policyReading(libraryId, "backup")],
     "PUT /sync/policies/*": ({ body }) => {
       saved = body;
@@ -145,14 +145,14 @@ test("the source order can be changed from the keyboard and decides conflicts", 
     .toMatchObject({
       revision: 2,
       policy: {
-        request: { sources: ["backup", libraryId], selections: [{ data: "progress", resolver: "precedence" }] },
+        route: { sources: ["backup", libraryId], channels: [{ channel: "progress", resolver: "precedence" }] },
       },
     });
 });
 
 test("a library can be dragged before it is selected", { tag: "@mobile" }, async ({ page, isMobile }) => {
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [main, backup, archive, tracking] })],
+    "GET /connections": [connection({ libraries: [main, backup, archive, tracking] })],
     "GET /sync/policies": [policyReading("archive", libraryId)],
   });
   await page.goto("/synchronization");
@@ -198,9 +198,9 @@ test("a library can be dragged before it is selected", { tag: "@mobile" }, async
 test("the Save button stays in view while a long policy scrolls", { tag: "@mobile" }, async ({ page }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 550 });
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [main, backup, archive, tracking] })],
+    "GET /connections": [connection({ libraries: [main, backup, archive, tracking] })],
     "GET /sync/policies": [policyReading(libraryId, "backup")],
-    "GET /sources/*/profile": completed,
+    "GET /libraries/*/profile": completed,
   });
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Edit policy" }).click();
@@ -218,11 +218,11 @@ test("an automatic policy says which connection is only checked on request", asy
   await mockApi(page, {
     "GET /connections": [
       connection({ displayName: "Home server", checks }),
-      connection({ id: "followed", displayName: "Followed server", checks, sources: [backup] }),
-      connection({ id: "tracker", displayName: "Tracker", checks, sources: [tracking] }),
+      connection({ id: "followed", displayName: "Followed server", checks, libraries: [backup] }),
+      connection({ id: "tracker", displayName: "Tracker", checks, libraries: [tracking] }),
     ],
-    "GET /sources/backup/profile": { ...completed, follow: "asks for new plays every 45 seconds" },
-    "GET /sources/*/profile": completed,
+    "GET /libraries/backup/profile": { ...completed, follow: "asks for new plays every 45 seconds" },
+    "GET /libraries/*/profile": completed,
     "GET /sync/policies": [policyReading(libraryId, "backup")],
   });
   await page.goto("/synchronization");
@@ -245,12 +245,12 @@ test("a list connection removes entries only if mirroring is chosen", async ({ p
       },
     ]);
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [main, tracking] })],
-    [`GET /sources/${destinationId}/profile`]: list("custom:Weekend", "Weekend", true),
-    "GET /sources/*/profile": list("planned", "Planned", false),
+    "GET /connections": [connection({ libraries: [main, tracking] })],
+    [`GET /libraries/${destinationId}/profile`]: list("custom:Weekend", "Weekend", true),
+    "GET /libraries/*/profile": list("planned", "Planned", false),
     "GET /sync/policies": [policy()],
     "PUT /sync/policies/*": ({ body }) => {
-      saved = body.policy.request;
+      saved = body.policy.route;
       return policy();
     },
   });
@@ -274,7 +274,7 @@ test("a list connection removes entries only if mirroring is chosen", async ({ p
   await expect
     .poll(() => saved)
     .toMatchObject({
-      selections: [],
+      channels: [],
       memberships: [
         {
           source: libraryId,
@@ -290,8 +290,8 @@ test("a list connection removes entries only if mirroring is chosen", async ({ p
 test("a policy copy is saved as a new policy without automatic runs", async ({ page }) => {
   let saved: unknown;
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [main, tracking] })],
-    "GET /sources/*/profile": completed,
+    "GET /connections": [connection({ libraries: [main, tracking] })],
+    "GET /libraries/*/profile": completed,
     "GET /sync/policies": [policy()],
     "POST /sync/policies": ({ body }) => {
       saved = body;
@@ -307,7 +307,7 @@ test("a policy copy is saved as a new policy without automatic runs", async ({ p
     .toMatchObject({
       enabled: false,
       review: true,
-      request: { sources: [libraryId], destinations: [destinationId] },
+      route: { sources: [libraryId], destinations: [destinationId] },
     });
 });
 

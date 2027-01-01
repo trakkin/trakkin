@@ -11,18 +11,17 @@ import {
   LoadingState,
   MetadataGrid,
   NoResults,
-  Notice,
   SearchToolbar,
   Select,
   Table,
   UnavailableState,
 } from "@trakkin/svelte";
 import { formatTimestamp } from "@trakkin/svelte/format";
-import { getErrorMessage } from "#/lib/api/client.ts";
-import { auditHistory, type AuditEvent } from "#/lib/api/generated/client.ts";
-import { latestRequest } from "#/lib/api/latest-request.ts";
+import { listAuditEvents, type AuditEvent } from "#/lib/api/generated/client.ts";
 import { administration } from "#/lib/components/layout/navigation.ts";
 import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
+import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
+import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 
 const resources = [
   { value: "all", label: "All areas" },
@@ -36,51 +35,43 @@ const outcomes = [
   { value: "success", label: "Succeeded" },
   { value: "failed", label: "Failed" },
 ];
-const request = latestRequest();
+const audit = new PagedResults<AuditEvent, number>("Couldn't load audit history.");
+let revision = $state(0);
+let query = $state("");
 let search = $state("");
 let resource = $state("all");
 let outcome = $state("all");
-let entries = $state.raw<AuditEvent[]>([]);
 let selected = $state<AuditEvent>();
-let loading = $state(true);
-let more = $state(false);
-let error = $state("");
 const filters = $derived({
-  search: search.trim() || undefined,
+  search: query || undefined,
   resource: resource === "all" ? undefined : resource,
   failed: outcome === "all" ? undefined : outcome === "failed",
 });
 const filtered = $derived(!!filters.search || !!filters.resource || filters.failed !== undefined);
 
 $effect(() => {
-  const delay = filters.search ? 180 : 0;
-  const timer = setTimeout(() => void load(), delay);
-  return () => {
-    clearTimeout(timer);
-    request.cancel();
-  };
+  const value = search.trim();
+  if (!value) {
+    query = "";
+    return;
+  }
+  const timer = setTimeout(() => (query = value), 180);
+  return () => clearTimeout(timer);
 });
 
-async function load(before?: number) {
-  const signal = request.start();
-  loading = true;
-  error = "";
-  try {
-    const events = await auditHistory({ ...filters, before }, { signal });
-    if (signal.aborted) return;
-    entries = before ? [...entries, ...events] : events;
-    more = events.length === 100;
-  } catch (cause) {
-    if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load audit history.");
-  } finally {
-    if (!signal.aborted) loading = false;
-  }
-}
+$effect(() => {
+  void revision;
+  const current = filters;
+  audit.start(async (cursor, signal) => {
+    const { events, nextCursor } = await listAuditEvents({ ...current, cursor }, { signal });
+    return { items: events, nextCursor };
+  });
+});
 </script>
 
 <SectionFrame
   section={administration}
-  refresh={{ label: "Refresh audit history", loading: loading, onclick: () => void load() }}
+  refresh={{ label: "Refresh audit history", loading: audit.loading, onclick: () => revision++ }}
 >
   <SearchToolbar
     label="Audit filters"
@@ -103,15 +94,15 @@ async function load(before?: number) {
       />
     {/snippet}
   </SearchToolbar>
-  {#if !entries.length && error}
+  {#if !audit.items.length && audit.error}
     <UnavailableState
       title="Audit history unavailable"
-      description={error}
-      onretry={() => load()}
+      description={audit.error}
+      onretry={() => audit.load()}
     />
-  {:else if !entries.length && loading}
+  {:else if !audit.items.length && audit.loading}
     <LoadingState label="Loading audit history&hellip;" />
-  {:else if !entries.length && filtered}
+  {:else if !audit.items.length && filtered}
     <NoResults
       title="No matching actions"
       onclear={() => {
@@ -120,7 +111,7 @@ async function load(before?: number) {
         outcome = "all";
       }}
     />
-  {:else if !entries.length}
+  {:else if !audit.items.length}
     <EmptyState
       icon={ClipboardList}
       title="No changes recorded"
@@ -136,7 +127,7 @@ async function load(before?: number) {
           <th>By</th>
           <th>Time</th>
         {/snippet}
-        {#each entries as entry (entry.id)}
+        {#each audit.items as entry (entry.id)}
           {const failed = $derived(entry.status >= 400)}
           <tr>
             <td>
@@ -176,16 +167,11 @@ async function load(before?: number) {
           </tr>
         {/each}
       </Table>
-      {#if error}<Notice>{error}</Notice>{/if}
-      {#if more}
-        <Button
-          size="sm"
-          {loading}
-          onclick={() => load(entries.at(-1)?.id)}
-        >
-          Load older actions
-        </Button>
-      {/if}
+      <ResultsFooter
+        results={audit}
+        loadingLabel="Loading audit history&hellip;"
+        moreLabel="Load older actions"
+      />
     </div>
   {/if}
 </SectionFrame>

@@ -99,7 +99,7 @@ const changes = $derived.by(() => {
     {#if evidence.data.findings.length}
       <SectionHeading level={4}>Findings</SectionHeading>
       <ul class="list-disc space-y-1 pl-4 text-label text-text-secondary">
-        {#each evidence.data.findings as finding (`${finding.kind}:${finding.sourceId ?? ""}`)}
+        {#each evidence.data.findings as finding (`${finding.kind}:${finding.libraryId ?? ""}`)}
           <li>
             {findingLabels[finding.kind]}
             <span class="text-text-muted">&middot; {finding.count.toLocaleString()}</span>

@@ -14,9 +14,19 @@ test("an audit entry shows what changed and leads to the logs of its request", a
     newValue: "2y",
     requestId: "11111111-2222-4333-8444-555555555555",
   };
-  await mockApi(page, { "GET /admin/audit": ({ query }) => (query.get("search") === "Alex" ? [entry] : []) });
+  await mockApi(page, {
+    "GET /admin/audit": ({ query }) => {
+      if (query.get("search") !== "Alex") return { events: [], nextCursor: null };
+      if (!query.has("cursor")) {
+        return { events: [{ ...entry, id: 47, action: "Signed in" }], nextCursor: 44 };
+      }
+      expect(query.get("cursor")).toBe("44");
+      return { events: [entry], nextCursor: null };
+    },
+  });
   await page.goto("/admin/audit");
   await page.getByLabel("Search audit history").fill("Alex");
+  await page.getByRole("button", { name: "Load older actions" }).click();
   await page.getByRole("button", { name: entry.action }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("24h");

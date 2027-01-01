@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Field, FieldProfile, Profile } from "#/lib/api/generated/client.ts";
-import { dataSafeguards, dataSupport, indirectEffects, listOptions } from "#/lib/presentation/policy.ts";
+import { channelSafeguards, channelSupport, indirectEffects, listOptions } from "#/lib/presentation/policy.ts";
 
 const writable = (field: Field, clearable = false): FieldProfile => ({ field, clearable, writable: true });
 const fields = [
@@ -31,7 +31,7 @@ test("support counts only directional routes, never a counter as individual evid
     other: profile(fields[0]),
     offline: "unavailable" as const,
   };
-  const support = (sources: string[], targets: string[]) => dataSupport("progress", sources, targets, profiles);
+  const support = (sources: string[], targets: string[]) => channelSupport("progress", sources, targets, profiles);
   assert.equal(support(["flag"], ["other"]).availability, "available");
   assert.equal(support(["count"], ["target"]).availability, "unsupported");
   assert.equal(support(["flag"], ["target", "other"]).availability, "available");
@@ -46,8 +46,8 @@ test("support counts only directional routes, never a counter as individual evid
 test("scalar routes require the same field and history requires append support", () => {
   const left = profile(writable({ kind: "started" }));
   const right = profile(writable({ kind: "finished" }));
-  const availability = (data: "dates" | "history") =>
-    dataSupport(data, ["left"], ["right"], { left, right }).availability;
+  const availability = (channel: "dates" | "history") =>
+    channelSupport(channel, ["left"], ["right"], { left, right }).availability;
   assert.equal(availability("dates"), "unsupported");
   left.listEvents = right.writeEvents = true;
   assert.equal(availability("history"), "unsupported");
@@ -71,8 +71,8 @@ test("indirect effects include derived operations and deduplicate provider expla
   assert.deepEqual(indirectEffects(["progress", "history"], {}, target), { fields: [], descriptions: [] });
 });
 
-test("each shared write rule has one control on an applicable data card", () => {
-  const settings = dataSafeguards(["progress", "completions", "rating", "status", "dates", "history"], fields);
+test("each shared write rule has one control on an applicable channel card", () => {
+  const settings = channelSafeguards(["progress", "completions", "rating", "status", "dates", "history"], fields);
   assert.deepEqual(
     settings.progress?.map(({ rule }) => rule),
     ["removeCompletion", "deriveStatus"],
@@ -91,14 +91,14 @@ test("each shared write rule has one control on an applicable data card", () => 
   assert.equal(settings.history, undefined);
 });
 
-test("a shared rule moves to another data card when its own is deselected", () => {
-  const progressOnly = dataSafeguards(["progress"], [writable({ kind: "completed" }), writable({ kind: "status" })]);
+test("a shared rule moves to another channel card when its own is deselected", () => {
+  const progressOnly = channelSafeguards(["progress"], [writable({ kind: "completed" }), writable({ kind: "status" })]);
   assert.deepEqual(
     progressOnly.progress?.map(({ rule }) => rule),
     ["removeCompletion", "deriveStatus", "regressStatus"],
   );
 
-  const settings = dataSafeguards(["completions", "dates"], fields);
+  const settings = channelSafeguards(["completions", "dates"], fields);
   assert.equal(settings.completions?.[0]?.rule, "decreaseCompletions");
   assert.equal(settings.dates?.[0]?.rule, "clearValues");
   assert.equal(settings.progress, undefined);

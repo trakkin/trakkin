@@ -8,7 +8,7 @@ import FolderOpen from "@lucide/svelte/icons/folder-open";
 import Star from "@lucide/svelte/icons/star";
 import { Chip, IconButton, MediaArtwork } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
-import type { CatalogEntry } from "#/lib/api/catalog.ts";
+import type { CatalogEntry } from "#/lib/api/generated/client.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
 import type { CatalogRow } from "#/routes/catalog/listing.ts";
 import type { CatalogLayout } from "#/routes/catalog/page-layout.ts";

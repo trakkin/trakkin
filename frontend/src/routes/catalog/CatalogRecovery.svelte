@@ -5,19 +5,27 @@ import { formatTimestamp, joined } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import * as Api from "#/lib/api/generated/client.ts";
+import {
+  listCheckpoints,
+  listItemLocks,
+  listItemVersions,
+  unlockField,
+  type Checkpoint,
+  type Field,
+  type ItemVersion,
+} from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
 import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 
-type Props = { sourceId: string; itemKey?: string; available?: boolean };
+type Props = { libraryId: string; itemKey?: string; available?: boolean };
 
-let { sourceId, itemKey, available = true }: Props = $props();
+let { libraryId, itemKey, available = true }: Props = $props();
 
-const checkpoints = new PagedResults<Api.Checkpoint, string>("Couldn't load library checkpoints.");
-const versions = new PagedResults<Api.ItemVersion, string>("Couldn't load item history.");
+const checkpoints = new PagedResults<Checkpoint, string>("Couldn't load library checkpoints.");
+const versions = new PagedResults<ItemVersion, string>("Couldn't load item history.");
 let open = $state(false);
 let tab = $state("checkpoints");
 let search = $state("");
@@ -26,37 +34,33 @@ let locked = $state<boolean>();
 let unlocking = $state(false);
 let lockError = $state("");
 let lockScope = $state.raw<AbortSignal>();
-let selected = $state<Api.ItemVersion>();
-let checkpoint = $state<Api.Checkpoint>();
-const fields = new SvelteMap<string, Api.Field>();
+let selected = $state<ItemVersion>();
+let checkpoint = $state<Checkpoint>();
+const fields = new SvelteMap<string, Field>();
 const key = $derived(itemKey ?? removedKey);
 const showingCheckpoints = $derived(!key && tab === "checkpoints");
 const page = $derived(showingCheckpoints ? checkpoints : versions);
 
 $effect(() => {
   if (!open) return;
-  const source = sourceId;
+  const library = libraryId;
   const current = key;
   const query = search;
   selected = undefined;
   checkpoint = undefined;
   if (showingCheckpoints) {
     checkpoints.start(async (cursor, signal) => {
-      const items = await Api.checkpoints(source, { cursor }, { signal });
-      return { items, nextCursor: items.length === 25 ? items.at(-1)?.id : undefined };
+      const { checkpoints, nextCursor } = await listCheckpoints(library, { cursor }, { signal });
+      return { items: checkpoints, nextCursor };
     });
   } else {
     versions.start(async (cursor, signal) => {
-      const items = await Api.versions(
-        source,
-        current ? { key: current, before: cursor ? Number(cursor) : undefined } : { after: cursor, search: query },
+      const { versions, nextCursor } = await listItemVersions(
+        library,
+        current ? { key: current, cursor } : { cursor, search: query },
         { signal },
       );
-      const last = items.at(-1);
-      return {
-        items,
-        nextCursor: items.length === 25 && last ? (current ? String(last.revision) : last.item.key) : undefined,
-      };
+      return { items: versions, nextCursor };
     });
   }
 });
@@ -71,7 +75,7 @@ async function loadLock(key: string, signal: AbortSignal) {
   lockScope = signal;
   locked = undefined;
   try {
-    const locks = await Api.itemLocks(sourceId, utf8Hex(key), { signal });
+    const locks = await listItemLocks(libraryId, utf8Hex(key), { signal });
     if (!signal.aborted) locked = locks.some((lock) => lock.value.field.kind === "tracking");
   } catch (cause) {
     if (!signal.aborted) lockError = getErrorMessage(cause, "Couldn't check the entry lock.");
@@ -84,7 +88,7 @@ async function release() {
   unlocking = true;
   lockError = "";
   try {
-    await Api.removeLock(sourceId, utf8Hex(removedKey), { kind: "tracking" }, { signal });
+    await unlockField(libraryId, utf8Hex(removedKey), { kind: "tracking" }, { signal });
     if (!signal.aborted) locked = false;
   } catch (cause) {
     if (!signal.aborted) lockError = getErrorMessage(cause, "Couldn't release the entry lock.");
@@ -93,7 +97,7 @@ async function release() {
   }
 }
 
-function choose(version: Api.ItemVersion) {
+function choose(version: ItemVersion) {
   selected = version;
   fields.clear();
   for (const { field } of version.item.state?.fields ?? []) fields.set(fieldKey(field), field);
@@ -192,7 +196,7 @@ function close() {
             {#if checkpoint?.id === point.id}
               <RecoveryAction
                 disabled={!available}
-                target={{ kind: "library", source: sourceId, checkpoint: point.id }}
+                target={{ kind: "library", libraryId, checkpoint: point.id }}
               />
             {/if}
           </div>
@@ -267,7 +271,7 @@ function close() {
                   disabled={!available || locked !== false || !fields.size}
                   target={{
                     kind: "item",
-                    source: sourceId,
+                    libraryId,
                     key: item.key,
                     revision: version.revision,
                     fields: [...fields.values()],

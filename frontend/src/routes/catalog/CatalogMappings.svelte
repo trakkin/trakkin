@@ -8,9 +8,9 @@ import Waypoints from "@lucide/svelte/icons/waypoints";
 import { MappingOperator, relationLabel } from "@trakkin/mapping-editor";
 import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
 import { getAbortSignal } from "svelte";
-import { getItemIdentifiers } from "#/lib/api/catalog.ts";
+import { getCatalogIdentifiers } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { queryMappings, type Item, type ItemIdentifiers, type MappingResult } from "#/lib/api/generated/client.ts";
+import { listMappings, type Item, type ItemIdentifiers, type MappingResult } from "#/lib/api/generated/client.ts";
 import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
 import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
@@ -20,13 +20,13 @@ import { mappingHref } from "#/lib/presentation/links.ts";
 import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
-type Props = { item: Item; sourceId: string; sourceName: string };
+type Props = { item: Item; libraryId: string; libraryName: string };
 
 type Request = { endpoint: string; cursor?: string };
 
 type Cursor = { fingerprint: string; pending: Request[] };
 
-let { item, sourceId, sourceName }: Props = $props();
+let { item, libraryId, libraryName }: Props = $props();
 
 const batchSize = 10;
 const results = new PagedResults<MappingResult, Cursor>("Couldn't load mappings.");
@@ -37,7 +37,7 @@ let ordering = $state(false);
 const endpoints = $derived([
   ...new Set([...(identifiers?.own ?? []), ...(identifiers?.alternates ?? [])].map(({ root }) => root)),
 ]);
-const mappings = $derived([...new Map(results.items.map((mapping) => [mapping.claimId, mapping])).values()]);
+const mappings = $derived([...new Map(results.items.map((mapping) => [mapping.mappingId, mapping])).values()]);
 
 $effect(() => {
   void revision;
@@ -54,7 +54,7 @@ async function loadIdentifiers(signal: AbortSignal) {
   identifiers = undefined;
   error = "";
   try {
-    const result = await getItemIdentifiers(sourceId, item.key, signal);
+    const result = await getCatalogIdentifiers(libraryId, item.key, signal);
     if (!signal.aborted) identifiers = result;
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load identifiers.");
@@ -64,7 +64,7 @@ async function loadIdentifiers(signal: AbortSignal) {
 async function fetchBatch(pending: Request[], expectedFingerprint: string | undefined, signal: AbortSignal) {
   const batch = pending.slice(0, batchSize);
   const pages = await Promise.all(
-    batch.map((request) => queryMappings({ ...request, expectedFingerprint, limit: 30 }, { signal })),
+    batch.map((request) => listMappings({ ...request, expectedFingerprint, limit: 30 }, { signal })),
   );
   const fingerprint = expectedFingerprint ?? pages[0]?.fingerprint;
   if (pages.some((page) => page.fingerprint !== fingerprint)) {
@@ -137,8 +137,8 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
 </section>
 {#if ordering}
   <IdentifierPrecedence
-    {sourceId}
-    {sourceName}
+    {libraryId}
+    {libraryName}
     onsaved={() => revision++}
     onclose={() => (ordering = false)}
   />
@@ -176,7 +176,7 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
   </SectionHeading>
   {#if mappings.length}
     <ul class="divide-y divide-border-subtle">
-      {#each mappings as mapping (mapping.claimId)}
+      {#each mappings as mapping (mapping.mappingId)}
         <li class="py-3.5">
           <div class="flex items-center justify-between gap-2">
             <span class="inline-flex items-center gap-1.5 text-meta text-text-muted">
@@ -194,7 +194,7 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
             <div class="mt-2 empty:hidden">
               <CatalogMatches
                 items={mapping.catalogItems.filter(
-                  (match) => match.sourceId !== sourceId || match.itemKey !== item.key,
+                  (match) => match.libraryId !== libraryId || match.itemKey !== item.key,
                 )}
               />
             </div>

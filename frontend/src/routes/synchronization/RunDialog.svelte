@@ -3,14 +3,14 @@ import CalendarClock from "@lucide/svelte/icons/calendar-clock";
 import { Chip, Dialog, LoadingState } from "@trakkin/svelte";
 import { formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
 import type { Policy, RunDetail } from "#/lib/api/generated/client.ts";
-import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import { runTone, triggerLabel } from "#/lib/presentation/synchronization.ts";
 import RunDetails from "#/routes/synchronization/RunDetails.svelte";
 
 type Props = {
   detail?: RunDetail;
   loading: boolean;
-  directory: SourceDirectory;
+  directory: LibraryDirectory;
   policies: Policy[];
   onclose: () => void;
   onedit: (policy: Policy) => void;

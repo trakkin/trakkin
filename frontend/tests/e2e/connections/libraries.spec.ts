@@ -7,9 +7,9 @@ test("scanning a library leaves the others available and reports a failure", asy
   const requests: string[] = [];
   await mockApi(page, {
     "GET /connections": [
-      connection({ sources: [library(), library({ id: "second", displayName: "Second library" })] }),
+      connection({ libraries: [library(), library({ id: "second", displayName: "Second library" })] }),
     ],
-    "POST /sources/*/scans": async ({ params }) => {
+    "POST /libraries/*/scans": async ({ params }) => {
       requests.push(params[0]);
       await finished.promise;
       return scan({ status: "failed" });
@@ -35,21 +35,21 @@ test("only chosen libraries are scanned and the choice survives discovery", asyn
     library({ id: "movies", displayName: "Movies", included: false }),
   ];
   let failing = false;
-  const saves: { sourceIds: string[]; scan: boolean }[] = [];
+  const saves: { libraryIds: string[]; scan: boolean }[] = [];
   await mockApi(page, {
-    "GET /connections": () => [connection({ sources: libraries })],
-    "GET /connections/*/sources": () => libraries,
-    "PUT /connections/*/sources": ({ body: { sourceIds, scan } }) => {
-      if (failing) return apiError(503, "selection_failed", "Source selection could not be saved");
-      saves.push({ sourceIds, scan });
-      libraries = libraries.map((entry) => ({ ...entry, included: sourceIds.includes(entry.id) }));
+    "GET /connections": () => [connection({ libraries })],
+    "GET /connections/*/libraries": () => libraries,
+    "PUT /connections/*/libraries": ({ body: { libraryIds, scan } }) => {
+      if (failing) return apiError(503, "selection_failed", "Library selection could not be saved");
+      saves.push({ libraryIds, scan });
+      libraries = libraries.map((entry) => ({ ...entry, included: libraryIds.includes(entry.id) }));
       return libraries;
     },
-    "POST /connections/*/discovery": () => {
+    "POST /connections/*/discoveries": () => {
       libraries = [...libraries, library({ id: "shows", displayName: "Television", included: false })];
       return discovery();
     },
-    "GET /sources/*/scans/latest": scan(),
+    "GET /libraries/*/scans/latest": scan(),
   });
   await openConnection(page);
   const section = page.getByRole("region", { name: "Connection libraries" });
@@ -66,24 +66,24 @@ test("only chosen libraries are scanned and the choice survives discovery", asyn
   await section.getByRole("checkbox", { name: "Select all", exact: true }).click();
   failing = true;
   await save.click();
-  await expect(section.getByRole("alert")).toHaveText("Source selection could not be saved");
+  await expect(section.getByRole("alert")).toHaveText("Library selection could not be saved");
   failing = false;
   await save.click();
   await expect(section.getByText("Selection saved", { exact: true })).toBeVisible();
   expect(saves).toEqual([
-    { sourceIds: [libraryId], scan: true },
-    { sourceIds: [libraryId, "movies", "shows"], scan: false },
+    { libraryIds: [libraryId], scan: true },
+    { libraryIds: [libraryId, "movies", "shows"], scan: false },
   ]);
 });
 
 test("excluding a library asks first if it stops policies", async ({ page }) => {
   let included = true;
   await mockApi(page, {
-    "GET /connections": () => [connection({ sources: [library({ included })] })],
-    "PUT /connections/*/sources": ({ body }) => {
-      expect(body.sourceIds).toEqual([]);
+    "GET /connections": () => [connection({ libraries: [library({ included })] })],
+    "PUT /connections/*/libraries": ({ body }) => {
+      expect(body.libraryIds).toEqual([]);
       if (!body.confirmSynchronizationImpact)
-        return apiError(409, "source_selection_confirmation_required", "Affected policies: Anime progress.");
+        return apiError(409, "library_selection_confirmation_required", "Affected policies: Anime progress.");
       included = false;
       return [library({ included })];
     },
@@ -109,8 +109,8 @@ test("excluding a library asks first if it stops policies", async ({ page }) => 
 test("scanning all libraries names the one that couldn't be scanned", async ({ page }) => {
   await mockApi(page, {
     "GET /connections": [connection()],
-    "PUT /connections/*/sources": [library()],
-    "GET /sources/*/scans/latest": scan({ status: "failed", error: "Wait 60 seconds before the next request" }),
+    "PUT /connections/*/libraries": [library()],
+    "GET /libraries/*/scans/latest": scan({ status: "failed", error: "Wait 60 seconds before the next request" }),
   });
   await openConnection(page);
   const section = page.getByRole("region", { name: "Connection libraries" });
@@ -122,13 +122,13 @@ test("a running discovery can be cancelled after the page is opened again", asyn
   const cancelled = Promise.withResolvers<void>();
   let polling = false;
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [] })],
-    "GET /connections/*/discovery": async () => {
+    "GET /connections": [connection({ libraries: [] })],
+    "GET /connections/*/discoveries/latest": async () => {
       if (!polling) return discovery({ status: "running", terminal: false });
       await cancelled.promise;
       return discovery({ status: "cancelled" });
     },
-    "POST /connections/*/discovery/*/cancellation": () => {
+    "POST /connections/*/discoveries/*/cancel": () => {
       cancelled.resolve();
       return discovery({ status: "cancelled" });
     },

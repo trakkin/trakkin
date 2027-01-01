@@ -1,4 +1,4 @@
-import type { CatalogPage } from "#/lib/api/catalog.ts";
+import type { CatalogPage } from "#/lib/api/generated/client.ts";
 import { maxCatalogLimit } from "#/routes/catalog/page-layout.ts";
 
 export type CatalogWindow = CatalogPage & { start: number; limit: number };

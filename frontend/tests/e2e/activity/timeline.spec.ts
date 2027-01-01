@@ -13,8 +13,8 @@ function activity(overrides: Partial<Activity> = {}): Activity {
     status: "observed",
     title: "First light",
     occurredAt: Date.parse("2030-01-02T03:04:05Z"),
-    sourceId: libraryId,
-    sourceName: "Television",
+    libraryId,
+    libraryName: "Television",
     connectionId,
     connectionName: "Primary connection",
     itemKey: "episode/1",
@@ -32,7 +32,7 @@ function timeline(event: Activity, evidence: ActivityDetail["evidence"]) {
 }
 
 test("a day can be folded and a library change shows its values before and after", async ({ page }) => {
-  const portrait = `/api/v1/sources/${libraryId}/items/${utf8Hex("show")}/artwork/portrait`;
+  const portrait = `/api/v1/libraries/${libraryId}/items/${utf8Hex("show")}/artwork/portrait`;
   const progress = { kind: "progress" as const, axis: "position" };
   const counter = { field: "position", axis: "episode", reference: "local://1" };
   const event = activity({ artwork: { ...noArtwork, portrait } });
@@ -58,7 +58,7 @@ test("a day can be folded and a library change shows its values before and after
   await mockApi(page, {
     ...routes,
     "GET /activity": { events: [event, activity({ id: "second", title: "Second light" })], nextCursor: null },
-    "GET /sources/*/items/*/artwork/*": reply({
+    "GET /libraries/*/items/*/artwork/*": reply({
       contentType: "image/svg+xml",
       body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 30"><rect width="20" height="30"/></svg>',
     }),
@@ -184,12 +184,12 @@ test("an event opens its own catalog item, not the series it belongs to", async 
   await mockApi(page, {
     ...timeline(activity({ itemKey: entry.item.key }), null),
     "GET /connections": [connection()],
-    "GET /sources/*/items": ({ query }) => {
+    "GET /libraries/*/items": ({ query }) => {
       const filter = JSON.parse(query.get("filter") ?? "null");
       const exact = query.get("descendants") === "true" && filter?.filters[0].values[0] === entry.item.key;
       return catalogPage([exact ? entry : catalogEntry("Parent title", "show", true)]);
     },
-    [`GET /sources/*/items/${utf8Hex(entry.item.key)}`]: entry.item,
+    [`GET /libraries/*/items/${utf8Hex(entry.item.key)}`]: entry.item,
   });
   await page.goto("/activity");
   await page.getByRole("button", { name: "View activity: First light" }).click();

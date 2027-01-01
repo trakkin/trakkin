@@ -1,4 +1,4 @@
-import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
+import type { MappingSource } from "#/lib/api/generated/client.ts";
 import { apiError, mockApi, reply } from "#tests/support/api.ts";
 import { expect, test, type Page } from "#tests/support/app.ts";
 import { fingerprint, gitSource, localSource, sourceList, state } from "#tests/support/mappings.ts";
@@ -28,11 +28,11 @@ test("a Git source can be added, edited and removed, and local mappings exported
     return state([], revision);
   };
   await mockApi(page, {
-    "GET /mappings/sources": () => sourceList(sources, revision),
-    "GET /mappings/sources/local/export": reply({ contentType: "text/plain", body: "a://1 <=> b://1\n" }),
-    "POST /mappings/sources": ({ body }) => save(body, [localSource, gitSource(body)]),
-    "PUT /mappings/sources/mirror": ({ body }) => save(body, [localSource, gitSource(body)]),
-    "DELETE /mappings/sources/mirror": ({ body }) => save(body, [localSource]),
+    "GET /mapping-sources": () => sourceList(sources, revision),
+    "GET /mapping-sources/local/export": reply({ contentType: "text/plain", body: "a://1 <=> b://1\n" }),
+    "POST /mapping-sources": ({ body }) => save(body, [localSource, gitSource(body)]),
+    "PUT /mapping-sources/mirror": ({ body }) => save(body, [localSource, gitSource(body)]),
+    "DELETE /mapping-sources/mirror": ({ body }) => save(body, [localSource]),
   });
   await page.goto("/mappings/sources");
   await expect(page.getByRole("heading", { name: "No shared mapping sources" })).toBeVisible();
@@ -88,7 +88,7 @@ test("a Git source can be added, edited and removed, and local mappings exported
 test("filtered sources show their priority but can't be reordered", async ({ page }) => {
   const failing = gitSource({ displayName: "Community", branch: "weekly", lastError: "Update unavailable" });
   const paused = { ...failing, id: "paused", priority: 2, displayName: "Archive", enabled: false };
-  await mockApi(page, { "GET /mappings/sources": sourceList([localSource, failing, paused]) });
+  await mockApi(page, { "GET /mapping-sources": sourceList([localSource, failing, paused]) });
   await page.goto("/mappings/sources");
   const headings = rows(page).getByRole("heading");
   const handles = rows(page).getByRole("button", { name: /Reorder/ });
@@ -112,8 +112,8 @@ test("the order changes from the keyboard, is saved once and returns after a con
   let conflicting = false;
   const orders: string[][] = [];
   await mockApi(page, {
-    "GET /mappings/sources": () => sourceList(sources),
-    "PUT /mappings/sources/order": ({ body }) => {
+    "GET /mapping-sources": () => sourceList(sources),
+    "PUT /mapping-sources/order": ({ body }) => {
       expect(body.expectedFingerprint).toBe(fingerprint);
       orders.push(body.sourceIds);
       if (conflicting) return conflict;
@@ -152,8 +152,8 @@ test("a dragged source is saved once, when it is dropped", { tag: "@firefox" }, 
   let sources = [localSource, community, personal];
   const orders: string[][] = [];
   await mockApi(page, {
-    "GET /mappings/sources": () => sourceList(sources),
-    "PUT /mappings/sources/order": ({ body }) => {
+    "GET /mapping-sources": () => sourceList(sources),
+    "PUT /mapping-sources/order": ({ body }) => {
       orders.push(body.sourceIds);
       sources = body.sourceIds.map((id: string) => sources.find((source) => source.id === id)!);
       return state([]);
@@ -183,13 +183,13 @@ test("a dragged source is saved once, when it is dropped", { tag: "@firefox" }, 
 });
 
 test("a source's health updates by itself without touching an open draft", async ({ page }) => {
-  const now = "2030-01-02T03:04:05Z";
+  const now = Date.parse("2030-01-02T03:04:05Z");
   await page.clock.install({ time: new Date(now) });
-  let source = gitSource({ lastCheckedAt: now, lastSuccessfulCheckAt: now, nextCheckAt: "2030-01-02T04:04:05Z" });
-  const waiting = gitSource({ id: "waiting", displayName: "Waiting source", revision: null, cachedRecords: "0" });
+  let source = gitSource({ lastCheckedAt: now, lastSuccessfulCheckAt: now, nextCheckAt: now + 3_600_000 });
+  const waiting = gitSource({ id: "waiting", displayName: "Waiting source", revision: null, cachedRecords: 0 });
   await mockApi(page, {
-    "GET /mappings/sources": () => sourceList([localSource, source, waiting]),
-    "POST /mappings/sources/mirror/refresh": () => {
+    "GET /mapping-sources": () => sourceList([localSource, source, waiting]),
+    "POST /mapping-sources/mirror/refresh": () => {
       source = { ...source, nextCheckAt: now };
       return state([]);
     },
@@ -258,8 +258,8 @@ test("a new source that meets someone else's change keeps its draft and can be s
   let revision = fingerprint;
   const writes: unknown[] = [];
   await mockApi(page, {
-    "GET /mappings/sources": () => sourceList([localSource], revision),
-    "POST /mappings/sources": ({ body }) => {
+    "GET /mapping-sources": () => sourceList([localSource], revision),
+    "POST /mapping-sources": ({ body }) => {
       writes.push([body.expectedFingerprint, body.displayName]);
       if (writes.length > 1) return state([], revision);
       revision = "fresh";
@@ -294,13 +294,13 @@ for (const action of ["edit", "remove"] as const) {
       return conflict;
     };
     await mockApi(page, {
-      "GET /mappings/sources": async () => {
+      "GET /mapping-sources": async () => {
         if (++reads === 1) return sourceList([localSource, gitSource()]);
         await reloaded.promise;
         return sourceList([localSource, gitSource({ displayName: "Changed elsewhere" })], "fresh");
       },
-      "PUT /mappings/sources/mirror": write,
-      "DELETE /mappings/sources/mirror": write,
+      "PUT /mapping-sources/mirror": write,
+      "DELETE /mapping-sources/mirror": write,
     });
     await page.goto("/mappings/sources");
     await expect(rows(page)).toHaveCount(2);
@@ -327,12 +327,12 @@ test("a source switch returns after a failure and an older refresh can't undo it
   let reads = 0;
   let current = true;
   await mockApi(page, {
-    "GET /mappings/sources": async () => {
+    "GET /mapping-sources": async () => {
       const enabled = current;
       if (++reads === 2) await reloaded.promise;
       return sourceList([localSource, gitSource({ enabled })]);
     },
-    "POST /mappings/sources/mirror/enabled": async ({ body }) => {
+    "PUT /mapping-sources/mirror/enabled": async ({ body }) => {
       expect(body).toEqual({ enabled: false, expectedFingerprint: fingerprint });
       if (++writes === 1) return apiError(500, "internal_error", "Source change failed");
       await saved.promise;
@@ -361,11 +361,11 @@ test("a source switch returns after a failure and an older refresh can't undo it
 test("a failed reload never pairs old sources with a new revision", async ({ page }) => {
   let writes = 0;
   await mockApi(page, {
-    "GET /mappings/sources": () => {
+    "GET /mapping-sources": () => {
       if (writes === 1) return apiError(503, "internal_error", "Source list unavailable");
       return sourceList([localSource, gitSource({ enabled: !writes })], writes ? "fresh" : fingerprint);
     },
-    "POST /mappings/sources/mirror/enabled": ({ body }) => {
+    "PUT /mapping-sources/mirror/enabled": ({ body }) => {
       expect(body.expectedFingerprint).toBe(fingerprint);
       return ++writes === 1 ? state([], "fresh") : conflict;
     },

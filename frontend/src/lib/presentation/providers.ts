@@ -1,4 +1,4 @@
-import type { ProviderResponse, ProviderSourceResponse } from "#/lib/api/generated/client.ts";
+import type { Provider, ProviderSource } from "#/lib/api/generated/client.ts";
 
 export type ProviderChoice = {
   value: string;
@@ -11,11 +11,11 @@ export function publishedId(providerId: string): string {
   return providerId.slice(providerId.indexOf("/") + 1);
 }
 
-export function providerName(provider: Pick<ProviderResponse, "name" | "providerId">): string {
+export function providerName(provider: Pick<Provider, "name" | "providerId">): string {
   return provider.name?.trim() || publishedId(provider.providerId);
 }
 
-export function sourceLabel(source?: Pick<ProviderSourceResponse, "repositoryUrl">): string {
+export function sourceLabel(source?: Pick<ProviderSource, "repositoryUrl">): string {
   const repositoryUrl = source?.repositoryUrl;
   if (!repositoryUrl) return "Source unavailable";
   try {
@@ -27,8 +27,8 @@ export function sourceLabel(source?: Pick<ProviderSourceResponse, "repositoryUrl
 }
 
 export function providerChoices(
-  installed: readonly Pick<ProviderResponse, "providerId" | "name" | "version">[],
-  sources: readonly Pick<ProviderSourceResponse, "id" | "revokedAt" | "availableProviders">[],
+  installed: readonly Pick<Provider, "providerId" | "name" | "version">[],
+  sources: readonly Pick<ProviderSource, "id" | "revokedAt" | "availableProviders">[],
 ): ProviderChoice[] {
   const choices = new Map<string, ProviderChoice>();
   for (const provider of installed) {

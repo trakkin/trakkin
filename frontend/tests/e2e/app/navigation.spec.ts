@@ -12,15 +12,15 @@ test("pages and open forms follow browser history", { tag: ["@firefox", "@mobile
     await page.getByRole("link", { name: "Integrations", exact: true }).click();
   }
   await expect(page).toHaveURL(/\/integrations\/connections$/);
-  const composer = page.getByRole("region", { name: "New connection", exact: true });
+  const creation = page.getByRole("region", { name: "New connection", exact: true });
   const providers = page.getByRole("link", { name: "Providers", exact: true });
   await page.getByRole("button", { name: "New connection", exact: true }).first().click();
-  await expect(composer).toBeVisible();
+  await expect(creation).toBeVisible();
   await page.goBack();
-  await expect(composer).toBeHidden();
+  await expect(creation).toBeHidden();
   await page.goForward();
-  await expect(composer).toBeVisible();
-  await composer.getByRole("button", { name: "Close new connection", exact: true }).click();
+  await expect(creation).toBeVisible();
+  await creation.getByRole("button", { name: "Close new connection", exact: true }).click();
   await providers.click();
   await expect(page).toHaveURL(/\/integrations\/providers$/);
   await page.reload();

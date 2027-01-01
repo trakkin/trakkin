@@ -6,11 +6,7 @@ import ShieldAlert from "@lucide/svelte/icons/shield-alert";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { Chip, Disclosure, MediaArtwork, MetadataGrid, Notice, Panel } from "@trakkin/svelte";
 import { formatTimestamp, joined } from "@trakkin/svelte/format";
-import type {
-  ProviderReleaseInspectionResponse as ProviderReleaseInspection,
-  ProviderResponse,
-  ProviderSourceResponse,
-} from "#/lib/api/generated/client.ts";
+import type { Provider, ProviderReleaseInspection, ProviderSource } from "#/lib/api/generated/client.ts";
 import { iconImages } from "#/lib/presentation/artwork.ts";
 import { formatBytes } from "#/lib/presentation/format.ts";
 import { publishedId, providerName, sourceLabel } from "#/lib/presentation/providers.ts";
@@ -18,8 +14,8 @@ import ReleaseDigest from "#/routes/integrations/providers/ReleaseDigest.svelte"
 
 type Props = {
   inspection: ProviderReleaseInspection;
-  installed?: ProviderResponse;
-  source?: ProviderSourceResponse;
+  installed?: Provider;
+  source?: ProviderSource;
   current?: boolean;
 };
 
@@ -69,7 +65,7 @@ const details = $derived.by(() => {
 const incompatibility = $derived(
   inspection.compatibility === "compatible"
     ? undefined
-    : inspection.compatibility === "unsupportedPlatform"
+    : inspection.compatibility === "unsupported_platform"
       ? `No binary for ${inspection.platform}.`
       : `This release requires provider protocol ${inspection.protocol}.`,
 );

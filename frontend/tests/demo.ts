@@ -34,7 +34,7 @@ const url = `${endpoint}/corpus.git`;
 const policyName = "TV Tracker \u2192 Anime Tracker";
 const listPolicyName = "Watchlist to Weekend, with private notes";
 const request = globalThis.fetch;
-const signIn = await request(new URL(serverHref(api.getLoginUrl()), origin), {
+const signIn = await request(new URL(serverHref(api.getSignInUrl()), origin), {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ username: "demo", password: "trakkin-demo" }),
@@ -60,23 +60,23 @@ async function wait<T>(label: string, poll: () => Promise<T | undefined>) {
 }
 
 async function scan(id: string) {
-  const discovery = await api.startSourceDiscovery(id);
-  const sources = await waitForDiscovery(id, discovery, AbortSignal.timeout(300_000));
-  assert.equal(sources.length, 1);
-  const [source] = sources;
-  if (!source.included) await api.selectConnectionSources(id, { sourceIds: [source.id] });
-  const scan = await api.startScan(source.id);
+  const discovery = await api.startDiscovery(id);
+  const libraries = await waitForDiscovery(id, discovery, AbortSignal.timeout(300_000));
+  assert.equal(libraries.length, 1);
+  const [library] = libraries;
+  if (!library.included) await api.selectConnectionLibraries(id, { libraryIds: [library.id] });
+  const scan = await api.startScan(library.id);
   await wait("scan", async () => {
-    const latest = await api.latestScan(source.id);
+    const latest = await api.getLatestScan(library.id);
     if (!latest || latest.id !== scan.id || latest.status === "queued" || latest.status === "running") return;
     assert.equal(latest.status, "complete", latest.error ?? "Scan failed");
     return latest;
   });
-  return source.id;
+  return library.id;
 }
 
 async function seed() {
-  const mappings = await api.mappingSources();
+  const mappings = await api.listMappingSources();
   if (!mappings.sources.some((s) => s.url === url)) {
     await api.createMappingSource({
       url,
@@ -89,7 +89,7 @@ async function seed() {
   }
   const source =
     (await api.listProviderSources()).find((s) => s.repositoryUrl === repositoryUrl) ??
-    (await api.trustProviderSource({ repositoryUrl, trustExecution: true }));
+    (await api.createProviderSource({ repositoryUrl, trustExecution: true }));
   assert(!source.lastError, source.lastError ?? "Registry unavailable");
   const providers = await api.listProviders();
   const connections = await api.listConnections();
@@ -122,7 +122,7 @@ async function seed() {
   }
   await api.refreshProviderSource(source.id);
   await wait("mapping import", async () => {
-    const corpus = (await api.mappingSources()).sources.find((s) => s.url === url);
+    const corpus = (await api.listMappingSources()).sources.find((s) => s.url === url);
     assert(corpus && !corpus.lastError, corpus?.lastError ?? "Missing demo corpus");
     return corpus.revision ?? undefined;
   });
@@ -133,34 +133,34 @@ async function seed() {
     sources: [tv],
     destinations: [anime],
     rules: { createEntries: true, startRepeats: true },
-    selections: [
-      { data: "progress", resolver: "union" },
-      { data: "status", resolver: "precedence" },
-      { data: "completions", resolver: "maximum" },
+    channels: [
+      { channel: "progress", resolver: "union" },
+      { channel: "status", resolver: "precedence" },
+      { channel: "completions", resolver: "maximum" },
     ],
   });
   await prepareReview(listPolicyName, {
     sources: [tv],
     destinations: [anime],
-    selections: [{ data: "notes", resolver: "unanimous" }],
+    channels: [{ channel: "notes", resolver: "unanimous" }],
     memberships: [
       { source: tv, sourceList: "watchlist", destination: anime, destinationList: "weekend", mirror: true },
     ],
   });
 }
 
-async function prepareReview(name: string, request: api.PreviewRequest) {
+async function prepareReview(name: string, route: api.Route) {
   const policy =
-    (await api.policies()).find((p) => p.draft.name === name) ??
+    (await api.listPolicies()).find((p) => p.draft.name === name) ??
     (await api.createPolicy({
       name,
       enabled: false,
       review: true,
-      request,
+      route,
     }));
-  const { run } = await api.start(policy.id, { preview: false });
+  const { run } = await api.startRun(policy.id, { preview: false });
   const detail = await wait("planning", async () => {
-    const detail = await api.run(run.id);
+    const detail = await api.getRun(run.id);
     if (!["queued", "planning"].includes(detail.run.status)) return detail;
   });
   assert.equal(detail.run.status, "awaiting_review");
@@ -169,16 +169,16 @@ async function prepareReview(name: string, request: api.PreviewRequest) {
 }
 
 async function checkLists() {
-  const { runs } = await api.runs({ status: "awaiting_review" });
+  const { runs } = await api.listRuns({ status: "awaiting_review" });
   const run = runs.find((run) => run.name === listPolicyName);
   assert(run, "Missing list and note review");
-  const { impact } = await api.run(run.id);
+  const { impact } = await api.getRun(run.id);
   assert.equal(impact.pending, 3);
   assert.equal(impact.listRemovals, 1);
   assert.equal(impact.noteChanges, 2);
-  await api.review(run.id, { reviewToken: run.reviewToken, decision: { action: "approve" } });
+  await api.reviewRun(run.id, { reviewToken: run.reviewToken, decision: { action: "approve" } });
   const result = await wait("list and note changes", async () => {
-    const detail = await api.run(run.id);
+    const detail = await api.getRun(run.id);
     if (detail.run.status !== "applying") return detail;
   });
   assert.equal(result.run.status, "completed");
@@ -199,25 +199,25 @@ async function check() {
   if (empty) {
     assert.deepEqual(await api.listConnections(), []);
     assert.deepEqual(await api.listProviderSources(), []);
-    assert.deepEqual(await api.policies(), []);
-    assert(!(await api.mappingSources()).sources.some((s) => s.kind === "git"));
+    assert.deepEqual(await api.listPolicies(), []);
+    assert(!(await api.listMappingSources()).sources.some((s) => s.kind === "git"));
     console.log("Verified an empty demo without external sources");
     return;
   }
-  const audit = await api.auditHistory({ resource: "Providers" });
+  const audit = await api.listAuditEvents({ resource: "Providers" });
   for (const installed of await api.listProviders()) {
     const name = installed.name ?? installed.providerId;
     assert(
-      audit.some(({ target }) => target?.includes(name)),
+      audit.events.some(({ target }) => target?.includes(name)),
       `Missing installation history for ${name}`,
     );
   }
-  const policy = (await api.policies()).find((p) => p.draft.name === policyName);
+  const policy = (await api.listPolicies()).find((p) => p.draft.name === policyName);
   assert(policy, "Missing demo policy");
-  const { runs } = await api.runs({ policyId: policy.id, status: "awaiting_review" });
+  const { runs } = await api.listRuns({ policyId: policy.id, status: "awaiting_review" });
   assert.equal(runs.length, 1, "Expected one demo run awaiting review");
   const [run] = runs;
-  const [destination] = policy.draft.request.destinations;
+  const [destination] = policy.draft.route.destinations;
   const expected = new Map([["1", secondPart === null ? 15 : 12]]);
   if (secondPart !== null) expected.set(String(secondPart), 3);
   if (stale) expected.set("1", 3);
@@ -225,7 +225,7 @@ async function check() {
     const rows: api.WriteDetail[] = [];
     let cursor: string | undefined;
     do {
-      const page = await api.runWrites(run.id, { cursor });
+      const page = await api.listRunWrites(run.id, { cursor });
       rows.push(
         ...page.writes.filter((w) => w.document.destination === destination && expected.has(w.document.itemKey)),
       );
@@ -236,7 +236,7 @@ async function check() {
     return rows;
   };
   const writes = (await selected()).map((w) => w.id);
-  await api.review(run.id, { reviewToken: run.reviewToken, writes, decision: { action: "approve" } });
+  await api.reviewRun(run.id, { reviewToken: run.reviewToken, writes, decision: { action: "approve" } });
   const settled = await wait("native writes", async () => {
     const rows = await selected();
     if (rows.some((row) => ["queued", "dispatching", "reading_back"].includes(row.status))) return;
@@ -275,7 +275,7 @@ async function check() {
 if (action === "seed") await seed();
 else if (action === "check") await check();
 else if (action === "change") {
-  const state = await api.mappingSources();
+  const state = await api.listMappingSources();
   const corpus = state.sources.find((s) => s.url === url);
   assert(corpus);
   await api.refreshMappingSource(corpus.id, { expectedFingerprint: state.fingerprint });

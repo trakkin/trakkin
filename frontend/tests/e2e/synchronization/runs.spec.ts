@@ -66,14 +66,14 @@ test("a preview is applied only after its approval", { tag: ["@firefox", "@mobil
     run: { status: "previewed", writeCount: 9 },
     impact: { pending: 9, entries: 2, ratingChanges: 1, undated: 3 },
     mappingRevision: "example-revision",
-    request: { ...policy().draft.request, selections: [{ data: "progress", resolver: "union" }] },
+    route: { ...policy().draft.route, channels: [{ channel: "progress", resolver: "union" }] },
     nextWriteCursor: "next-writes",
     writes: [change],
   });
   let approved = false;
   await mockApi(page, {
     "GET /connections": [
-      connection({ sources: [library(), library({ id: destinationId, displayName: "Tracking library" })] }),
+      connection({ libraries: [library(), library({ id: destinationId, displayName: "Tracking library" })] }),
     ],
     "GET /sync/policies": [policy()],
     "POST /sync/policies/*/runs": ({ body }) => {
@@ -133,8 +133,8 @@ test("a preview is applied only after its approval", { tag: ["@firefox", "@mobil
 });
 
 test("a series loads its changes when opened and skips them one by one", async ({ page }) => {
-  const poster = `/api/v1/sources/${destinationId}/items/736572696573/artwork/portrait`;
-  const still = `/api/v1/sources/${destinationId}/items/3432/artwork/landscape`;
+  const poster = `/api/v1/libraries/${destinationId}/items/736572696573/artwork/portrait`;
+  const still = `/api/v1/libraries/${destinationId}/items/3432/artwork/landscape`;
   const document = { effects: ["rating" as const], fields: [{ field: { kind: "rating" as const }, value: null }] };
   let skipped = false;
   let reads = 0;
@@ -158,7 +158,7 @@ test("a series loads its changes when opened and skips them one by one", async (
     });
   };
   await mockApi(page, {
-    "GET /sources/*/items/*/artwork/*": reply({
+    "GET /libraries/*/items/*/artwork/*": reply({
       contentType: "image/svg+xml",
       body: '<svg xmlns="http://www.w3.org/2000/svg"/>',
     }),
@@ -207,7 +207,7 @@ test("a preview that meets an automatic run opens that run for review", async ({
     "POST /sync/policies/*/runs": () => {
       starts += 1;
       status = "awaiting_review";
-      return apiError(409, "synchronization_changed", "Run in progress");
+      return apiError(409, "sync_changed", "Run in progress");
     },
     "GET /sync/runs/*": () => runDetail({ run: { status, trigger: "source_change", writeCount: 1 } }),
     "POST /sync/runs/*/cancel": () => {

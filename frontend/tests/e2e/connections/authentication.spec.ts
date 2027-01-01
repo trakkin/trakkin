@@ -1,5 +1,5 @@
 import {
-  adapterField,
+  configurationField,
   authenticationId,
   completedSignIn,
   deletionImpact,
@@ -14,10 +14,10 @@ import { expect, test, type Page } from "#tests/support/app.ts";
 import { connection, connectionId, discovery, library, openConnection } from "#tests/support/connections.ts";
 
 const unconnected = {
-  "GET /connections": [connection({ sources: [] })],
-  "GET /connections/*/inspection": inspection({ authenticationMethods: [signInMethod] }),
+  "GET /connections": [connection({ libraries: [] })],
+  "GET /connections/*/inspect": inspection({ authenticationMethods: [signInMethod] }),
 };
-const code = adapterField("verification_code", "Verification code");
+const code = configurationField("verification_code", "Verification code");
 
 async function connect(page: Page) {
   await page.getByLabel("Account name").fill("Alex");
@@ -28,18 +28,18 @@ test("signing in discovers the account's libraries even if its settings can't be
   let discovered = false;
   let failed = false;
   await mockApi(page, {
-    "GET /connections": () => [connection({ sources: discovered ? [library()] : [] })],
-    "GET /connections/*/inspection": () => {
+    "GET /connections": () => [connection({ libraries: discovered ? [library()] : [] })],
+    "GET /connections/*/inspect": () => {
       if (discovered && !failed) {
         failed = true;
         return apiError(503, "provider_unavailable", "The provider did not respond in time. Try again.");
       }
-      return unconnected["GET /connections/*/inspection"];
+      return unconnected["GET /connections/*/inspect"];
     },
-    "GET /connections/*/sources": [library()],
+    "GET /connections/*/libraries": [library()],
     "POST /connections/*/authentications": promptedSignIn(code),
-    "POST /connections/*/authentications/*/continuation": completedSignIn(),
-    "POST /connections/*/discovery": () => {
+    "POST /connections/*/authentications/*/continue": completedSignIn(),
+    "POST /connections/*/discoveries": () => {
       discovered = true;
       return discovery();
     },
@@ -67,15 +67,15 @@ test("a changed configuration asks for a new sign-in, but a failed save doesn't"
   let saves = 0;
   await mockApi(page, {
     ...unconnected,
-    "GET /connections/*/inspection": () => ({
+    "GET /connections/*/inspect": () => ({
       ...savedConfiguration(saves > 2 ? "v2" : "v1"),
       authenticationMethods: [signInMethod],
     }),
     "PUT /connections/*/configuration": () =>
       ++saves === 2 ? apiError(503, "configuration_failed", "Configuration could not be saved") : connection(),
     "POST /connections/*/authentications": promptedSignIn(code),
-    "POST /connections/*/authentications/*/continuation": completedSignIn(),
-    "POST /connections/*/discovery": discovery(),
+    "POST /connections/*/authentications/*/continue": completedSignIn(),
+    "POST /connections/*/discoveries": discovery(),
   });
   await openConnection(page);
   const connected = page.getByText("Connected as Alex");
@@ -98,9 +98,9 @@ test("a changed configuration asks for a new sign-in, but a failed save doesn't"
 test("required configuration is completed and saved before a sign-in starts", async ({ page }) => {
   const writes: unknown[] = [];
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [] })],
-    "GET /connections/*/inspection": inspection({
-      fields: [adapterField("service_url", "Service URL")],
+    "GET /connections": [connection({ libraries: [] })],
+    "GET /connections/*/inspect": inspection({
+      fields: [configurationField("service_url", "Service URL")],
       authenticationMethods: [{ ...signInMethod, fields: [] }],
     }),
     "PUT /connections/*/configuration": ({ body }) => {
@@ -134,8 +134,8 @@ test("each connection keeps its own sign-in draft while it is collapsed", async 
   await mockApi(page, {
     ...unconnected,
     "GET /connections": [
-      connection({ sources: [] }),
-      connection({ id: "second", displayName: "Second account", sources: [] }),
+      connection({ libraries: [] }),
+      connection({ id: "second", displayName: "Second account", libraries: [] }),
     ],
     [`POST /connections/${connectionId}/authentications`]: promptedSignIn(code),
   });
@@ -172,20 +172,20 @@ test("a collapsed sign-in keeps polling until its connection is forgotten", asyn
   await mockApi(page, {
     ...unconnected,
     "POST /connections/*/authentications": signIn(),
-    "POST /connections/*/authentications/*/continuation": async () => {
+    "POST /connections/*/authentications/*/continue": async () => {
       polls += 1;
       await released.promise;
       return signIn();
     },
     "GET /connections/*/deletion-impact": deletionImpact,
-    "POST /connections/*/deletion": deletionImpact,
+    "DELETE /connections/*": deletionImpact,
   });
   await openConnection(page);
   await connect(page);
   const message = page.getByText("Complete authentication with the provider.");
   await expect(message).toBeVisible();
   await page.getByRole("button", { name: "Collapse Fixture account" }).first().click();
-  const aborted = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/continuation"));
+  const aborted = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/continue"));
   await page.clock.runFor(1_000);
   await expect.poll(() => polls).toBe(1);
   await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
@@ -208,7 +208,7 @@ test("a waiting sign-in resumes polling after a failed poll or cancellation", as
   await mockApi(page, {
     ...unconnected,
     "POST /connections/*/authentications": signIn(),
-    "POST /connections/*/authentications/*/continuation": async () => {
+    "POST /connections/*/authentications/*/continue": async () => {
       polls += 1;
       if (polls === 1) return apiError(503, "retry", "Continuation temporarily failed");
       if (polls > 2) return signIn({ status: "cancelled", prompt: null });
@@ -216,7 +216,7 @@ test("a waiting sign-in resumes polling after a failed poll or cancellation", as
       await released.promise;
       return signIn();
     },
-    "POST /connections/*/authentications/*/cancellation": apiError(503, "retry", "Cancellation temporarily failed"),
+    "POST /connections/*/authentications/*/cancel": apiError(503, "retry", "Cancellation temporarily failed"),
   });
   await openConnection(page);
   await connect(page);
@@ -236,7 +236,7 @@ test("an unavailable sign-in stops polling and can be started again", async ({ p
   await mockApi(page, {
     ...unconnected,
     "POST /connections/*/authentications": () => signIn(++starts === 1 ? {} : { id: "replacement" }),
-    "POST /connections/*/authentications/*/continuation": ({ params }) => {
+    "POST /connections/*/authentications/*/continue": ({ params }) => {
       polls.push(params[1]);
       if (params[1] === authenticationId)
         return apiError(409, "authentication_session_unavailable", "Authentication process unavailable");
@@ -260,20 +260,20 @@ test("an unavailable sign-in stops polling and can be started again", async ({ p
 test("approval, a profile choice and a secret finish before libraries are discovered", async ({ page }) => {
   const answers: unknown[] = [];
   let discoveries = 0;
-  const profile = adapterField("profile", "Profile", {
+  const profile = configurationField("profile", "Profile", {
     optionsOnly: true,
     options: ["Owner", "Alex"].map((name) => ({ displayName: name, value: { kind: "text", value: name } })),
   });
-  const pin = adapterField("pin", "Profile PIN", { secret: true });
+  const pin = configurationField("pin", "Profile PIN", { secret: true });
   const steps = [promptedSignIn(profile), promptedSignIn(pin), completedSignIn()];
   await mockApi(page, {
     ...unconnected,
     "POST /connections/*/authentications": signIn(),
-    "POST /connections/*/authentications/*/continuation": ({ body }) => {
+    "POST /connections/*/authentications/*/continue": ({ body }) => {
       answers.push(body.values);
       return steps[answers.length - 1];
     },
-    "POST /connections/*/discovery": () => {
+    "POST /connections/*/discoveries": () => {
       discoveries += 1;
       return discovery();
     },

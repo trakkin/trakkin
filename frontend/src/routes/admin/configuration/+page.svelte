@@ -7,7 +7,7 @@ import { LoadingState, PageSection, TextInput, UnavailableState } from "@trakkin
 import { onDestroy, onMount, tick } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
-  instanceSettings,
+  getInstanceSettings,
   updateInstanceSettings,
   type InstanceSettings,
   type SettingChange,
@@ -37,7 +37,7 @@ async function load() {
   busy = true;
   error = "";
   try {
-    const loaded = await instanceSettings({ signal });
+    const loaded = await getInstanceSettings({ signal });
     if (signal.aborted) return;
     settings = loaded;
     revision++;

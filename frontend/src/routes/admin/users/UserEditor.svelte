@@ -2,9 +2,9 @@
 import { Dialog } from "@trakkin/svelte";
 import {
   addPassword,
-  changePassword,
   createUser,
   resetPassword,
+  updatePassword,
   type Account,
   type Credentials,
 } from "#/lib/api/generated/client.ts";
@@ -31,7 +31,7 @@ async function save(input: Credentials, currentPassword: string) {
     await resetPassword(user.id, { password: input.password });
     message = `Password reset for ${user.name}.`;
   } else if (user.password) {
-    await changePassword({ currentPassword, password: input.password });
+    await updatePassword({ currentPassword, password: input.password });
     message = "Password changed.";
   } else {
     await addPassword(input);

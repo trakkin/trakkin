@@ -21,7 +21,7 @@ import { mappingSides, type MappingSide } from "#/lib/presentation/mappings.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
 type Props = {
-  claim: MappingResult;
+  mapping: MappingResult;
   sourceName: (id: string) => string;
   busy: boolean;
   onclose: () => void;
@@ -31,9 +31,9 @@ type Props = {
   navigation: Snippet;
 };
 
-let { claim, sourceName, busy, onclose, onedit, ondecision, onremove, navigation }: Props = $props();
+let { mapping, sourceName, busy, onclose, onedit, ondecision, onremove, navigation }: Props = $props();
 
-const upstream = $derived(claim.sources.some((source) => source !== "local"));
+const upstream = $derived(mapping.sources.some((source) => source !== "local"));
 </script>
 
 {#snippet entry({ reference, title, images, coverage, item }: MappingSide)}
@@ -57,10 +57,10 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
       {#if item}
         <a
           class="inline-flex max-w-full items-center gap-1 hover:text-accent"
-          href={catalogHref(item.connectionId, item.sourceId, item.itemKey)}
+          href={catalogHref(item.connectionId, item.libraryId, item.itemKey)}
         >
           <span class="truncate">
-            {joined(!item.direct && item.title, item.sourceName, item.connectionName)}
+            {joined(!item.direct && item.title, item.libraryName, item.connectionName)}
           </span>
           <ArrowUpRight
             size={12}
@@ -69,7 +69,7 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
           />
         </a>
         <div class="pt-1.5 empty:hidden">
-          {#await getCatalogItem(item.sourceId, item.itemKey, getAbortSignal()) then { metadata }}
+          {#await getCatalogItem(item.libraryId, item.itemKey, getAbortSignal()) then { metadata }}
             <CatalogMetadata {metadata} />
           {:catch}
             <p>Couldn't load item metadata.</p>
@@ -83,17 +83,17 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
 {/snippet}
 
 {#snippet actions()}
-  {#if claim.rejected || upstream}
+  {#if mapping.rejected || upstream}
     <Button
       variant="ghost"
       disabled={busy}
-      icon={claim.rejected ? Undo2 : Ban}
+      icon={mapping.rejected ? Undo2 : Ban}
       onclick={ondecision}
     >
-      {claim.rejected ? "Restore mapping" : "Exclude mapping"}
+      {mapping.rejected ? "Restore mapping" : "Exclude mapping"}
     </Button>
   {/if}
-  {#if !upstream || claim.sources.includes("local")}
+  {#if !upstream || mapping.sources.includes("local")}
     <Button
       variant="ghost"
       disabled={busy}
@@ -119,18 +119,18 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
   {onclose}
   footer={$currentUser?.admin ? actions : undefined}
 >
-  {#key claim.claimId}
+  {#key mapping.mappingId}
     <Panel class="overflow-hidden">
       <div class="flex items-center gap-2 border-b border-border-subtle bg-white/2 px-3 py-2">
         <MappingOperator
-          value={claim.form.operator}
+          value={mapping.form.operator}
           inline
         />
-        <strong class="grow text-label font-semibold">{relationLabel(claim.form.operator)}</strong>
-        <MappingStatus rejected={claim.rejected} />
+        <strong class="grow text-label font-semibold">{relationLabel(mapping.form.operator)}</strong>
+        <MappingStatus rejected={mapping.rejected} />
       </div>
       <div class="divide-y divide-border-subtle">
-        {#each mappingSides(claim) as side}
+        {#each mappingSides(mapping) as side}
           <div>
             {#each side as part (part.reference)}{@render entry(part)}{/each}
           </div>
@@ -145,10 +145,10 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
         Sources
       </SectionHeading>
       <ul class="divide-y divide-border-subtle text-label">
-        {#each claim.sources as id (id)}
+        {#each mapping.sources as id (id)}
           <li class="flex items-center justify-between gap-3 py-2">
             <span class="min-w-0 truncate">{sourceName(id)}</span>
-            {#if id === claim.selectedSource}<span class="shrink-0 text-meta text-success">In use</span>{/if}
+            {#if id === mapping.selectedSource}<span class="shrink-0 text-meta text-success">In use</span>{/if}
           </li>
         {/each}
       </ul>
@@ -161,12 +161,12 @@ const upstream = $derived(claim.sources.some((source) => source !== "local"));
         Mapping record
         {#snippet actions()}
           <CopyButton
-            value={claim.canonicalRecord}
+            value={mapping.canonicalRecord}
             label="Copy record"
           />
         {/snippet}
       </SectionHeading>
-      <pre class="code-block text-meta">{claim.canonicalRecord.trim()}</pre>
+      <pre class="code-block text-meta">{mapping.canonicalRecord.trim()}</pre>
     </section>
   {/key}
 </Inspector>

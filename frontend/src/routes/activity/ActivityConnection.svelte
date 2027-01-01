@@ -9,7 +9,7 @@ let { event, detailed = false }: Props = $props();
 
 let failed = $state<string>();
 const icon = $derived(event.providerIcon);
-const names = $derived([...new Set([event.connectionName, event.sourceName].filter(Boolean))]);
+const names = $derived([...new Set([event.connectionName, event.libraryName].filter(Boolean))]);
 </script>
 
 {#if names.length}

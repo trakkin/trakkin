@@ -10,7 +10,7 @@ async function openCatalog(page: Page) {
   const requests: { start: number; limit: number }[] = [];
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": ({ query }) => {
+    "GET /libraries/*/items": ({ query }) => {
       const limit = Number(query.get("limit"));
       const start = Number(query.get("cursor")?.replace("cursor-", "") ?? 0);
       requests.push({ start, limit });
@@ -21,7 +21,7 @@ async function openCatalog(page: Page) {
       });
       return { entries, nextCursor: `cursor-${start + limit}` };
     },
-    "GET /sources/*/items/*": ({ params }) => {
+    "GET /libraries/*/items/*": ({ params }) => {
       const key = Buffer.from(params[1], "hex").toString();
       return catalogEntry(`Title ${key}`, key).item;
     },
@@ -82,7 +82,7 @@ test("a page resized too late can't replace a newer search", async ({ page }) =>
   let initial = 0;
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": async ({ query }) => {
+    "GET /libraries/*/items": async ({ query }) => {
       if (query.get("search") === "sunrise") {
         expect(query.has("cursor")).toBe(false);
         return catalogPage([catalogEntry("Sunrise", "1")]);

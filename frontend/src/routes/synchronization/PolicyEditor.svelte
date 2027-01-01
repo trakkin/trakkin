@@ -6,26 +6,32 @@ import Workflow from "@lucide/svelte/icons/workflow";
 import { AlertDialog, Button, Field, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
 import { getAbortSignal, tick, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { profile, type PolicyDraft, type Resolver, type Selected, type Selection } from "#/lib/api/generated/client.ts";
+import {
+  getProfile,
+  type Channel,
+  type ChannelRule,
+  type PolicyDraft,
+  type Resolver,
+} from "#/lib/api/generated/client.ts";
 import { policy } from "#/lib/api/generated/policy.ts";
-import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
 import {
-  dataSafeguards,
-  dataSupport,
+  channels,
+  channelSafeguards,
+  channelSupport,
   indirectEffects,
-  type DataSupport,
-  type ProfileResults,
   resolvers,
-  selections,
+  type ChannelSupport,
+  type ProfileResults,
 } from "#/lib/presentation/policy.ts";
-import PolicyData from "#/routes/synchronization/PolicyData.svelte";
+import PolicyChannels from "#/routes/synchronization/PolicyChannels.svelte";
 import PolicyMemberships from "#/routes/synchronization/PolicyMemberships.svelte";
 import PolicyRoute from "#/routes/synchronization/PolicyRoute.svelte";
 import PolicyRunOptions from "#/routes/synchronization/PolicyRunOptions.svelte";
 
 type Props = {
-  directory: SourceDirectory;
+  directory: LibraryDirectory;
   initial?: PolicyDraft;
   editing: boolean;
   onsave: (value: PolicyDraft) => Promise<void>;
@@ -42,23 +48,23 @@ let draft = $state<PolicyDraft>(
         enabled: true,
         name: "",
         review: true,
-        request: {
+        route: {
           sources: [],
           destinations: [],
           progressCounting: policy.progressCounting,
-          selections: [...policy.selections],
+          channels: [...policy.channels],
         },
       },
     ),
   ),
 );
 const initialRoute = untrack(() => ({
-  sources: [...draft.request.sources],
-  destinations: [...draft.request.destinations],
+  sources: [...draft.route.sources],
+  destinations: [...draft.route.destinations],
 }));
 let reorderedSources = $state<string[]>();
-let rules = $state(untrack(() => ({ ...policy.rules, ...draft.request.rules })));
-let chosen = $state<Selected[]>(untrack(() => $state.snapshot(draft.request.selections) ?? [...policy.selections]));
+let rules = $state(untrack(() => ({ ...policy.rules, ...draft.route.rules })));
+let chosen = $state<ChannelRule[]>(untrack(() => $state.snapshot(draft.route.channels) ?? [...policy.channels]));
 let profiles = $state<ProfileResults>({});
 let revision = $state(0);
 let error = $state("");
@@ -66,41 +72,40 @@ let busy = $state(false);
 let discard = $state<() => void>();
 let attempted = $state(false);
 let form = $state<HTMLFormElement>();
-const libraryIds = $derived(directory.sources.map(({ source }) => source.id));
+const libraryIds = $derived(directory.libraries.map(({ library }) => library.id));
 const sourceOrder = $derived.by(() => {
-  const ids = [...new Set([...libraryIds, ...initialRoute.sources, ...draft.request.sources])];
+  const ids = [...new Set([...libraryIds, ...initialRoute.sources, ...draft.route.sources])];
   if (reorderedSources) return [...new Set([...reorderedSources, ...ids])];
   const prioritized = new Set(initialRoute.sources);
   let position = 0;
   return ids.map((id) => (prioritized.has(id) ? initialRoute.sources[position++] : id));
 });
 const destinationOrder = $derived([
-  ...new Set([...libraryIds, ...initialRoute.destinations, ...draft.request.destinations]),
+  ...new Set([...libraryIds, ...initialRoute.destinations, ...draft.route.destinations]),
 ]);
-const routeReady = $derived(draft.request.sources.length > 0 && draft.request.destinations.length > 0);
+const routeReady = $derived(draft.route.sources.length > 0 && draft.route.destinations.length > 0);
 const support = $derived(
   Object.fromEntries(
-    selections.map(({ kind }) => [
-      kind,
-      dataSupport(kind, draft.request.sources, draft.request.destinations, profiles),
-    ]),
-  ) as Record<Selection, DataSupport>,
+    channels.map(({ kind }) => [kind, channelSupport(kind, draft.route.sources, draft.route.destinations, profiles)]),
+  ) as Record<Channel, ChannelSupport>,
 );
-const selectedIds = $derived([...draft.request.sources, ...draft.request.destinations]);
+const selectedIds = $derived([...draft.route.sources, ...draft.route.destinations]);
 const checking = $derived(selectedIds.some((id) => profiles[id] === undefined));
 const unavailable = $derived(selectedIds.some((id) => profiles[id] === "unavailable"));
-const effective = $derived(chosen.filter(({ data }) => ["available", "unknown"].includes(support[data].availability)));
-const memberships = $derived(draft.request.memberships ?? []);
-const activeData = $derived(
-  chosen.filter(({ data }) => support[data].availability === "available").map(({ data }) => data),
+const effective = $derived(
+  chosen.filter(({ channel }) => ["available", "unknown"].includes(support[channel].availability)),
+);
+const memberships = $derived(draft.route.memberships ?? []);
+const activeChannels = $derived(
+  chosen.filter(({ channel }) => support[channel].availability === "available").map(({ channel }) => channel),
 );
 const destinations = $derived(
-  draft.request.destinations.flatMap((id) => {
+  draft.route.destinations.flatMap((id) => {
     const profile = profiles[id];
     if (!profile || profile === "unavailable") return [];
-    const data = [...activeData];
-    if (memberships.some((route) => route.destination === id)) data.push("membership");
-    return [{ id, profile, data }];
+    const channels = [...activeChannels];
+    if (memberships.some((route) => route.destination === id)) channels.push("membership");
+    return [{ id, profile, channels }];
   }),
 );
 const writableFields = $derived(
@@ -109,16 +114,16 @@ const writableFields = $derived(
   ),
 );
 const countable = $derived(writableFields.some(({ field }) => field.kind === "progress"));
-const safeguards = $derived(dataSafeguards(activeData, writableFields));
+const safeguards = $derived(channelSafeguards(activeChannels, writableFields));
 const canCreate = $derived(
   destinations.some(
-    ({ data, profile }) =>
-      data.some((kind) => kind !== "notes") && profile.capabilityProfiles.some(({ creatable }) => creatable),
+    ({ channels, profile }) =>
+      channels.some((kind) => kind !== "notes") && profile.capabilityProfiles.some(({ creatable }) => creatable),
   ),
 );
 const warnings = $derived(
-  destinations.flatMap(({ id, profile, data }) => {
-    const { fields, descriptions } = indirectEffects(data, rules, profile);
+  destinations.flatMap(({ id, profile, channels }) => {
+    const { fields, descriptions } = indirectEffects(channels, rules, profile);
     const name = libraryName(directory.byId.get(id));
     return fields.length ? [{ id, name, fields, descriptions }] : [];
   }),
@@ -130,18 +135,18 @@ const routeName = $derived.by(() => {
       .map((entry) => libraryName(entry))
       .join(", ");
   if (!routeReady) return "";
-  const sources = sourceOrder.filter((id) => draft.request.sources.includes(id));
-  return `${names(sources)} \u2192 ${names(draft.request.destinations)}`.slice(0, 160);
+  const sources = sourceOrder.filter((id) => draft.route.sources.includes(id));
+  return `${names(sources)} \u2192 ${names(draft.route.destinations)}`.slice(0, 160);
 });
-const sourceMissing = $derived(attempted && !draft.request.sources.length);
-const destinationMissing = $derived(attempted && !draft.request.destinations.length);
-const dataMissing = $derived(attempted && routeReady && !checking && !effective.length && !memberships.length);
+const sourceMissing = $derived(attempted && !draft.route.sources.length);
+const destinationMissing = $derived(attempted && !draft.route.destinations.length);
+const channelsMissing = $derived(attempted && routeReady && !checking && !effective.length && !memberships.length);
 const unchecked = $derived([
   ...new Set(
-    directory.sources
-      .filter(({ connection: { checks }, source }) => {
-        if (checks.timer || !draft.request.sources.includes(source.id)) return false;
-        const profile = profiles[source.id];
+    directory.libraries
+      .filter(({ connection: { checks }, library }) => {
+        if (checks.timer || !draft.route.sources.includes(library.id)) return false;
+        const profile = profiles[library.id];
         return !checks.follow || !profile || profile === "unavailable" || !profile.follow;
       })
       .map(({ connection }) => connection.displayName),
@@ -180,7 +185,7 @@ beforeNavigate((navigation) => {
 
 async function loadProfile(id: string, signal: AbortSignal) {
   try {
-    const result = await profile(id, { signal });
+    const result = await getProfile(id, { signal });
     if (!signal.aborted) profiles[id] = result;
   } catch {
     if (!signal.aborted) profiles[id] = "unavailable";
@@ -188,8 +193,8 @@ async function loadProfile(id: string, signal: AbortSignal) {
 }
 
 function snapshot() {
-  const sources = sourceOrder.filter((id) => draft.request.sources.includes(id));
-  return JSON.stringify({ ...draft, request: { ...draft.request, sources, memberships, rules, selections: chosen } });
+  const sources = sourceOrder.filter((id) => draft.route.sources.includes(id));
+  return JSON.stringify({ ...draft, route: { ...draft.route, sources, memberships, rules, channels: chosen } });
 }
 
 export function cancel() {
@@ -204,25 +209,25 @@ function retry() {
 }
 
 function toggle(role: "sources" | "destinations", id: string) {
-  const values = draft.request[role];
-  const opposite = role === "sources" ? draft.request.destinations : draft.request.sources;
+  const values = draft.route[role];
+  const opposite = role === "sources" ? draft.route.destinations : draft.route.sources;
   if (opposite.includes(id)) return;
   if (values.includes(id)) {
-    draft.request[role] = values.filter((value) => value !== id);
-    draft.request.memberships = memberships.filter((route) => route.source !== id && route.destination !== id);
-  } else draft.request[role] = [...values, id];
+    draft.route[role] = values.filter((value) => value !== id);
+    draft.route.memberships = memberships.filter((route) => route.source !== id && route.destination !== id);
+  } else draft.route[role] = [...values, id];
 }
 
-function select(data: Selection) {
-  if (support[data].availability !== "available") return;
-  chosen = chosen.some((value) => value.data === data)
-    ? chosen.filter((value) => value.data !== data)
-    : [...chosen, { data, resolver: resolvers[data][0] }];
+function select(channel: Channel) {
+  if (support[channel].availability !== "available") return;
+  chosen = chosen.some((value) => value.channel === channel)
+    ? chosen.filter((value) => value.channel !== channel)
+    : [...chosen, { channel, resolver: resolvers[channel][0] }];
 }
 
-function resolve(data: Selection, resolver: Resolver) {
-  const selected = chosen.find((value) => value.data === data);
-  if (selected && resolvers[data].includes(resolver)) selected.resolver = resolver;
+function resolve(channel: Channel, resolver: Resolver) {
+  const selected = chosen.find((value) => value.channel === channel);
+  if (selected && resolvers[channel].includes(resolver)) selected.resolver = resolver;
 }
 
 async function focusInvalid() {
@@ -234,7 +239,7 @@ async function save() {
   if (busy) return;
   attempted = true;
   error = "";
-  if (sourceMissing || destinationMissing || dataMissing) {
+  if (sourceMissing || destinationMissing || channelsMissing) {
     await focusInvalid();
     return;
   }
@@ -242,15 +247,15 @@ async function save() {
   const snapshot = $state.snapshot(draft);
   busy = true;
   try {
-    const selectedSources = new Set(snapshot.request.sources);
+    const selectedSources = new Set(snapshot.route.sources);
     await onsave({
       ...snapshot,
       name: snapshot.name.trim() || routeName,
-      request: {
-        ...snapshot.request,
+      route: {
+        ...snapshot.route,
         sources: sourceOrder.filter((id) => selectedSources.has(id)),
         rules: $state.snapshot(rules),
-        selections: $state.snapshot(effective),
+        channels: $state.snapshot(effective),
       },
     });
   } catch (cause) {
@@ -285,8 +290,8 @@ async function save() {
         {directory}
         {sourceOrder}
         {destinationOrder}
-        sources={draft.request.sources}
-        destinations={draft.request.destinations}
+        sources={draft.route.sources}
+        destinations={draft.route.destinations}
         bind:reviewRemovals={rules.reviewRemovals}
         bind:createEntries={rules.createEntries}
         {canCreate}
@@ -298,8 +303,8 @@ async function save() {
     </section>
     <section
       aria-labelledby={`${id}-data-heading`}
-      data-invalid={dataMissing}
-      aria-describedby={dataMissing ? `${id}-data-required` : undefined}
+      data-invalid={channelsMissing}
+      aria-describedby={channelsMissing ? `${id}-data-required` : undefined}
       tabindex="-1"
       class="min-w-0 space-y-3 rounded-control outline-offset-4 data-[invalid=true]:outline data-[invalid=true]:outline-danger/60"
     >
@@ -309,7 +314,7 @@ async function save() {
       >
         Data
       </SectionHeading>
-      {#if dataMissing}
+      {#if channelsMissing}
         <p
           class="text-meta text-danger"
           id={`${id}-data-required`}
@@ -321,22 +326,22 @@ async function save() {
         <PolicyMemberships
           {directory}
           {profiles}
-          sources={draft.request.sources}
-          destinations={draft.request.destinations}
+          sources={draft.route.sources}
+          destinations={draft.route.destinations}
           review={draft.review}
           routes={memberships}
-          onroutes={(routes) => (draft.request.memberships = routes)}
+          onroutes={(routes) => (draft.route.memberships = routes)}
         />
-        <PolicyData
+        <PolicyChannels
           {chosen}
           {support}
           {countable}
           {safeguards}
           bind:rules
-          counting={draft.request.progressCounting ?? policy.progressCounting}
+          counting={draft.route.progressCounting ?? policy.progressCounting}
           onselect={select}
           onresolve={resolve}
-          oncount={(mode) => (draft.request.progressCounting = mode)}
+          oncount={(mode) => (draft.route.progressCounting = mode)}
         />
         {#if warnings.length}
           <Notice

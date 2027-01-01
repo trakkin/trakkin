@@ -2,9 +2,9 @@
 import FolderOpen from "@lucide/svelte/icons/folder-open";
 import { Button, CopyButton, LoadingState, MediaArtwork, Notice, Tabs } from "@trakkin/svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { type CatalogEntry, getCatalogItem } from "#/lib/api/catalog.ts";
+import { getCatalogItem } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type { Item } from "#/lib/api/generated/client.ts";
+import type { CatalogEntry, Item } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import CatalogMetadata from "#/lib/components/catalog/CatalogMetadata.svelte";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
@@ -17,13 +17,13 @@ import { trackingSummary } from "#/routes/catalog/state.ts";
 
 type Props = {
   entry: CatalogEntry;
-  sourceId: string;
-  sourceName: string;
+  libraryId: string;
+  libraryName: string;
   onchanged: (item: Item) => void;
   onbrowse: () => void;
 };
 
-let { entry, sourceId, sourceName, onchanged, onbrowse }: Props = $props();
+let { entry, libraryId, libraryName, onchanged, onbrowse }: Props = $props();
 
 const visited = new SvelteSet<string>();
 const request = latestRequest();
@@ -44,7 +44,7 @@ async function refresh(changed = false) {
   const signal = request.start();
   error = "";
   try {
-    const current = await getCatalogItem(sourceId, entry.item.key, signal);
+    const current = await getCatalogItem(libraryId, entry.item.key, signal);
     if (signal.aborted) return;
     item = current;
     if (changed) onchanged(current);
@@ -67,7 +67,7 @@ async function refresh(changed = false) {
   <div class="min-w-0 space-y-1.5">
     <p class="text-meta wrap-anywhere text-text-muted">Library</p>
     <p class="text-label font-medium wrap-anywhere">
-      {[sourceName, ...entry.ancestors.map(({ title }) => title)].join(" / ")}
+      {[libraryName, ...entry.ancestors.map(({ title }) => title)].join(" / ")}
     </p>
     {#if tracking.description}
       <p class="text-label wrap-anywhere text-text-secondary tabular-nums">{tracking.description}</p>
@@ -141,17 +141,17 @@ async function refresh(changed = false) {
           />
         {:else if !error}
           <CatalogState
-            {sourceId}
+            {libraryId}
             inspection={item}
             onchanged={() => refresh(true)}
           />
         {/if}
         <CatalogRecovery
-          {sourceId}
+          {libraryId}
           itemKey={entry.item.key}
         />
         <CatalogHistory
-          {sourceId}
+          {libraryId}
           item={entry.item}
         />
       {/if}
@@ -162,8 +162,8 @@ async function refresh(changed = false) {
     >
       {#if visited.has("mappings")}
         <CatalogMappings
-          {sourceId}
-          {sourceName}
+          {libraryId}
+          {libraryName}
           item={entry.item}
         />
       {/if}

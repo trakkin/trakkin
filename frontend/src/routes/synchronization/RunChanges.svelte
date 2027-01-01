@@ -5,7 +5,7 @@ import { countLabel } from "@trakkin/svelte/format";
 import { onDestroy, untrack, type Snippet } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
-  runWrites,
+  listRunWrites,
   type RunDetail,
   type WriteDetail,
   type WriteGroup,
@@ -52,7 +52,7 @@ async function load(refresh = false) {
   error = "";
   try {
     while (cursor || (group && !loaded.length)) {
-      const page = await runWrites(
+      const page = await listRunWrites(
         detail.run.id,
         { cursor: cursor ?? undefined, destination: group?.destination, parent: group?.parent },
         { signal },

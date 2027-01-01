@@ -73,8 +73,8 @@ async function openFilters(page: Page, search = "") {
   const queries: URLSearchParams[] = [];
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items/filters": fields,
-    "GET /sources/*/items": ({ query }) => {
+    "GET /libraries/*/items/filters": fields,
+    "GET /libraries/*/items": ({ query }) => {
       queries.push(query);
       return catalogPage([catalogEntry("Sunrise", "1")]);
     },

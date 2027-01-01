@@ -2,16 +2,15 @@
 import { Button, Dialog, Disclosure, Field, Notice, Switch, TextInput } from "@trakkin/svelte";
 import { tick, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
-import type {
-  MappingSourceResponse as MappingSource,
-  SaveMappingSourceRequest as SaveMappingSourceInput,
-} from "#/lib/api/generated/client.ts";
+import type { MappingSource, SaveMappingSourceRequest } from "#/lib/api/generated/client.ts";
+import SourceChecks from "#/lib/components/SourceChecks.svelte";
+import { checkInterval, checkSchedule } from "#/lib/presentation/source-checks.ts";
 
 type Props = {
   open: boolean;
   source?: MappingSource;
   fingerprint: string;
-  onsave: (input: SaveMappingSourceInput, id?: string) => Promise<void>;
+  onsave: (input: SaveMappingSourceRequest, id?: string) => Promise<void>;
   onreload: () => Promise<string | undefined>;
   onrestorefocus: (event: Event) => void;
 };
@@ -21,8 +20,7 @@ let { open = $bindable(false), source, fingerprint, onsave, onreload, onrestoref
 let name = $state("");
 let url = $state("");
 let branch = $state("main");
-let automatic = $state(true);
-let intervalMinutes = $state<number>();
+let checks = $state(checkSchedule());
 let enabled = $state(true);
 let advanced = $state(false);
 let busy = $state(false);
@@ -39,8 +37,7 @@ $effect(() => {
     name = source?.displayName ?? "";
     url = source?.url ?? "";
     branch = source?.branch ?? "main";
-    automatic = !source || !!source.intervalMinutes;
-    intervalMinutes = source?.intervalMinutes ?? 360;
+    checks = checkSchedule(source);
     enabled = source?.enabled ?? true;
     advanced = !!source;
     busy = false;
@@ -77,7 +74,7 @@ async function save(event: SubmitEvent) {
     } else form.reportValidity();
     return;
   }
-  const interval = automatic ? intervalMinutes : null;
+  const interval = checkInterval(checks);
   if (!name.trim() || interval === undefined) return;
   busy = true;
   error = "";
@@ -192,30 +189,10 @@ async function save(event: SubmitEvent) {
                 bind:value={branch}
               />
             </Field>
-            <div class="flex items-center gap-2 text-label">
-              <Switch
-                id="source-checks"
-                disabled={busy}
-                bind:checked={automatic}
-              />
-              <label for="source-checks">Automatic update checks</label>
-            </div>
-            <Field
-              label="Check interval (minutes)"
-              for="source-interval"
-            >
-              <TextInput
-                class="w-full"
-                id="source-interval"
-                max={10080}
-                min={1}
-                required
-                disabled={busy || !automatic}
-                step={1}
-                type="number"
-                bind:value={intervalMinutes}
-              />
-            </Field>
+            <SourceChecks
+              bind:checks
+              disabled={busy}
+            />
           </div>
         </Disclosure>
         {#if error}<Notice>{error}</Notice>{/if}

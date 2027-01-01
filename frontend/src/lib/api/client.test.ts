@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiRequestError, generatedFetch, getErrorMessage } from "#/lib/api/client.ts";
 import {
+  deleteProvider,
   downloadLogs,
+  getLatestDiscovery,
   getProviderIcon,
-  getSourceDiscovery,
   inspectConnection,
-  removeProvider,
   streamLogs,
 } from "#/lib/api/generated/client.ts";
 import { serverHref, setServerRoot } from "#/lib/api/paths.ts";
@@ -14,7 +14,7 @@ import { clearSession, setSession } from "#/lib/state/session.ts";
 import { session } from "#tests/support/session.ts";
 
 test("server paths use the deployment root without rewriting external URLs", async (context) => {
-  const path = "/api/v1/mappings/sources/personal%2Fsource?search=a%26b";
+  const path = "/api/v1/mapping-sources/personal%2Fsource?search=a%26b";
   assert.equal(serverHref(path), path);
   setServerRoot("/preview/reader/");
   context.after(() => setServerRoot("/"));
@@ -30,12 +30,12 @@ test("server paths use the deployment root without rewriting external URLs", asy
 
 test("generated operations distinguish empty bodies and JSON null", async (context) => {
   context.mock.method(globalThis, "fetch", async () => Response.json(null));
-  assert.equal(await getSourceDiscovery("connection"), null);
-  await assert.rejects(removeProvider("provider"), { code: "unexpected_response" });
+  assert.equal(await getLatestDiscovery("connection"), null);
+  await assert.rejects(deleteProvider("provider"), { code: "unexpected_response" });
   context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }));
-  assert.equal(await removeProvider("provider"), undefined);
+  assert.equal(await deleteProvider("provider"), undefined);
   context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
-  assert.equal(await removeProvider("provider"), undefined);
+  assert.equal(await deleteProvider("provider"), undefined);
   await assert.rejects(inspectConnection("connection"), { code: "unexpected_response" });
 });
 
@@ -84,17 +84,17 @@ test("generated JSON operations reject malformed data and unrelated media types"
 });
 
 test("JSON requests use structured errors and non-JSON error fallbacks", async (context) => {
-  const problem = { path: "record", code: "invalid", message: "Invalid record" };
+  const problem = { path: "record", code: "invalid", message: "Invalid record." };
   context.mock.method(globalThis, "fetch", async () =>
-    Response.json({ code: "invalid_mapping", message: "Bad mapping", fieldProblems: [problem] }, { status: 422 }),
+    Response.json({ code: "invalid_mapping", message: "Bad mapping.", fieldProblems: [problem] }, { status: 422 }),
   );
   await assert.rejects(generatedFetch("/json"), (error: unknown) => {
     assert.ok(error instanceof ApiRequestError);
     assert.equal(error.status, 422);
     assert.equal(error.code, "invalid_mapping");
-    assert.equal(error.message, "Bad mapping");
+    assert.equal(error.message, "Bad mapping.");
     assert.deepEqual(error.fieldProblems, [problem]);
-    assert.equal(getErrorMessage(error, "Unavailable"), "Bad mapping: Invalid record");
+    assert.equal(getErrorMessage(error, "Unavailable"), "Bad mapping. Invalid record.");
     return true;
   });
   context.mock.method(globalThis, "fetch", async () => new Response("Unavailable", { status: 503 }));
@@ -102,7 +102,7 @@ test("JSON requests use structured errors and non-JSON error fallbacks", async (
     assert.ok(error instanceof ApiRequestError);
     assert.equal(error.status, 503);
     assert.equal(error.code, "unexpected_response");
-    assert.equal(error.message, "Request failed with status 503");
+    assert.match(error.message, /503/);
     assert.deepEqual(error.fieldProblems, []);
     return true;
   });
@@ -122,7 +122,7 @@ test("malformed structured errors use the status fallback", async (context) => {
     await assert.rejects(generatedFetch("/json"), (error: unknown) => {
       assert.ok(error instanceof ApiRequestError);
       assert.equal(error.code, "unexpected_response");
-      assert.equal(getErrorMessage(error, "Unavailable"), "Request failed with status 502");
+      assert.match(getErrorMessage(error, "Unavailable"), /502/);
       return true;
     });
   }

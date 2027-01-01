@@ -1,24 +1,22 @@
-import * as Api from "#/lib/api/generated/client.ts";
+import { getItem, getItemIdentifiers, getLatestScan, type Scan } from "#/lib/api/generated/client.ts";
 import { pollTask } from "#/lib/api/polling.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 
-export type { Entry as CatalogEntry, Page as CatalogPage } from "#/lib/api/generated/client.ts";
+export const getCatalogItem = (libraryId: string, key: string, signal?: AbortSignal) =>
+  getItem(libraryId, utf8Hex(key), { signal });
 
-export const getCatalogItem = (source: string, key: string, signal?: AbortSignal) =>
-  Api.getItem(source, utf8Hex(key), { signal });
+export const getCatalogIdentifiers = (libraryId: string, key: string, signal?: AbortSignal) =>
+  getItemIdentifiers(libraryId, utf8Hex(key), { signal });
 
-export const getItemIdentifiers = (source: string, key: string, signal?: AbortSignal) =>
-  Api.itemIdentifiers(source, utf8Hex(key), { signal });
-
-export function activeScan(scan?: Api.Scan | null): boolean {
+export function activeScan(scan?: Scan | null): boolean {
   return scan?.status === "queued" || scan?.status === "running";
 }
 
-export async function waitForScan(scan: Api.Scan, signal: AbortSignal, onprogress?: (value: Api.Scan) => void) {
+export async function waitForScan(scan: Scan, signal: AbortSignal, onprogress?: (value: Scan) => void) {
   return pollTask(
     scan,
     async () => {
-      const latest = await Api.latestScan(scan.sourceId, { signal });
+      const latest = await getLatestScan(scan.libraryId, { signal });
       if (!latest || latest.id !== scan.id) throw new Error("This scan is no longer current.");
       return latest;
     },
@@ -26,6 +24,6 @@ export async function waitForScan(scan: Api.Scan, signal: AbortSignal, onprogres
   );
 }
 
-export function requireCompletedScan(scan: Api.Scan) {
+export function requireCompletedScan(scan: Scan) {
   if (scan.status !== "complete" && scan.status !== "partial") throw new Error(scan.error || "The scan failed.");
 }

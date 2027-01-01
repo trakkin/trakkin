@@ -4,12 +4,12 @@ import ListPlus from "@lucide/svelte/icons/list-plus";
 import X from "@lucide/svelte/icons/x";
 import { Button, CheckboxField, IconButton, Notice, Panel, SectionHeading, Select } from "@trakkin/svelte";
 import type { MembershipRoute } from "#/lib/api/generated/client.ts";
-import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
 import { listOptions, type ProfileResults } from "#/lib/presentation/policy.ts";
 
 type Props = {
-  directory: SourceDirectory;
+  directory: LibraryDirectory;
   profiles: ProfileResults;
   sources: string[];
   destinations: string[];

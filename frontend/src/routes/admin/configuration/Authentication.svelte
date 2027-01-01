@@ -5,7 +5,7 @@ import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { LoadingState, Notice, PageSection, Switch, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { signInSettings, type SignInSettings } from "#/lib/api/generated/client.ts";
+import { getSignInSettings, type SignInSettings } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { session } from "#/lib/state/session.ts";
 import OpenIdConnect from "#/routes/admin/configuration/OpenIdConnect.svelte";
@@ -31,7 +31,7 @@ async function load() {
   const signal = request.start();
   error = "";
   try {
-    const loaded = await signInSettings({ signal });
+    const loaded = await getSignInSettings({ signal });
     if (!signal.aborted) methods = loaded;
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load sign-in methods.");

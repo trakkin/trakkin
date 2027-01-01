@@ -16,13 +16,14 @@ import {
 import { poll } from "@trakkin/svelte/polling";
 import { onDestroy, onMount, tick } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type {
-  Connection,
-  ConnectionDirectoryEntry,
-  ConnectionSource,
-  DiscoveryFailure,
-} from "#/lib/api/connections.ts";
-import { listConnections, renameConnection } from "#/lib/api/generated/client.ts";
+import type { DiscoveryFailure } from "#/lib/api/connections.ts";
+import {
+  listConnections,
+  renameConnection,
+  type Connection,
+  type ConnectionDirectoryEntry,
+  type ConnectionLibrary,
+} from "#/lib/api/generated/client.ts";
 import { integrations } from "#/lib/components/layout/navigation.ts";
 import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
 import NameDrawer from "#/lib/components/NameDrawer.svelte";
@@ -47,15 +48,15 @@ let statusFilter = $state("all");
 let expandedId = $state("");
 let renaming = $state<Connection>();
 let deleting = $state<Connection | null>(null);
-/** Increased by every local change, so that an answer from before it isn't shown. */
+// A refresh that started before a local change must not undo it.
 let revision = 0;
-const composerOpen = $derived(page.url.searchParams.get("create") === "1");
+const creationOpen = $derived(page.url.searchParams.get("create") === "1");
 const needle = $derived(search.trim().toLowerCase());
 const visibleEntries = $derived(
   entries.filter(
-    ({ displayName, providerId, providerName, status, sources }) =>
+    ({ displayName, providerId, providerName, status, libraries }) =>
       (statusFilter === "all" || status === statusFilter) &&
-      `${displayName} ${providerId} ${providerName ?? ""} ${sources.flatMap((source) => [source.accountDisplayName, source.displayName]).join(" ")}`
+      `${displayName} ${providerId} ${providerName ?? ""} ${libraries.flatMap((library) => [library.accountDisplayName, library.displayName]).join(" ")}`
         .toLowerCase()
         .includes(needle),
   ),
@@ -70,13 +71,13 @@ onMount(() => void reload(true));
 onDestroy(() => lifetime.abort());
 
 async function load(signal: AbortSignal, manual = false) {
-  if (!manual && !loading && (renaming || deleting || composerOpen)) return;
+  if (!manual && !loading && (renaming || deleting || creationOpen)) return;
   const current = revision;
   if (manual) loading = true;
   try {
     const next = await listConnections({ signal });
     if (signal.aborted) return;
-    if (current === revision) entries = unchanged(next);
+    if (current === revision) entries = reuseUnchanged(next);
     loaded = true;
     error = "";
   } catch (cause) {
@@ -88,8 +89,8 @@ async function load(signal: AbortSignal, manual = false) {
   }
 }
 
-/** Keeps the entries that are the same, so that open rows don't load their settings again. */
-function unchanged(next: ConnectionDirectoryEntry[]) {
+// Replacing an unchanged row would reload its open settings.
+function reuseUnchanged(next: ConnectionDirectoryEntry[]) {
   const existing = new Map(entries.map((entry) => [entry.id, entry]));
   return next.map((entry) => {
     const previous = existing.get(entry.id);
@@ -102,13 +103,13 @@ function clearFilters() {
   statusFilter = "all";
 }
 
-function openComposer() {
+function openCreation() {
   const url = new URL(page.url.href);
   url.searchParams.set("create", "1");
   void goto(url, { reset: false });
 }
 
-async function closeComposer() {
+async function closeCreation() {
   const url = new URL(page.url.href);
   url.searchParams.delete("create");
   url.searchParams.delete("provider");
@@ -123,7 +124,7 @@ function created(connection: ConnectionDirectoryEntry, reveal: boolean) {
   if (!reveal) return;
   expandedId = connection.id;
   clearFilters();
-  void closeComposer();
+  void closeCreation();
 }
 
 function updateEntry(id: string, update: (entry: ConnectionDirectoryEntry) => ConnectionDirectoryEntry) {
@@ -140,8 +141,8 @@ function configured({ id, status }: Connection, failure?: DiscoveryFailure) {
   }));
 }
 
-function updateSources(id: string, sources: ConnectionSource[], discovered = false) {
-  updateEntry(id, (entry) => ({ ...entry, sources, status: discovered ? "ready" : entry.status }));
+function updateLibraries(id: string, libraries: ConnectionLibrary[], discovered = false) {
+  updateEntry(id, (entry) => ({ ...entry, libraries, status: discovered ? "ready" : entry.status }));
   if (discovered) void reload(true);
 }
 
@@ -197,10 +198,10 @@ function deleted(id: string, forget: boolean) {
           id="new-connection"
           variant="primary"
           class="max-[22.5rem]:[&>svg]:hidden"
-          aria-expanded={composerOpen}
-          aria-controls="connection-composer"
+          aria-expanded={creationOpen}
+          aria-controls="connection-creation"
           icon={Plus}
-          onclick={() => (composerOpen ? void closeComposer() : openComposer())}
+          onclick={() => (creationOpen ? void closeCreation() : openCreation())}
         >
           New connection
         </Button>
@@ -208,10 +209,10 @@ function deleted(id: string, forget: boolean) {
     </SearchToolbar>
     {#if error}<Notice banner>{error}</Notice>{/if}
     <ConnectionCreation
-      open={composerOpen}
+      open={creationOpen}
       selectedProvider={page.url.searchParams.get("provider") ?? ""}
       oncreated={created}
-      onclose={closeComposer}
+      onclose={closeCreation}
     />
     {#if visibleEntries.length}
       <ul
@@ -226,7 +227,7 @@ function deleted(id: string, forget: boolean) {
             onaction={(action, trigger) => act(entry, action, trigger)}
             onconfigured={configured}
             onchecks={(checks) => updateEntry(entry.id, (entry) => ({ ...entry, checks }))}
-            onsources={(sources, discovered) => updateSources(entry.id, sources, discovered)}
+            onlibraries={(libraries, discovered) => updateLibraries(entry.id, libraries, discovered)}
           />
         {/each}
       </ul>
@@ -236,7 +237,7 @@ function deleted(id: string, forget: boolean) {
         title="No matching connections"
         onclear={clearFilters}
       />
-    {:else if !composerOpen}
+    {:else if !creationOpen}
       <EmptyState
         fill
         icon={Cable}
@@ -247,7 +248,7 @@ function deleted(id: string, forget: boolean) {
           <Button
             size="sm"
             icon={Plus}
-            onclick={openComposer}
+            onclick={openCreation}
           >
             New connection
           </Button>

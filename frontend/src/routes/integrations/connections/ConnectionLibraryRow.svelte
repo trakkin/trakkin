@@ -7,21 +7,20 @@ import { sentenceLabel } from "@trakkin/svelte/format";
 import { onDestroy } from "svelte";
 import { requireCompletedScan, waitForScan } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type { ConnectionSource } from "#/lib/api/connections.ts";
-import { startScan } from "#/lib/api/generated/client.ts";
+import { startScan, type ConnectionLibrary } from "#/lib/api/generated/client.ts";
 import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
-import { sourceSummary } from "#/lib/presentation/connections.ts";
+import { librarySummary } from "#/lib/presentation/connections.ts";
 import { catalogHref } from "#/lib/presentation/links.ts";
 
 type Props = {
-  source: ConnectionSource;
+  library: ConnectionLibrary;
   connectionId: string;
   selected: boolean;
   disabled: boolean;
   onselect: (included: boolean) => void;
 };
 
-let { source, connectionId, selected, disabled, onselect }: Props = $props();
+let { library, connectionId, selected, disabled, onselect }: Props = $props();
 
 const lifetime = new AbortController();
 let scanning = $state(false);
@@ -31,12 +30,12 @@ let error = $state("");
 onDestroy(() => lifetime.abort());
 
 async function scan() {
-  if (scanning || !source.included || source.availability !== "available") return;
+  if (scanning || !library.included || library.availability !== "available") return;
   scanning = true;
   error = "";
   const { signal } = lifetime;
   try {
-    const result = await waitForScan(await startScan(source.id, { signal }), signal);
+    const result = await waitForScan(await startScan(library.id, { signal }), signal);
     requireCompletedScan(result);
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "The scan failed.");
@@ -52,30 +51,30 @@ async function scan() {
       checked={selected}
       {disabled}
       onCheckedChange={onselect}
-      aria-label={`Include ${source.displayName} (${source.accountDisplayName})`}
+      aria-label={`Include ${library.displayName} (${library.accountDisplayName})`}
     />
     <span class="min-w-0">
-      <span class="block wrap-anywhere text-label font-medium text-text-secondary">{source.displayName}</span>
+      <span class="block wrap-anywhere text-label font-medium text-text-secondary">{library.displayName}</span>
       <span class="mt-0.5 block wrap-anywhere text-meta text-text-muted">
-        {sentenceLabel(source.kind.name)} &middot; {sourceSummary(source)}
+        {sentenceLabel(library.kind.name)} &middot; {librarySummary(library)}
       </span>
     </span>
   </label>
   <div class="control-group flex-wrap @max-2xl:pl-6">
-    {#if source.included && source.availability === "available"}
+    {#if library.included && library.availability === "available"}
       <Button
         size="sm"
         variant="ghost"
         icon={Library}
-        href={catalogHref(connectionId, source.id)}
-        aria-label={`Open ${source.displayName} in catalog`}
+        href={catalogHref(connectionId, library.id)}
+        aria-label={`Open ${library.displayName} in catalog`}
       >
         Catalog
       </Button>
     {/if}
     <Button
       icon={ListOrdered}
-      disabled={disabled || !source.included}
+      disabled={disabled || !library.included}
       onclick={() => (ordering = true)}
       size="sm"
       variant="ghost"
@@ -85,7 +84,7 @@ async function scan() {
     <Button
       loading={scanning}
       icon={ScanLine}
-      disabled={disabled || !source.included || source.availability !== "available"}
+      disabled={disabled || !library.included || library.availability !== "available"}
       onclick={scan}
       size="sm"
       variant="ghost"
@@ -99,8 +98,8 @@ async function scan() {
 </div>
 {#if ordering}
   <IdentifierPrecedence
-    sourceId={source.id}
-    sourceName={source.displayName}
+    libraryId={library.id}
+    libraryName={library.displayName}
     onclose={() => (ordering = false)}
   />
 {/if}

@@ -7,18 +7,24 @@ import Play from "@lucide/svelte/icons/play";
 import Repeat2 from "@lucide/svelte/icons/repeat-2";
 import Star from "@lucide/svelte/icons/star";
 import { Checkbox, CheckboxField, Chip, Panel, Select } from "@trakkin/svelte";
-import type { ProgressCounting, Resolver, Rules, Selected, Selection } from "#/lib/api/generated/client.ts";
-import { type DataSafeguards, type DataSupport, resolvers, selections, strategies } from "#/lib/presentation/policy.ts";
+import type { Channel, ChannelRule, ProgressCounting, Resolver, Rules } from "#/lib/api/generated/client.ts";
+import {
+  channels,
+  resolvers,
+  strategies,
+  type ChannelSafeguards,
+  type ChannelSupport,
+} from "#/lib/presentation/policy.ts";
 
 type Props = {
-  chosen: Selected[];
-  support: Record<Selection, DataSupport>;
+  chosen: ChannelRule[];
+  support: Record<Channel, ChannelSupport>;
   counting: ProgressCounting;
   countable: boolean;
-  safeguards: DataSafeguards;
+  safeguards: ChannelSafeguards;
   rules: Required<Rules>;
-  onselect: (data: Selection) => void;
-  onresolve: (data: Selection, resolver: Resolver) => void;
+  onselect: (channel: Channel) => void;
+  onresolve: (channel: Channel, resolver: Resolver) => void;
   oncount: (mode: ProgressCounting) => void;
 };
 
@@ -54,26 +60,26 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
 
 <div class="space-y-4">
   <div class="grid items-start gap-2.5 xl:grid-cols-2">
-    {#each selections.filter(({ kind }) => kind !== "membership") as data (data.kind)}
-      {const selected = $derived(chosen.find((item) => item.data === data.kind))}
-      {const capability = $derived(support[data.kind])}
+    {#each channels.filter(({ kind }) => kind !== "membership") as channel (channel.kind)}
+      {const selected = $derived(chosen.find((item) => item.channel === channel.kind))}
+      {const capability = $derived(support[channel.kind])}
       {const enabled = $derived(capability.availability === "available")}
-      {const description = $derived(capability.reason ?? data.description)}
-      {const descriptionId = $derived(`${id}-${data.kind}-description`)}
-      {const label = $derived(`Sync ${data.title.toLowerCase()}`)}
+      {const description = $derived(capability.reason ?? channel.description)}
+      {const descriptionId = $derived(`${id}-${channel.kind}-description`)}
+      {const label = $derived(`Sync ${channel.title.toLowerCase()}`)}
       {const checked = $derived(!!selected && capability.availability !== "unsupported")}
-      {const Icon = $derived(icons[data.kind])}
-      {const options = $derived(resolvers[data.kind])}
+      {const Icon = $derived(icons[channel.kind])}
+      {const options = $derived(resolvers[channel.kind])}
       {const strategy = $derived(selected && strategies[selected.resolver])}
       {const resolvable = $derived(enabled && capability.sources.capable > 1 && options.length > 1)}
-      {const showCounting = $derived(data.kind === "progress" && enabled && countable)}
-      {const controls = $derived(safeguards[data.kind] ?? [])}
+      {const showCounting = $derived(channel.kind === "progress" && enabled && countable)}
+      {const controls = $derived(safeguards[channel.kind] ?? [])}
       <Panel
         role="group"
-        aria-label={data.title}
+        aria-label={channel.title}
         class={[
           "min-w-0 overflow-hidden",
-          data.kind === "progress" && "xl:col-span-2",
+          channel.kind === "progress" && "xl:col-span-2",
           selected && enabled && "border-accent/35",
         ]}
       >
@@ -94,7 +100,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
             </span>
             <span class="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2.5">
               <span class={["shrink-0 text-label font-semibold", !enabled && "text-text-muted"]}>
-                {data.title}
+                {channel.title}
               </span>
               {#if description}
                 <span
@@ -110,7 +116,7 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
               aria-describedby={description ? descriptionId : undefined}
               {checked}
               disabled={!enabled}
-              onCheckedChange={() => onselect(data.kind)}
+              onCheckedChange={() => onselect(channel.kind)}
             />
           </label>
           {#if selected && capability.availability === "unsupported"}
@@ -128,10 +134,10 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
               <div class="space-y-1.5 px-3.5 py-3">
                 <p class="text-meta font-medium text-text-secondary">Merge rule</p>
                 <Select
-                  ariaLabel={`${data.title} resolver`}
+                  ariaLabel={`${channel.title} resolver`}
                   value={selected.resolver}
                   items={options.map((value) => ({ value, label: strategies[value].label }))}
-                  onValueChange={(value) => onresolve(data.kind, value as Resolver)}
+                  onValueChange={(value) => onresolve(channel.kind, value as Resolver)}
                 />
                 {#if strategy?.description}
                   <p class="text-meta leading-5 text-text-muted">

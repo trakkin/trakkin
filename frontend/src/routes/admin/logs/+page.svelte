@@ -19,7 +19,7 @@ import {
 } from "@trakkin/svelte";
 import { onDestroy, onMount, tick } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { downloadLogs, listLogs, type LogEntryResponse as LogEntry } from "#/lib/api/generated/client.ts";
+import { downloadLogs, listLogs, type LogEntry } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { streamLogs } from "#/lib/api/logs.ts";
 import { administration } from "#/lib/components/layout/navigation.ts";

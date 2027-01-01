@@ -8,12 +8,12 @@ import { joined } from "@trakkin/svelte/format";
 import { onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { loadSourceDirectory, type SourceDirectory } from "#/lib/api/source-directory.ts";
+import { loadLibraryDirectory, type LibraryDirectory } from "#/lib/api/library-directory.ts";
 import { iconImages } from "#/lib/presentation/artwork.ts";
 import { catalogHref } from "#/lib/presentation/links.ts";
 import CatalogBrowser from "#/routes/catalog/CatalogBrowser.svelte";
 
-let data = $state<SourceDirectory | null>(null);
+let data = $state<LibraryDirectory | null>(null);
 let loading = $state(true);
 let error = $state("");
 const request = latestRequest();
@@ -27,7 +27,7 @@ async function refresh() {
   loading = true;
   error = "";
   try {
-    const snapshot = await loadSourceDirectory(signal);
+    const snapshot = await loadLibraryDirectory(signal);
     if (!signal.aborted) data = snapshot;
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load the catalog.");
@@ -42,7 +42,7 @@ async function refresh() {
   refresh={{ label: "Refresh catalog", loading, disabled: !data, onclick: refresh }}
 >
   {#snippet actions()}
-    {#if data && data.sources.length > 1}
+    {#if data && data.libraries.length > 1}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
           {#snippet child({ props })}
@@ -64,19 +64,19 @@ async function refresh() {
           align="end"
           class="w-72 max-w-[calc(100vw-1rem)]"
         >
-          {#each data.sources as { connection, source } (source.id)}
-            {const current = $derived(page.url.searchParams.get("source") === source.id)}
-            {const context = $derived(joined(connection.displayName, source.accountDisplayName))}
-            <DropdownMenu.Item textValue={source.displayName}>
+          {#each data.libraries as { connection, library } (library.id)}
+            {const current = $derived(page.url.searchParams.get("library") === library.id)}
+            {const context = $derived(joined(connection.displayName, library.accountDisplayName))}
+            <DropdownMenu.Item textValue={library.displayName}>
               {#snippet child({ props })}
                 <a
                   {...props}
-                  href={catalogHref(connection.id, source.id)}
+                  href={catalogHref(connection.id, library.id)}
                   aria-current={current ? "true" : undefined}
-                  title={joined(source.displayName, context)}
+                  title={joined(library.displayName, context)}
                 >
                   <MediaArtwork
-                    images={iconImages(source.icon, connection.icon, connection.providerIcon)}
+                    images={iconImages(library.icon, connection.icon, connection.providerIcon)}
                     frame="thumbnail"
                     shape="square"
                     class="size-8 shrink-0"
@@ -89,7 +89,7 @@ async function refresh() {
                     {/snippet}
                   </MediaArtwork>
                   <span class="min-w-0 flex-1">
-                    <span class="block truncate">{source.displayName}</span>
+                    <span class="block truncate">{library.displayName}</span>
                     <span class="block truncate text-meta text-text-muted">{context}</span>
                   </span>
                   {#if current}

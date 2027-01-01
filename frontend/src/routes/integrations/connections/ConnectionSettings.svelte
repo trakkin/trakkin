@@ -1,11 +1,12 @@
 <script lang="ts">
 import { Button, LoadingState, Notice } from "@trakkin/svelte";
 import { getAbortSignal, untrack } from "svelte";
-import type { ConnectionDirectoryEntry, ConnectionSource } from "#/lib/api/connections.ts";
 import {
-  type ConnectionChecks as Checks,
   getCallbackEndpoint,
-  profile as sourceProfile,
+  getProfile,
+  type ConnectionChecks as Checks,
+  type ConnectionDirectoryEntry,
+  type ConnectionLibrary,
 } from "#/lib/api/generated/client.ts";
 import type { ConnectionSettingsState } from "#/routes/integrations/connections/connection-settings.svelte.ts";
 import ConnectionAuthentication from "#/routes/integrations/connections/ConnectionAuthentication.svelte";
@@ -16,7 +17,7 @@ import ConnectionConfiguration from "#/routes/integrations/connections/Connectio
 type Props = {
   connection: ConnectionDirectoryEntry;
   settings: ConnectionSettingsState;
-  libraries?: ConnectionSource[];
+  libraries?: ConnectionLibrary[];
   accountName: string;
   providerName?: string;
   discovering: boolean;
@@ -30,7 +31,7 @@ let callbackUrl = $state("");
 let follow = $state<string | null>();
 
 $effect(() => {
-  const available = libraries?.filter((source) => source.included && source.availability === "available") ?? [];
+  const available = libraries?.filter((library) => library.included && library.availability === "available") ?? [];
   callbackUrl = "";
   follow = undefined;
   void loadSupport(
@@ -41,10 +42,10 @@ $effect(() => {
 });
 
 // Each library can support a different way to follow changes on the same connection.
-async function loadSupport(id: string, available: ConnectionSource[], signal: AbortSignal) {
-  for (const source of available) {
+async function loadSupport(id: string, available: ConnectionLibrary[], signal: AbortSignal) {
+  for (const library of available) {
     try {
-      const profile = await sourceProfile(source.id, { signal });
+      const profile = await getProfile(library.id, { signal });
       if (signal.aborted) return;
       follow ||= profile.follow ?? null;
       if (profile.callbacks && !callbackUrl) {

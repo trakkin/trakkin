@@ -1,4 +1,4 @@
-import type { ProviderSourceResponse as ProviderSource } from "#/lib/api/generated/client.ts";
+import type { ProviderSource } from "#/lib/api/generated/client.ts";
 import { apiError, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
 import { provider, providerRelease, providerSource, providerSourceId, timestamp } from "#tests/support/providers.ts";
@@ -85,10 +85,10 @@ test("a source can be added for browsing with a Sigstore identity or a public ke
     {
       repositoryUrl,
       trustExecution: false,
-      checks: { enabled: true, intervalMinutes: 90 },
+      intervalMinutes: 90,
       publisher: { method: "keyless", issuer, identities },
     },
-    expect.objectContaining({ trustExecution: false, publisher: { method: "publicKey", pem } }),
+    expect.objectContaining({ trustExecution: false, publisher: { method: "public_key", pem } }),
   ]);
 });
 
@@ -98,7 +98,7 @@ test("a source's trust can be revoked and restored without removing its provider
   await mockApi(page, {
     "GET /provider-sources": () => [source],
     "GET /provider-sources/*/providers/*/releases/*": providerRelease(),
-    "GET /providers/*/history": [],
+    "GET /providers/*/installations": [],
     "PUT /provider-sources/*/trust": ({ body }) => {
       if (++attempts === 1) return apiError(500, "internal", "Trust change failed");
       source = providerSource({ revokedAt: body.trusted ? null : timestamp });
@@ -180,9 +180,9 @@ test("each source keeps its own check interval and can still be refreshed by han
   await mockApi(page, {
     "GET /provider-sources": () => [source, other],
     "PUT /provider-sources/*/checks": ({ body }) => {
-      expect(body).toEqual({ enabled: false, intervalMinutes: 45 });
+      expect(body).toEqual({ intervalMinutes: null });
       if (++saves === 1) return apiError(500, "internal", "Could not save checks");
-      source = providerSource({ checks: body });
+      source = providerSource({ ...body, nextCheckAt: null });
       return source;
     },
     "POST /provider-sources/*/refresh": ({ params }) => {
@@ -196,7 +196,7 @@ test("each source keeps its own check interval and can still be refreshed by han
   const interval = row.getByRole("spinbutton", { name: "Check interval (minutes)" });
   const automatic = row.getByRole("switch", { name: "Automatic update checks" });
   const save = row.getByRole("button", { name: "Save checks" });
-  await interval.fill("0");
+  await interval.fill("10081");
   await save.click();
   await expect(interval).not.toHaveJSProperty("validationMessage", "");
   await interval.fill("45");
@@ -204,6 +204,7 @@ test("each source keeps its own check interval and can still be refreshed by han
   await save.click();
   await expect(row.getByText("Could not save checks")).toBeVisible();
   await expect(interval).toHaveValue("45");
+  await expect(interval).toBeDisabled();
   await expect(automatic).not.toBeChecked();
   await save.click();
   await expect(row.getByText("Checks only when you ask")).toBeVisible();

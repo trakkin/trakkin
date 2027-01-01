@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AuthenticationStep } from "#/lib/api/connections.ts";
+import type { AuthenticationStep } from "#/lib/api/generated/client.ts";
 import { authenticationPolling, mergePrompt } from "#/routes/integrations/connections/authentication-polling.ts";
 
 const waiting: AuthenticationStep = {
   id: "authentication",
   status: "waiting",
   accounts: [],
-  retryAfter: { seconds: "1", nanoseconds: 0 },
+  retryAfterMilliseconds: 1000,
   prompt: null,
 };
 

@@ -62,7 +62,7 @@ const images = $derived(artworkImages(event.artwork, "portrait"));
       <div
         class="col-start-1 flex min-w-0 basis-full flex-wrap items-center gap-x-1.5 text-meta text-text-muted @[15rem]:flex-nowrap"
       >
-        {#if event.connectionName || event.sourceName}
+        {#if event.connectionName || event.libraryName}
           <ActivityConnection {event} />
           <span
             aria-hidden="true"

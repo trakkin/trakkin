@@ -1,4 +1,4 @@
-import type { ProviderResponse as Provider } from "#/lib/api/generated/client.ts";
+import type { Provider } from "#/lib/api/generated/client.ts";
 import { apiError, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
 import { provider, providerId, providerRelease, providerSource, releaseDigest } from "#tests/support/providers.ts";
@@ -11,7 +11,7 @@ test("a trusted source's provider can be installed and connected", async ({ page
   await mockApi(page, {
     "GET /provider-sources": () => sources,
     "POST /provider-sources": ({ body }) => {
-      expect(body).toEqual({ repositoryUrl, trustExecution: true, checks: providerSource().checks });
+      expect(body).toEqual({ repositoryUrl, trustExecution: true, intervalMinutes: providerSource().intervalMinutes });
       const availableProviders = [{ providerId: calendarId, versions: ["2.2.0", "2.1.0"] }];
       sources.push(providerSource({ id: "community", repositoryUrl, availableProviders }));
       return sources[1];
@@ -136,7 +136,7 @@ test("an incompatible or unverified release can't be installed, even if it is pi
     "GET /provider-sources/*/providers/*/releases/1.1.0": providerRelease({ version: "1.1.0", verificationError }),
     "GET /provider-sources/*/providers/*/releases/1.0.0": providerRelease({
       protocol: "^2.0",
-      compatibility: "incompatibleProtocol",
+      compatibility: "incompatible_protocol",
     }),
     "GET /providers": [],
   });

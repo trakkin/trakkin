@@ -1,6 +1,11 @@
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
-import type { AdapterField, AuthenticationStep } from "#/lib/api/connections.ts";
-import { cancelAuthentication, continueAuthentication, startAuthentication } from "#/lib/api/generated/client.ts";
+import {
+  cancelAuthentication,
+  continueAuthentication,
+  startAuthentication,
+  type AuthenticationStep,
+  type ConfigurationField,
+} from "#/lib/api/generated/client.ts";
 import { authenticationPolling, mergePrompt } from "#/routes/integrations/connections/authentication-polling.ts";
 import { authenticationInput, type FieldDrafts } from "#/routes/integrations/connections/fields.ts";
 
@@ -41,7 +46,7 @@ export function authenticationSession({ connectionId, signal, saving, onmessage,
     missing = missing.filter((candidate) => candidate !== key);
   }
 
-  function inputs(fields: AdapterField[]) {
+  function inputs(fields: ConfigurationField[]) {
     const result = authenticationInput(fields, drafts);
     missing = result.missing;
     return result.value;
@@ -79,7 +84,7 @@ export function authenticationSession({ connectionId, signal, saving, onmessage,
     if (requested && requested === step?.id && !signal.aborted) void cancel();
   }
 
-  async function start(method: string, fields: AdapterField[], configure: () => Promise<boolean>) {
+  async function start(method: string, fields: ConfigurationField[], configure: () => Promise<boolean>) {
     if (busy || saving() || signal.aborted) return;
     onmessage("");
     busy = true;
@@ -98,7 +103,7 @@ export function authenticationSession({ connectionId, signal, saving, onmessage,
 
   async function advance(automatic = false) {
     const current = step;
-    if (!current || signal.aborted || !["waiting", "inputRequired"].includes(current.status)) return;
+    if (!current || signal.aborted || !["waiting", "input_required"].includes(current.status)) return;
     if (busy || saving()) {
       if (automatic) polling.schedule(current);
       return;
@@ -121,7 +126,7 @@ export function authenticationSession({ connectionId, signal, saving, onmessage,
 
   async function cancel() {
     const current = step;
-    if (!current || cancelling || signal.aborted || !["waiting", "inputRequired"].includes(current.status)) return;
+    if (!current || cancelling || signal.aborted || !["waiting", "input_required"].includes(current.status)) return;
     polling.clear();
     if (busy) {
       cancelAfterRequest = current.id;

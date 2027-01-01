@@ -8,19 +8,19 @@ import { formatTimestamp } from "@trakkin/svelte/format";
 import { getAbortSignal, onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
-  changeProviderRelease,
-  providerHistory,
-  type ProviderInstallationResponse,
-  type ProviderResponse,
-  type ProviderSourceResponse,
+  listProviderInstallations,
+  updateProviderRelease,
+  type Provider,
+  type ProviderInstallation,
+  type ProviderSource,
 } from "#/lib/api/generated/client.ts";
 import { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
 import ProviderReleaseReview from "#/routes/integrations/providers/ProviderReleaseReview.svelte";
 import ReleaseDigest from "#/routes/integrations/providers/ReleaseDigest.svelte";
 
 type Props = {
-  provider: ProviderResponse;
-  source?: ProviderSourceResponse;
+  provider: Provider;
+  source?: ProviderSource;
   busy: boolean;
   onchoose: () => void;
   onmutate: (
@@ -37,7 +37,7 @@ const review = providerReleaseWorkflow(
   () => [provider],
   lifetime.signal,
 );
-let history = $state.raw<ProviderInstallationResponse[]>();
+let history = $state.raw<ProviderInstallation[]>();
 let historyError = $state("");
 let revision = $state(0);
 let limit = $state(5);
@@ -71,7 +71,7 @@ async function loadHistory(id: string, signal: AbortSignal) {
   history = undefined;
   historyError = "";
   try {
-    const loaded = await providerHistory(id, { signal });
+    const loaded = await listProviderInstallations(id, { signal });
     if (!signal.aborted) history = loaded;
   } catch (cause) {
     if (!signal.aborted) historyError = getErrorMessage(cause, "Couldn't load the provider's history.");
@@ -95,7 +95,7 @@ async function switchBack() {
   const { version, indexDigest } = previous;
   switchError = "";
   const switched = await onmutate(
-    (signal) => changeProviderRelease(provider.providerId, { version, indexDigest }, { signal }),
+    (signal) => updateProviderRelease(provider.providerId, { version, indexDigest }, { signal }),
     (message) => (switchError = message),
   );
   if (switched) switching = false;

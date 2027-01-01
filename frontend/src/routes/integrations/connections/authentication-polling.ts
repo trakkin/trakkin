@@ -1,5 +1,4 @@
-import type { AuthenticationStep } from "#/lib/api/connections.ts";
-import { retryAfterMilliseconds } from "#/lib/api/connections.ts";
+import type { AuthenticationStep } from "#/lib/api/generated/client.ts";
 
 export function authenticationPolling(signal: AbortSignal, poll: () => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -13,10 +12,12 @@ export function authenticationPolling(signal: AbortSignal, poll: () => void) {
     schedule(step: AuthenticationStep) {
       clear();
       if (signal.aborted || step.status !== "waiting" || (step.prompt?.fields.length ?? 0) > 0) return;
+      // Longer delays overflow the browser's signed 32-bit timer and trigger an immediate retry.
+      const delay = Math.min(2_147_483_647, Math.max(200, step.retryAfterMilliseconds ?? 1_500));
       timer = setTimeout(() => {
         timer = undefined;
         if (!signal.aborted) poll();
-      }, retryAfterMilliseconds(step));
+      }, delay);
     },
   };
 }

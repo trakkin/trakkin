@@ -1,7 +1,7 @@
 <script lang="ts">
 import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
 import { SectionHeading } from "@trakkin/svelte";
-import type { ConnectionInspection } from "#/lib/api/connections.ts";
+import type { ConnectionInspection } from "#/lib/api/generated/client.ts";
 import SectionSaveActions from "#/lib/components/SectionSaveActions.svelte";
 import type { ConnectionSettingsState } from "#/routes/integrations/connections/connection-settings.svelte.ts";
 import SchemaFields from "#/routes/integrations/connections/SchemaFields.svelte";

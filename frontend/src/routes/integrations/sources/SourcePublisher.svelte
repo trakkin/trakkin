@@ -9,13 +9,13 @@ let { publisher = $bindable(), disabled, onedit }: Props = $props();
 const methods = [
   { value: "manual", label: "Manual digest approval" },
   { value: "keyless", label: "Sigstore identity" },
-  { value: "publicKey", label: "Public key (PEM)" },
+  { value: "public_key", label: "Public key (PEM)" },
 ];
 
 function selectMethod(method: string) {
   if (method === (publisher?.method ?? "manual")) return;
   if (method === "keyless") publisher = { method, issuer: "", identities: [] };
-  else if (method === "publicKey") publisher = { method, pem: "" };
+  else if (method === "public_key") publisher = { method, pem: "" };
   else if (method === "manual") publisher = null;
   else return;
   onedit();

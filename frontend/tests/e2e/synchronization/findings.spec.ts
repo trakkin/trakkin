@@ -13,7 +13,7 @@ const finding: Finding = {
   runName: "Library merge",
   createdAt: 0,
   kind: "no_destination_match",
-  sourceId: libraryId,
+  libraryId,
   count: 2_051,
 };
 const first = {
@@ -40,7 +40,7 @@ test("findings load when they are opened and an item can be mapped from there", 
   let saves = 0;
   await mockApi(page, {
     "GET /connections": [
-      connection({ sources: [library(), library({ id: destinationId }), library({ id: "other" })] }),
+      connection({ libraries: [library(), library({ id: destinationId }), library({ id: "other" })] }),
     ],
     "GET /sync/policies": [policy()],
     "GET /sync/findings": { groups: [finding], nextCursor: null },
@@ -49,8 +49,8 @@ test("findings load when they are opened and an item can be mapped from there", 
       if (query.has("cursor")) return { items: [{ position: 2, title: "Second light", itemKey: "episode/next" }] };
       return { items: [first], nextCursor: 1 };
     },
-    "GET /sources/*/items": catalogPage([item]),
-    "GET /sources/*/items/*": item.item,
+    "GET /libraries/*/items": catalogPage([item]),
+    "GET /libraries/*/items/*": item.item,
     "GET /mappings/entries": ({ query }) => {
       searches.push(Object.fromEntries(query));
       return [show];
@@ -88,7 +88,7 @@ test("findings load when they are opened and an item can be mapped from there", 
   const picker = page.getByRole("dialog", { name: "Choose an entry" });
   await expect(picker.getByRole("combobox", { name: "Search catalog" })).toHaveValue("Lighthouse");
   await picker.getByRole("option", { name: "Lighthouse" }).click();
-  expect(searches).toEqual([{ search: "Lighthouse", sourceId: destinationId }]);
+  expect(searches).toEqual([{ search: "Lighthouse", libraryId: destinationId }]);
   await editor.getByRole("button", { name: "Create mapping" }).click();
   await expect(details.getByRole("status")).toContainText("Mapping saved.");
   await expect(map).toBeFocused();

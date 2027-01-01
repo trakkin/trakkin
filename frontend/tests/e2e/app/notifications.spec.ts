@@ -24,7 +24,7 @@ test("notifications can be read, dismissed and cleared in place", { tag: "@mobil
       expect(body).toBe("dismiss");
       notifications = notifications.slice(1);
     },
-    "POST /notifications/clear": () => {
+    "POST /notifications/dismiss": () => {
       notifications = [];
     },
   });

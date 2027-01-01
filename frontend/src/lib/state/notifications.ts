@@ -2,10 +2,10 @@ import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { readable } from "svelte/store";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
-  actNotification,
-  clearNotifications as clearAll,
+  dismissNotifications,
   listNotifications,
   readNotifications,
+  updateNotification as applyNotificationAction,
   type Notification,
   type NotificationAction,
 } from "#/lib/api/generated/client.ts";
@@ -51,7 +51,7 @@ export const notificationState = readable<NotificationState>(emptyState, (set) =
 });
 
 export async function updateNotification(id: string, action: NotificationAction) {
-  await actNotification(id, action);
+  await applyNotificationAction(id, action);
   await refresh?.();
 }
 
@@ -61,6 +61,6 @@ export async function markNotificationsRead(ids: string[]) {
 }
 
 export async function clearNotifications() {
-  await clearAll();
+  await dismissNotifications();
   await refresh?.();
 }

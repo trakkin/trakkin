@@ -7,26 +7,23 @@ import { Button, Chip, DropdownMenu, IconButton, Notice, Tabs } from "@trakkin/s
 import { countLabel, formatTimestamp } from "@trakkin/svelte/format";
 import { onDestroy, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
+import { DiscoveryFailure, waitForDiscovery } from "#/lib/api/connections.ts";
 import {
+  cancelDiscovery,
+  getLatestDiscovery,
+  startDiscovery,
   type Connection,
+  type ConnectionChecks,
   type ConnectionDirectoryEntry,
   type ConnectionDiscovery,
-  type ConnectionSource,
-  DiscoveryFailure,
-  waitForDiscovery,
-} from "#/lib/api/connections.ts";
-import {
-  cancelSourceDiscovery,
-  type ConnectionChecks,
-  getSourceDiscovery,
-  startSourceDiscovery,
+  type ConnectionLibrary,
 } from "#/lib/api/generated/client.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
 import { iconImages } from "#/lib/presentation/artwork.ts";
 import { connectionStatuses, connectionSummary } from "#/lib/presentation/connections.ts";
 import { connectionSettings } from "#/routes/integrations/connections/connection-settings.svelte.ts";
+import ConnectionLibraries from "#/routes/integrations/connections/ConnectionLibraries.svelte";
 import ConnectionSettings from "#/routes/integrations/connections/ConnectionSettings.svelte";
-import ConnectionSources from "#/routes/integrations/connections/ConnectionSources.svelte";
 
 type Props = {
   connection: ConnectionDirectoryEntry;
@@ -35,10 +32,10 @@ type Props = {
   onaction: (action: "rename" | "delete", trigger: HTMLElement | null) => void;
   onconfigured: (connection: Connection, failure?: DiscoveryFailure) => void;
   onchecks: (checks: ConnectionChecks) => void;
-  onsources: (sources: ConnectionSource[], discovered?: boolean) => void;
+  onlibraries: (libraries: ConnectionLibrary[], discovered?: boolean) => void;
 };
 
-let { connection, expanded, ontoggle, onaction, onconfigured, onchecks, onsources }: Props = $props();
+let { connection, expanded, ontoggle, onaction, onconfigured, onchecks, onlibraries }: Props = $props();
 
 const detailsId = $props.id();
 const lifetime = new AbortController();
@@ -50,23 +47,23 @@ const settings = connectionSettings({
   onconfigured: (updated) => onconfigured(updated),
   onmessage: (message) => (error = message),
 });
-let section = $state(untrack(() => (connection.sources.length ? "libraries" : "settings")));
+let section = $state(untrack(() => (connection.libraries.length ? "libraries" : "settings")));
 let actionTrigger = $state<HTMLButtonElement | null>(null);
 let discovery = $state<{ id?: string }>();
 let error = $state("");
-const sources = $derived(connection.sources);
+const libraries = $derived(connection.libraries);
 const discovering = $derived(!!discovery);
 const providerName = $derived(connection.providerName?.trim() || undefined);
-const accountName = $derived(settings.auth.step?.accounts[0]?.displayName ?? sources[0]?.accountDisplayName ?? "");
+const accountName = $derived(settings.auth.step?.accounts[0]?.displayName ?? libraries[0]?.accountDisplayName ?? "");
 const visibleLibraries = $derived(
-  expanded && section === "settings" && connection.status === "ready" ? sources : undefined,
+  expanded && section === "settings" && connection.status === "ready" ? libraries : undefined,
 );
 const summary = $derived(
   connectionSummary(
     connection,
     providerName,
     accountName,
-    sources.length ? countLabel(sources.length, "library", "libraries") : "",
+    libraries.length ? countLabel(libraries.length, "library", "libraries") : "",
   ),
 );
 
@@ -85,7 +82,7 @@ async function load() {
   const { revision } = settings;
   void settings.refresh(revision);
   try {
-    const running = await getSourceDiscovery(connection.id, { signal });
+    const running = await getLatestDiscovery(connection.id, { signal });
     if (!signal.aborted && running && !running.terminal) void discover(revision, running);
   } catch (cause) {
     report(cause);
@@ -97,12 +94,12 @@ async function discover(revision = settings.revision, running?: ConnectionDiscov
   discovery = {};
   error = "";
   try {
-    const started = running ?? (await startSourceDiscovery(connection.id, { signal }));
+    const started = running ?? (await startDiscovery(connection.id, { signal }));
     if (signal.aborted) return;
     if (!started.terminal) discovery.id = started.id;
     const found = await waitForDiscovery(connection.id, started, signal);
     if (signal.aborted) return;
-    onsources(found, true);
+    onlibraries(found, true);
   } catch (cause) {
     if (signal.aborted) return;
     if (cause instanceof DiscoveryFailure) onconfigured({ ...connection, status: "unavailable" }, cause);
@@ -114,10 +111,10 @@ async function discover(revision = settings.revision, running?: ConnectionDiscov
   await settings.refresh(revision);
 }
 
-async function cancelDiscovery() {
+async function cancel() {
   if (!discovery?.id) return;
   try {
-    await cancelSourceDiscovery(connection.id, discovery.id, { signal });
+    await cancelDiscovery(connection.id, discovery.id, { signal });
   } catch (cause) {
     report(cause);
   }
@@ -215,7 +212,7 @@ async function cancelDiscovery() {
               size="xs"
               class="ml-1.5"
             >
-              {sources.length}
+              {libraries.length}
             </Chip>
           </Tabs.Trigger>
           <Tabs.Trigger value="settings">Settings and account</Tabs.Trigger>
@@ -240,13 +237,13 @@ async function cancelDiscovery() {
         value="libraries"
         flush
       >
-        <ConnectionSources
+        <ConnectionLibraries
           connectionId={connection.id}
-          {sources}
+          {libraries}
           {discovering}
-          oncancel={discovery?.id ? cancelDiscovery : undefined}
+          oncancel={discovery?.id ? cancel : undefined}
           ondiscover={() => discover()}
-          onsaved={(saved) => onsources(saved)}
+          onsaved={(saved) => onlibraries(saved)}
         />
       </Tabs.Content>
     </Tabs.Root>

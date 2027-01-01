@@ -3,7 +3,7 @@ import Box from "@lucide/svelte/icons/box";
 import Wrench from "@lucide/svelte/icons/wrench";
 import { Button, Notice, PageSection } from "@trakkin/svelte";
 import { formatTimestamp } from "@trakkin/svelte/format";
-import { latestRelease, type Overview } from "#/lib/api/generated/client.ts";
+import { checkRelease, type Overview } from "#/lib/api/generated/client.ts";
 
 type Props = {
   overview: Overview;
@@ -19,7 +19,7 @@ const release = $derived(overview.latestRelease);
 
 async function check() {
   checking = true;
-  const result = await latestRelease().catch(() => null);
+  const result = await checkRelease().catch(() => null);
   await onrefresh();
   if (!result) failed = true;
   checking = false;
@@ -44,7 +44,7 @@ async function check() {
         {:else if release && !failed}
           Trakkin is up to date.
         {/if}
-        Last check &middot; {overview.releaseCheckedAt ? formatTimestamp(overview.releaseCheckedAt * 1000) : "Never"}
+        Last check &middot; {formatTimestamp(overview.releaseCheckedAt, "Never")}
       </p>
     </div>
     {#if release?.updateAvailable}

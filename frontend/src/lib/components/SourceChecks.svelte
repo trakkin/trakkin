@@ -1,9 +1,9 @@
 <script lang="ts">
 import { Field, Switch, TextInput } from "@trakkin/svelte";
-import type { ProviderSourceChecks } from "#/lib/api/generated/client.ts";
+import type { CheckSchedule } from "#/lib/presentation/source-checks.ts";
 
 type Props = {
-  checks: ProviderSourceChecks;
+  checks: CheckSchedule;
   disabled: boolean;
 };
 
@@ -17,8 +17,8 @@ const id = $props.id();
     <Switch
       {id}
       {disabled}
-      checked={checks.enabled}
-      onCheckedChange={(enabled) => (checks = { ...checks, enabled })}
+      checked={checks.automatic}
+      onCheckedChange={(automatic) => (checks = { ...checks, automatic })}
     />
     <label for={id}>Automatic update checks</label>
   </div>
@@ -27,12 +27,15 @@ const id = $props.id();
       class="w-40"
       type="number"
       min={1}
-      max={2147483647}
+      max={10080}
       step={1}
       required
-      {disabled}
-      value={Number.isNaN(checks.intervalMinutes) ? undefined : checks.intervalMinutes}
-      oninput={(event) => (checks = { ...checks, intervalMinutes: event.currentTarget.valueAsNumber })}
+      disabled={disabled || !checks.automatic}
+      value={checks.intervalMinutes}
+      oninput={(event) => {
+        const { valueAsNumber } = event.currentTarget;
+        checks = { ...checks, intervalMinutes: Number.isNaN(valueAsNumber) ? undefined : valueAsNumber };
+      }}
     />
   </Field>
 </div>

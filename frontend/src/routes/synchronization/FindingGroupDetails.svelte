@@ -2,8 +2,8 @@
 import { resolve } from "$app/paths";
 import { Button, SectionHeading } from "@trakkin/svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { findingItems, type Finding, type FindingItem, type Policy } from "#/lib/api/generated/client.ts";
-import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { listFindingItems, type Finding, type FindingItem, type Policy } from "#/lib/api/generated/client.ts";
+import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { catalogHref, mappingHref } from "#/lib/presentation/links.ts";
 import { isSimpleReference } from "#/lib/presentation/synchronization.ts";
@@ -15,7 +15,7 @@ import FindingMapping from "#/routes/synchronization/FindingMapping.svelte";
 type Props = {
   id: string;
   finding: Finding;
-  directory: SourceDirectory;
+  directory: LibraryDirectory;
   policy?: Policy;
   onedit: (policy: Policy) => void;
 };
@@ -32,17 +32,17 @@ const editPolicy = new Set<Finding["kind"]>([
 const results = new PagedResults<FindingItem, number>("Couldn't load affected items.");
 const mapped = new SvelteSet<number>();
 let mapping = $state.raw<FindingItem>();
-const library = $derived(directory.sources.find(({ source }) => source.id === finding.sourceId));
+const origin = $derived(directory.libraries.find(({ library }) => library.id === finding.libraryId));
 const destinations = $derived(
-  directory.sources.filter(
-    ({ source }) =>
-      source.id !== finding.sourceId && (!policy || policy.draft.request.destinations.includes(source.id)),
+  directory.libraries.filter(
+    ({ library }) =>
+      library.id !== finding.libraryId && (!policy || policy.draft.route.destinations.includes(library.id)),
   ),
 );
 
 $effect(() => {
   const findingId = finding.id;
-  results.start((cursor, signal) => findingItems(findingId, { cursor }, { signal }));
+  results.start((cursor, signal) => listFindingItems(findingId, { cursor }, { signal }));
 });
 </script>
 
@@ -96,7 +96,7 @@ $effect(() => {
 
   <FindingMapping
     bind:item={mapping}
-    sourceId={finding.sourceId}
+    libraryId={finding.libraryId}
     {destinations}
     onsaved={({ position }) => mapped.add(position)}
   />
@@ -120,7 +120,7 @@ $effect(() => {
       >
         {#each results.items as item (item.position)}
           {const itemUrl = $derived(
-            library && item.itemKey ? catalogHref(library.connection.id, library.source.id, item.itemKey) : undefined,
+            origin && item.itemKey ? catalogHref(origin.connection.id, origin.library.id, item.itemKey) : undefined,
           )}
           {const mappingUrl = $derived(
             finding.kind === "no_destination_match" && item.reference

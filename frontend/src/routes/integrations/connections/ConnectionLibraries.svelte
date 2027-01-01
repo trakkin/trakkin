@@ -7,23 +7,22 @@ import { countLabel } from "@trakkin/svelte/format";
 import { onDestroy } from "svelte";
 import { waitForScan, requireCompletedScan } from "#/lib/api/catalog.ts";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
-import type { ConnectionSource } from "#/lib/api/connections.ts";
-import { latestScan, selectConnectionSources } from "#/lib/api/generated/client.ts";
+import { getLatestScan, selectConnectionLibraries, type ConnectionLibrary } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import SectionSaveActions from "#/lib/components/SectionSaveActions.svelte";
 import { focusReturn } from "#/lib/state/focus.ts";
-import ConnectionSourceRow from "#/routes/integrations/connections/ConnectionSourceRow.svelte";
+import ConnectionLibraryRow from "#/routes/integrations/connections/ConnectionLibraryRow.svelte";
 
 type Props = {
   connectionId: string;
-  sources: ConnectionSource[];
+  libraries: ConnectionLibrary[];
   discovering: boolean;
   ondiscover: () => void;
   oncancel?: () => void;
-  onsaved: (sources: ConnectionSource[]) => void;
+  onsaved: (libraries: ConnectionLibrary[]) => void;
 };
 
-let { connectionId, sources, discovering, ondiscover, oncancel, onsaved }: Props = $props();
+let { connectionId, libraries, discovering, ondiscover, oncancel, onsaved }: Props = $props();
 
 const lifetime = new AbortController();
 const scans = latestRequest();
@@ -37,20 +36,20 @@ let progress = $state("");
 let confirming = $state(false);
 let pending = $state<{ ids: string[]; scan: boolean; impact: string }>();
 const selectedIds = $derived(
-  new Set(sources.filter((source) => edits.get(source.id) ?? source.included).map((source) => source.id)),
+  new Set(libraries.filter((library) => edits.get(library.id) ?? library.included).map((library) => library.id)),
 );
-const dirty = $derived(sources.some((source) => source.included !== selectedIds.has(source.id)));
-const allSelected = $derived(sources.length > 0 && selectedIds.size === sources.length);
+const dirty = $derived(libraries.some((library) => library.included !== selectedIds.has(library.id)));
+const allSelected = $derived(libraries.length > 0 && selectedIds.size === libraries.length);
 const locked = $derived(busy || discovering);
 
 onDestroy(() => lifetime.abort());
 
-/** Leaves out `included` to go back to what is saved. */
-function select(group: ConnectionSource[], included?: boolean) {
+/** Omitting `included` discards local edits for this group. */
+function select(group: ConnectionLibrary[], included?: boolean) {
   const next = new Map(edits);
-  for (const source of group) {
-    if (included === undefined || source.included === included) next.delete(source.id);
-    else next.set(source.id, included);
+  for (const library of group) {
+    if (included === undefined || library.included === included) next.delete(library.id);
+    else next.set(library.id, included);
   }
   scans.cancel();
   edits = next;
@@ -72,7 +71,7 @@ async function save(scan: boolean) {
     await persist(ids, scan, false);
   } catch (cause) {
     if (lifetime.signal.aborted) return;
-    if (cause instanceof ApiRequestError && cause.code === "source_selection_confirmation_required") {
+    if (cause instanceof ApiRequestError && cause.code === "library_selection_confirmation_required") {
       pending = { ids, scan, impact: cause.message };
       confirming = true;
     } else {
@@ -85,9 +84,9 @@ async function save(scan: boolean) {
 
 async function persist(ids: string[], scan: boolean, confirmed: boolean) {
   scans.cancel();
-  const updated = await selectConnectionSources(
+  const updated = await selectConnectionLibraries(
     connectionId,
-    { sourceIds: ids, confirmSynchronizationImpact: confirmed, scan },
+    { libraryIds: ids, confirmSynchronizationImpact: confirmed, scan },
     { signal: lifetime.signal },
   );
   if (lifetime.signal.aborted) return;
@@ -96,23 +95,23 @@ async function persist(ids: string[], scan: boolean, confirmed: boolean) {
   onsaved(updated);
   saved = true;
   if (!scan) return;
-  const selected = updated.filter((source) => source.included && source.availability === "available");
+  const selected = updated.filter((library) => library.included && library.availability === "available");
   void followScans(selected, scans.start(lifetime.signal));
 }
 
-async function followScans(selected: ConnectionSource[], signal: AbortSignal) {
+async function followScans(selected: ConnectionLibrary[], signal: AbortSignal) {
   const failures: string[] = [];
-  for (const [index, source] of selected.entries()) {
+  for (const [index, library] of selected.entries()) {
     if (signal.aborted) return;
     progress = `Scanning in the background. ${index} of ${selected.length} finished.`;
     try {
-      const queued = await latestScan(source.id, { signal });
+      const queued = await getLatestScan(library.id, { signal });
       if (!queued) throw new Error("Couldn't find the queued scan.");
       const result = await waitForScan(queued, signal);
       requireCompletedScan(result);
     } catch (cause) {
       if (signal.aborted) return;
-      failures.push(`${source.displayName}: ${getErrorMessage(cause, "the scan failed")}`);
+      failures.push(`${library.displayName}: ${getErrorMessage(cause, "the scan failed")}`);
     }
   }
   if (signal.aborted) return;
@@ -168,10 +167,10 @@ async function confirm() {
             {saved}
             busy={busy && !scanning}
             disabled={busy}
-            oncancel={() => select(sources, undefined)}
+            oncancel={() => select(libraries, undefined)}
             onsave={() => save(false)}
           />
-          {#if sources.length}
+          {#if libraries.length}
             <Button
               size="sm"
               variant="ghost"
@@ -197,7 +196,7 @@ async function confirm() {
         {/if}
       {/snippet}
     </SectionHeading>
-    <p class="text-meta text-text-muted">{selectedIds.size} selected / {sources.length} discovered</p>
+    <p class="text-meta text-text-muted">{selectedIds.size} selected / {libraries.length} discovered</p>
   </header>
   {#if progress}
     <p
@@ -208,7 +207,7 @@ async function confirm() {
     </p>
   {/if}
   {#if error && !confirming}<Notice banner>{error}</Notice>{/if}
-  {#if sources.length}
+  {#if libraries.length}
     <CheckboxField
       class="page-gutter border-t border-border-subtle py-2.5 text-text-secondary"
       label="Select all"
@@ -216,16 +215,16 @@ async function confirm() {
       checked={allSelected}
       indeterminate={selectedIds.size > 0 && !allSelected}
       disabled={locked}
-      onCheckedChange={(checked) => select(sources, checked)}
+      onCheckedChange={(checked) => select(libraries, checked)}
     />
     <div class="divide-y divide-border-subtle border-t border-border-subtle">
-      {#each sources as source (source.id)}
-        <ConnectionSourceRow
-          {source}
+      {#each libraries as library (library.id)}
+        <ConnectionLibraryRow
+          {library}
           {connectionId}
-          selected={selectedIds.has(source.id)}
+          selected={selectedIds.has(library.id)}
           disabled={locked}
-          onselect={(included) => select([source], included)}
+          onselect={(included) => select([library], included)}
         />
       {/each}
     </div>

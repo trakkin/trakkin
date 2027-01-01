@@ -5,8 +5,8 @@ import { MappingEditor, type MappingDraft, type MappingEditorSource } from "@tra
 import { Button } from "@trakkin/svelte";
 import { getAbortSignal, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
+import { loadLibraryDirectory } from "#/lib/api/library-directory.ts";
 import { mappingEditorSource, mappingLibraries } from "#/lib/api/mappings.ts";
-import { loadSourceDirectory } from "#/lib/api/source-directory.ts";
 
 type Props = {
   open: boolean;
@@ -39,9 +39,9 @@ $effect(() => {
 
 async function loadLibraries(signal: AbortSignal) {
   try {
-    const { sources } = await loadSourceDirectory(signal);
+    const { libraries } = await loadLibraryDirectory(signal);
     if (signal.aborted) return;
-    allLibraries = { ...mappingEditorSource, sources: { ...mappingLibraries(sources), all: "All libraries" } };
+    allLibraries = { ...mappingEditorSource, sources: { ...mappingLibraries(libraries), all: "All libraries" } };
   } catch {
     // The editor can search without a list of libraries.
   }

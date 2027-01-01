@@ -7,10 +7,11 @@ test("a new connection opens its settings and can be forgotten again", async ({ 
   let reads = 0;
   await mockApi(page, {
     "GET /connections": () => (++reads === 1 ? apiError(503, "unavailable", "Connections are unavailable") : []),
-    "POST /connections": ({ body }) => connection({ ...body, status: "pending", sources: [] }),
+    "POST /connections": ({ body }) => connection({ ...body, status: "pending", libraries: [] }),
     "GET /connections/*/deletion-impact": deletionImpact,
-    "POST /connections/*/deletion": ({ params }) => {
+    "DELETE /connections/*": ({ params, body }) => {
       expect(params).toEqual([connectionId]);
+      expect(body).toEqual({ forget: true });
       return deletionImpact;
     },
   });
@@ -137,12 +138,12 @@ test("an unavailable connection shows its next attempt and recovers in place", a
   await mockApi(page, {
     "GET /connections": () => [
       online
-        ? connection({ sources: [] })
+        ? connection({ libraries: [] })
         : connection({
             status: "unavailable",
             retryAt: Date.now() + 8_000,
             discoveryError: "Server is offline.",
-            sources: [],
+            libraries: [],
           }),
     ],
   });
@@ -161,7 +162,7 @@ test("an unavailable connection shows its next attempt and recovers in place", a
 test("a library name finds its connection and links to the catalog", async ({ page }) => {
   await mockApi(page, {
     "GET /connections": [
-      connection({ sources: [library({ displayName: "Weekend films" })] }),
+      connection({ libraries: [library({ displayName: "Weekend films" })] }),
       connection({ id: "other", displayName: "Other account" }),
     ],
   });
@@ -171,6 +172,6 @@ test("a library name finds its connection and links to the catalog", async ({ pa
   await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
   await expect(page.getByRole("link", { name: "Open Weekend films in catalog" })).toHaveAttribute(
     "href",
-    `/catalog?connection=${connectionId}&source=${libraryId}`,
+    `/catalog?connection=${connectionId}&library=${libraryId}`,
   );
 });

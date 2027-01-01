@@ -24,7 +24,7 @@ test("provider choices are the installed ones and the newest stable release of t
       },
       {
         id: "revoked",
-        revokedAt: "2030-01-01",
+        revokedAt: Date.parse("2030-01-01"),
         availableProviders: [{ providerId: "revoked/org.example.media", versions: ["1.0.0"] }],
       },
     ],

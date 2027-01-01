@@ -2,7 +2,7 @@
 import { page } from "$app/state";
 import { Button, Field, Notice, TextInput } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { getSession, login, startOidc, type Session } from "#/lib/api/generated/client.ts";
+import { getSession, signIn, startOidc, type Session } from "#/lib/api/generated/client.ts";
 import AuthPanel from "#/lib/components/auth/AuthPanel.svelte";
 import { setSession } from "#/lib/state/session.ts";
 
@@ -16,7 +16,7 @@ let pending = $state<"password" | "oidc">();
 let error = $state(page.url.searchParams.get("signin") === "failed" ? "OpenID Connect sign-in failed. Try again." : "");
 const busy = $derived(!!pending);
 
-async function signIn(method: "password" | "oidc") {
+async function submit(method: "password" | "oidc") {
   if (busy) return;
   pending = method;
   error = "";
@@ -25,7 +25,7 @@ async function signIn(method: "password" | "oidc") {
       location.assign((await startOidc()).url);
       return;
     }
-    await login({ username: username.trim(), password });
+    await signIn({ username: username.trim(), password });
     const result = await getSession();
     if (!result.user) throw new Error("Couldn't save your session. Check that cookies are allowed and use HTTPS.");
     setSession(result);
@@ -49,7 +49,7 @@ async function signIn(method: "password" | "oidc") {
       class="space-y-4"
       onsubmit={(event) => {
         event.preventDefault();
-        void signIn("password");
+        void submit("password");
       }}
     >
       <Field label="Username">
@@ -90,7 +90,7 @@ async function signIn(method: "password" | "oidc") {
       variant={methods.password ? "secondary" : "primary"}
       loading={pending === "oidc"}
       disabled={busy}
-      onclick={() => signIn("oidc")}
+      onclick={() => submit("oidc")}
     >
       Sign in with OpenID Connect
     </Button>

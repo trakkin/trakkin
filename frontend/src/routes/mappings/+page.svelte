@@ -18,14 +18,14 @@ import { onDestroy, onMount, tick } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import {
   decideMapping,
-  mappingSources as getMappingSources,
-  mappingState as getMappingState,
+  getMappingState,
+  listMappings,
+  listMappingSources,
+  type ListMappingsParams,
   type MappingPage,
   type MappingResult,
-  type MappingSourceResponse as MappingSource,
-  type MappingStateResponse as MappingState,
-  queryMappings,
-  type QueryMappingsParams,
+  type MappingSource,
+  type MappingState,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { mappings } from "#/lib/components/layout/navigation.ts";
@@ -58,13 +58,13 @@ let paging = $state(false);
 let pageError = $state("");
 let selected = $state.raw<MappingResult>();
 let busy = $state(false);
-let removal = $state.raw<{ claim: MappingResult; revert: boolean }>();
+let removal = $state.raw<{ mapping: MappingResult; revert: boolean }>();
 let removeOpen = $state(false);
 const filters = $derived(mappingFilters(routePage.url.searchParams));
 const query = $derived({ ...filters, limit: pageLimit });
 const currentPage = $derived(pages[pageIndex]);
-const claims = $derived(currentPage?.items ?? []);
-const selectedIndex = $derived(claims.findIndex(({ claimId }) => claimId === selected?.claimId));
+const results = $derived(currentPage?.items ?? []);
+const selectedIndex = $derived(results.findIndex(({ mappingId }) => mappingId === selected?.mappingId));
 
 $effect(() => {
   const fingerprint = mappingState?.fingerprint;
@@ -89,7 +89,7 @@ async function loadState() {
   loading = true;
   error = "";
   try {
-    const [next, directory] = await Promise.all([getMappingState({ signal }), getMappingSources({ signal })]);
+    const [next, directory] = await Promise.all([getMappingState({ signal }), listMappingSources({ signal })]);
     if (signal.aborted) return;
     mappingState = next;
     sources = directory.sources;
@@ -107,19 +107,19 @@ function changed(next: MappingState) {
   mappingState = next;
 }
 
-async function loadPage(params: QueryMappingsParams) {
+async function loadPage(params: ListMappingsParams) {
   const signal = pageRequest.start(lifetime.signal);
   paging = true;
   pageError = "";
   try {
-    const page = await queryMappings(params, { signal });
+    const page = await listMappings(params, { signal });
     if (signal.aborted) return;
     if (params.cursor) {
       pages = [...pages, page];
       showPage(pageIndex + 1);
     } else {
       pages = [page];
-      selected = page.items.find(({ claimId }) => claimId === selected?.claimId);
+      selected = page.items.find(({ mappingId }) => mappingId === selected?.mappingId);
     }
   } catch (cause) {
     if (signal.aborted) return;
@@ -153,7 +153,7 @@ function sourceName(id: string) {
 }
 
 async function select(index: number) {
-  selected = claims[index];
+  selected = results[index];
   await tick();
   list?.querySelector<HTMLElement>("[aria-pressed=true]")?.scrollIntoView({ block: "nearest" });
 }
@@ -165,14 +165,14 @@ async function closeDetails() {
   trigger?.focus();
 }
 
-async function changeDecision(claim: MappingResult) {
+async function changeDecision(mapping: MappingResult) {
   if (!mappingState || busy) return;
   busy = true;
   pageError = "";
   try {
     mappingState = await decideMapping(
-      claim.claimId,
-      { expectedFingerprint: mappingState.fingerprint, rejected: !claim.rejected },
+      mapping.mappingId,
+      { expectedFingerprint: mappingState.fingerprint, rejected: !mapping.rejected },
       { signal: lifetime.signal },
     );
   } catch (cause) {
@@ -182,10 +182,10 @@ async function changeDecision(claim: MappingResult) {
   }
 }
 
-function confirmRemoval(claim: MappingResult, revert: boolean) {
+function confirmRemoval(mapping: MappingResult, revert: boolean) {
   if (busy) return;
   focus.remember();
-  removal = { claim, revert };
+  removal = { mapping, revert };
   removeOpen = true;
 }
 </script>
@@ -220,16 +220,16 @@ function confirmRemoval(claim: MappingResult, revert: boolean) {
         </Button>
       {/if}
     </MappingSearch>
-    {#if pageError && claims.length}<Notice banner>{pageError}</Notice>{/if}
+    {#if pageError && results.length}<Notice banner>{pageError}</Notice>{/if}
     {#if paging && !currentPage}
       <LoadingState label="Loading mappings&hellip;" />
-    {:else if pageError && !claims.length}
+    {:else if pageError && !results.length}
       <UnavailableState
         title="Mappings unavailable"
         description={pageError}
         onretry={loadState}
       />
-    {:else if !claims.length && mappingState.records !== "0"}
+    {:else if !results.length && mappingState.records > 0}
       <NoResults
         fill
         title={filters.catalogOnly ? "No mappings in your catalog" : "No matching mappings"}
@@ -237,7 +237,7 @@ function confirmRemoval(claim: MappingResult, revert: boolean) {
         onclear={() =>
           void goto(mappingHref(filters.catalogOnly ? Object.fromEntries(routePage.url.searchParams) : {}))}
       />
-    {:else if !claims.length}
+    {:else if !results.length}
       <EmptyState
         fill
         icon={Waypoints}
@@ -273,15 +273,15 @@ function confirmRemoval(claim: MappingResult, revert: boolean) {
         </div>
         <ul
           bind:this={list}
-          aria-label="Mapping claims"
+          aria-label="Mapping results"
           class="divide-y divide-border-subtle"
         >
-          {#each claims as claim (claim.claimId)}
+          {#each results as mapping (mapping.mappingId)}
             <MappingRow
-              {claim}
-              source={sourceName(claim.selectedSource)}
-              selected={claim.claimId === selected?.claimId}
-              onselect={() => (selected = claim)}
+              {mapping}
+              source={sourceName(mapping.selectedSource)}
+              selected={mapping.mappingId === selected?.mappingId}
+              onselect={() => (selected = mapping)}
             />
           {/each}
         </ul>
@@ -298,16 +298,16 @@ function confirmRemoval(claim: MappingResult, revert: boolean) {
       >
         {#if currentPage}
           <div class="flex items-baseline gap-1.5 whitespace-nowrap">
-            <dt class="order-2">{currentPage.records === "1" ? "record" : "records"}</dt>
-            <dd class="tabular-nums text-text-secondary">{BigInt(currentPage.records).toLocaleString()}</dd>
+            <dt class="order-2">{currentPage.records === 1 ? "record" : "records"}</dt>
+            <dd class="tabular-nums text-text-secondary">{currentPage.records.toLocaleString()}</dd>
           </div>
           <div class="flex items-baseline gap-1.5 whitespace-nowrap">
             <dt class="order-2">included</dt>
-            <dd class="tabular-nums text-text-secondary">{BigInt(currentPage.active).toLocaleString()}</dd>
+            <dd class="tabular-nums text-text-secondary">{currentPage.active.toLocaleString()}</dd>
           </div>
           <div class="flex items-baseline gap-1.5 whitespace-nowrap">
             <dt class="order-2">excluded</dt>
-            <dd class="tabular-nums text-text-secondary">{BigInt(currentPage.rejected).toLocaleString()}</dd>
+            <dd class="tabular-nums text-text-secondary">{currentPage.rejected.toLocaleString()}</dd>
           </div>
         {/if}
       </dl>
@@ -325,24 +325,24 @@ function confirmRemoval(claim: MappingResult, revert: boolean) {
 </SectionFrame>
 
 {#if selected}
-  {const claim = $derived(selected)}
+  {const mapping = $derived(selected)}
   <MappingInspector
-    {claim}
+    {mapping}
     {sourceName}
     {busy}
     onclose={closeDetails}
-    onedit={() => openMappingEditor({ edit: claim.claimId })}
-    ondecision={() => changeDecision(claim)}
-    onremove={(revert) => confirmRemoval(claim, revert)}
+    onedit={() => openMappingEditor({ edit: mapping.mappingId })}
+    ondecision={() => changeDecision(mapping)}
+    onremove={(revert) => confirmRemoval(mapping, revert)}
   >
     {#snippet navigation()}
       <DetailNavigation
         label="mapping"
         position={selectedIndex}
-        total={claims.length}
+        total={results.length}
         disabled={busy || paging}
         onprevious={selectedIndex > 0 ? () => select(selectedIndex - 1) : undefined}
-        onnext={selectedIndex + 1 < claims.length ? () => select(selectedIndex + 1) : undefined}
+        onnext={selectedIndex + 1 < results.length ? () => select(selectedIndex + 1) : undefined}
       />
     {/snippet}
   </MappingInspector>
@@ -351,7 +351,7 @@ function confirmRemoval(claim: MappingResult, revert: boolean) {
 {#if $currentUser?.admin && mappingState}
   <MappingEditorLoader
     fingerprint={mappingState.fingerprint}
-    {claims}
+    {results}
     endpoint={filters.endpoint}
     onsaved={changed}
     onreload={loadState}
@@ -360,7 +360,7 @@ function confirmRemoval(claim: MappingResult, revert: boolean) {
 
 <MappingRemoval
   bind:open={removeOpen}
-  claim={removal?.claim}
+  mapping={removal?.mapping}
   revert={!!removal?.revert}
   fingerprint={mappingState?.fingerprint ?? ""}
   onremoved={changed}

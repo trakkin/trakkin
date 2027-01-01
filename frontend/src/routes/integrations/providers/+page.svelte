@@ -15,11 +15,7 @@ import {
   Select,
   UnavailableState,
 } from "@trakkin/svelte";
-import {
-  changeProviderUpdatePolicy,
-  type ProviderResponse as Provider,
-  removeProvider,
-} from "#/lib/api/generated/client.ts";
+import { deleteProvider, updateProviderPolicy, type Provider } from "#/lib/api/generated/client.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
 import { integrations } from "#/lib/components/layout/navigation.ts";
 import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
@@ -111,7 +107,7 @@ function chooseVersion({ sourceId, providerId, version }: Provider) {
 
 async function changePolicy({ providerId, updatePolicy: current }: Provider, updatePolicy: Provider["updatePolicy"]) {
   if (updatePolicy === current) return;
-  await directory.change(providerId, (signal) => changeProviderUpdatePolicy(providerId, { updatePolicy }, { signal }));
+  await directory.change(providerId, (signal) => updateProviderPolicy(providerId, { updatePolicy }, { signal }));
 }
 
 function confirmRemoval(provider: Provider) {
@@ -125,7 +121,7 @@ async function remove() {
   const { providerId } = removing;
   const removed = await directory.change(
     providerId,
-    (signal) => removeProvider(providerId, { signal }),
+    (signal) => deleteProvider(providerId, { signal }),
     (message) => (removeError = message),
   );
   if (removed) removeOpen = false;

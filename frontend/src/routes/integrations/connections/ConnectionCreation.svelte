@@ -17,13 +17,13 @@ import {
 } from "@trakkin/svelte";
 import { getAbortSignal, onDestroy, tick, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type { ConnectionDirectoryEntry } from "#/lib/api/connections.ts";
 import {
   createConnection,
-  type ProviderResponse,
-  type ProviderSourceResponse,
   listProviders,
   listProviderSources,
+  type ConnectionDirectoryEntry,
+  type Provider,
+  type ProviderSource,
 } from "#/lib/api/generated/client.ts";
 import { type ProviderChoice, providerChoices } from "#/lib/presentation/providers.ts";
 import { currentUser } from "#/lib/state/session.ts";
@@ -42,8 +42,8 @@ let { open, selectedProvider = "", oncreated, onclose }: Props = $props();
 
 const lifetime = new AbortController();
 let providers = $state<ProviderChoice[]>([]);
-let installed = $state<ProviderResponse[]>([]);
-let repositories = $state<ProviderSourceResponse[]>([]);
+let installed = $state<Provider[]>([]);
+let repositories = $state<ProviderSource[]>([]);
 let nameInput = $state<HTMLInputElement>();
 let providerId = $state("");
 let name = $state("");
@@ -53,7 +53,7 @@ let revision = $state(0);
 let busy = $state(false);
 let error = $state("");
 let appliedSelection = "";
-/** Aborted when the form closes. A connection that is still being created then appears in the list instead. */
+// Closing the form must not cancel creation. A late result still belongs in the list.
 let visit: AbortSignal;
 const release = providerReleaseWorkflow(
   () => repositories,
@@ -148,7 +148,7 @@ async function submit(event: SubmitEvent) {
         icon: null,
         providerIcon: provider?.icon ?? null,
         providerName: provider?.name,
-        sources: [],
+        libraries: [],
       },
       unchanged,
     );
@@ -178,7 +178,7 @@ async function install(id: string, current: AbortSignal) {
 {#if open}
   <section
     aria-label="New connection"
-    id="connection-composer"
+    id="connection-creation"
     class="min-h-0 overflow-y-auto border-b border-border-strong bg-surface-raised/20"
   >
     <header class="page-gutter pt-3">

@@ -1,10 +1,10 @@
 <script lang="ts">
 import { Field, Select, TextInput } from "@trakkin/svelte";
-import type { AdapterField } from "#/lib/api/connections.ts";
+import type { ConfigurationField } from "#/lib/api/generated/client.ts";
 import { type FieldDrafts, fieldItems, fieldValue } from "#/routes/integrations/connections/fields.ts";
 
 type Props = {
-  fields: AdapterField[];
+  fields: ConfigurationField[];
   drafts: FieldDrafts;
   missing?: string[];
   savedSecrets?: string[];

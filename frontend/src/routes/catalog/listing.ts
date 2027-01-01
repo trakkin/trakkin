@@ -1,7 +1,7 @@
 import type { ArtworkImage } from "@trakkin/svelte";
 import { countLabel, joined, sentenceLabel } from "@trakkin/svelte/format";
-import type { CatalogEntry } from "#/lib/api/catalog.ts";
-import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import type { CatalogEntry } from "#/lib/api/generated/client.ts";
+import type { LibraryDirectoryEntry } from "#/lib/api/library-directory.ts";
 import { iconImages } from "#/lib/presentation/artwork.ts";
 import { connectionStatuses, connectionSummary } from "#/lib/presentation/connections.ts";
 import { trackingSummary } from "#/routes/catalog/state.ts";
@@ -23,13 +23,13 @@ function counts(values: string[]) {
   return result;
 }
 
-export function connectionRows(sources: SourceDirectoryEntry[]): CatalogRow[] {
-  const connections = new Map<string, { first: SourceDirectoryEntry; accounts: Set<string>; libraries: number }>();
-  for (const entry of sources) {
+export function connectionRows(libraries: LibraryDirectoryEntry[]): CatalogRow[] {
+  const connections = new Map<string, { first: LibraryDirectoryEntry; accounts: Set<string>; libraries: number }>();
+  for (const entry of libraries) {
     const id = entry.connection.id;
     const group = connections.get(id) ?? { first: entry, accounts: new Set<string>(), libraries: 0 };
     group.libraries++;
-    if (entry.source.accountDisplayName) group.accounts.add(entry.source.accountDisplayName);
+    if (entry.library.accountDisplayName) group.accounts.add(entry.library.accountDisplayName);
     connections.set(id, group);
   }
   const groups = [...connections.values()];
@@ -51,11 +51,13 @@ export function connectionRows(sources: SourceDirectoryEntry[]): CatalogRow[] {
   });
 }
 
-export function sourceRows(entries: SourceDirectoryEntry[]): CatalogRow[] {
-  const names = counts(entries.map(({ source }) => source.displayName));
-  const accounts = counts(entries.map(({ source }) => JSON.stringify([source.displayName, source.accountDisplayName])));
-  return entries.map(({ source }) => {
-    const { id, displayName: name, accountDisplayName: account, icon } = source;
+export function libraryRows(entries: LibraryDirectoryEntry[]): CatalogRow[] {
+  const names = counts(entries.map(({ library }) => library.displayName));
+  const accounts = counts(
+    entries.map(({ library }) => JSON.stringify([library.displayName, library.accountDisplayName])),
+  );
+  return entries.map(({ library }) => {
+    const { id, displayName: name, accountDisplayName: account, icon } = library;
     const duplicate = accounts.get(JSON.stringify([name, account])) !== 1;
     return {
       type: "library",
@@ -63,9 +65,9 @@ export function sourceRows(entries: SourceDirectoryEntry[]): CatalogRow[] {
       name,
       label:
         names.get(name) === 1 ? name : [name, account, duplicate || !account ? id : ""].filter(Boolean).join(" / "),
-      typeLabel: sentenceLabel(source.kind.name),
-      status: source.availability === "available" ? "Available" : "Unavailable",
-      ready: source.availability === "available",
+      typeLabel: sentenceLabel(library.kind.name),
+      status: library.availability === "available" ? "Available" : "Unavailable",
+      ready: library.availability === "available",
       details: account,
       images: iconImages(icon),
     };

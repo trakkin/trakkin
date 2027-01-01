@@ -4,7 +4,7 @@ import { apiError, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
 import { catalogEntry, noArtwork } from "#tests/support/catalog.ts";
 import {
-  claim,
+  mappingResult,
   corrected,
   fingerprint,
   gitSource,
@@ -20,9 +20,9 @@ const matched: MappingCatalogItem = {
   reference: "example.registry://movie/603",
   direct: true,
   connectionId: "cinema",
-  sourceId: "films",
+  libraryId: "films",
   connectionName: "Home",
-  sourceName: "Films",
+  libraryName: "Films",
   itemKey: "movie/42",
   title: "The Matrix",
   artwork: noArtwork,
@@ -31,8 +31,8 @@ const conflict = apiError(409, "mappings_changed", "Mappings changed");
 
 test("a mapping shows its catalog item and the search narrows by field, reference and title", async ({ page }) => {
   const items = [
-    { ...claim("known", original, ["local"]), catalogItems: [matched] },
-    claim("unmatched", corrected, ["local"]),
+    { ...mappingResult("known", original, ["local"]), catalogItems: [matched] },
+    mappingResult("unmatched", corrected, ["local"]),
   ];
   const { item } = catalogEntry(matched.title, matched.itemKey);
   item.metadata = {
@@ -47,7 +47,7 @@ test("a mapping shows its catalog item and the search narrows by field, referenc
       queries.push(query);
       return mappingPage(items);
     },
-    [`GET /sources/films/items/${utf8Hex(matched.itemKey)}`]: () => {
+    [`GET /libraries/films/items/${utf8Hex(matched.itemKey)}`]: () => {
       inspections += 1;
       return item;
     },
@@ -65,7 +65,7 @@ test("a mapping shows its catalog item and the search narrows by field, referenc
   const url = new URL((await link.getAttribute("href"))!, page.url());
   expect(url.pathname).toBe("/catalog");
   expect(url.searchParams.get("entry")).toBe("movie/42");
-  expect(url.searchParams.get("source")).toBe("films");
+  expect(url.searchParams.get("library")).toBe("films");
   await page.keyboard.press("Escape");
   await expect(row).toBeFocused();
 
@@ -99,25 +99,25 @@ test("a mapping shows its catalog item and the search narrows by field, referenc
 });
 
 test("records show their state and origin, and a deletion asks first", async ({ page }) => {
-  const episodes = claim("episodes", "example.tracker://show/1 <=> example.alternate://show/1", ["mirror"]);
+  const episodes = mappingResult("episodes", "example.tracker://show/1 <=> example.alternate://show/1", ["mirror"]);
   episodes.form.left.selections[0].target = "episode";
   episodes.form.left.selections[0].predicates = [
     { name: "season", kind: "exact", value: "1" },
     { name: "episode", kind: "range", lower: "1", upper: "26" },
   ];
-  const excluded = claim("excluded", corrected, ["local"], ["#@note Different editions"]);
+  const excluded = mappingResult("excluded", corrected, ["local"], ["#@note Different editions"]);
   const items = [
     episodes,
-    claim("several", "[a://1,a://2] <=> [b://1,b://2]", ["local", "mirror"]),
+    mappingResult("several", "[a://1,a://2] <=> [b://1,b://2]", ["local", "mirror"]),
     { ...excluded, rejected: true },
   ];
   await mockApi(page, {
     "GET /mappings/state": state(items),
     "GET /mappings": mappingPage(items),
-    "GET /mappings/sources": sourceList([localSource, gitSource()]),
+    "GET /mapping-sources": sourceList([localSource, gitSource()]),
   });
   await page.goto("/mappings");
-  const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
+  const rows = page.getByRole("list", { name: "Mapping results" }).getByRole("listitem");
   await expect(rows.nth(0)).toContainText("Season 1 \u00b7 Episode 1\u201326");
   await expect(rows.nth(0)).toContainText("Valid");
   await expect(rows.nth(1)).toContainText("a://1 +1");
@@ -141,8 +141,8 @@ test("records show their state and origin, and a deletion asks first", async ({ 
 });
 
 test("local changes open from their source and page through with the same filter", async ({ page }) => {
-  const local = claim("first", corrected, ["local"]);
-  const second = claim("second", "a://1 <=> b://1", ["local"]);
+  const local = mappingResult("first", corrected, ["local"]);
+  const second = mappingResult("second", "a://1 <=> b://1", ["local"]);
   const queries: URLSearchParams[] = [];
   await mockApi(page, {
     "GET /mappings/state": state([local, second]),
@@ -156,7 +156,7 @@ test("local changes open from their source and page through with the same filter
   await page.getByRole("button", { name: "Actions for Local", exact: true }).click();
   await page.getByRole("menuitem", { name: "View local changes", exact: true }).click();
   await expect(page).toHaveURL(/\/mappings\?source=local&catalog=false$/);
-  const list = page.getByRole("list", { name: "Mapping claims" });
+  const list = page.getByRole("list", { name: "Mapping results" });
   await expect(list).toContainText("movie/604");
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await expect(list).toContainText("a://1");
@@ -176,8 +176,8 @@ test("local changes open from their source and page through with the same filter
 
 test("the list starts with mappings for the catalog and can widen to all of them", async ({ page }) => {
   const items = [
-    { ...claim("in-catalog", original), catalogItems: [matched] },
-    { ...claim("elsewhere", "a://uncollected <=> b://uncollected"), rejected: true },
+    { ...mappingResult("in-catalog", original), catalogItems: [matched] },
+    { ...mappingResult("elsewhere", "a://uncollected <=> b://uncollected"), rejected: true },
   ];
   await mockApi(page, {
     "GET /mappings/state": state(items),
@@ -187,7 +187,7 @@ test("the list starts with mappings for the catalog and can widen to all of them
     },
   });
   await page.goto("/mappings");
-  const rows = page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem");
+  const rows = page.getByRole("list", { name: "Mapping results" }).getByRole("listitem");
   const totals = page.getByLabel("Mapping records").getByRole("definition");
   const filter = page.getByRole("switch", { name: "In catalog", exact: true });
   await expect(rows).toHaveCount(1);
@@ -206,7 +206,7 @@ test("the list starts with mappings for the catalog and can widen to all of them
 
 test("a refresh shows new catalog matches without touching an open draft", async ({ page }) => {
   const refreshed = Promise.withResolvers<void>();
-  const item = claim("item", original, ["local"]);
+  const item = mappingResult("item", original, ["local"]);
   let collected = false;
   await mockApi(page, {
     "GET /mappings/state": async () => {
@@ -214,10 +214,10 @@ test("a refresh shows new catalog matches without touching an open draft", async
       return state([item]);
     },
     "GET /mappings": () => mappingPage([{ ...item, catalogItems: collected ? [matched] : [] }]),
-    "GET /sources/*/items/*": catalogEntry(matched.title, matched.itemKey).item,
+    "GET /libraries/*/items/*": catalogEntry(matched.title, matched.itemKey).item,
   });
   await page.goto("/mappings");
-  const list = page.getByRole("list", { name: "Mapping claims", includeHidden: true });
+  const list = page.getByRole("list", { name: "Mapping results", includeHidden: true });
   await expect(list).toContainText("movie/603");
   collected = true;
   await page.getByRole("button", { name: "Refresh mappings", exact: true }).click();
@@ -236,13 +236,13 @@ test("a search cancels the page that is still loading for the previous one", asy
   const released = Promise.withResolvers<void>();
   await mockApi(page, {
     "GET /mappings": async ({ query }) => {
-      if (query.get("search") === "revised") return mappingPage([claim("new", corrected)]);
+      if (query.get("search") === "revised") return mappingPage([mappingResult("new", corrected)]);
       if (query.has("cursor")) await released.promise;
-      return { ...mappingPage([claim("first", original)]), nextCursor: "more" };
+      return { ...mappingPage([mappingResult("first", original)]), nextCursor: "more" };
     },
   });
   await page.goto("/mappings");
-  const list = page.getByRole("list", { name: "Mapping claims" });
+  const list = page.getByRole("list", { name: "Mapping results" });
   await expect(list).toContainText("movie/603");
   const aborted = page.waitForEvent("requestfailed", (request) => request.url().includes("cursor=more"));
   await page.getByRole("button", { name: "Next page", exact: true }).click();
@@ -261,12 +261,12 @@ test("a page from a changed catalog restarts the list", async ({ page }) => {
         changed = true;
         return conflict;
       }
-      if (changed) return mappingPage([claim("fresh", corrected)]);
-      return { ...mappingPage([claim("first", original)]), nextCursor: "old" };
+      if (changed) return mappingPage([mappingResult("fresh", corrected)]);
+      return { ...mappingPage([mappingResult("first", original)]), nextCursor: "old" };
     },
   });
   await page.goto("/mappings");
-  const list = page.getByRole("list", { name: "Mapping claims" });
+  const list = page.getByRole("list", { name: "Mapping results" });
   const next = page.getByRole("button", { name: "Next page", exact: true });
   await expect(list).toContainText("movie/603");
   await next.click();
@@ -278,7 +278,7 @@ test("a deletion applies to the revision that was confirmed and can be confirmed
   page,
 }) => {
   const refreshed = Promise.withResolvers<void>();
-  const items = [claim("original", original, ["local"])];
+  const items = [mappingResult("original", original, ["local"])];
   const writes: unknown[] = [];
   let reads = 0;
   await mockApi(page, {
@@ -294,7 +294,7 @@ test("a deletion applies to the revision that was confirmed and can be confirmed
   });
   await page.goto("/mappings");
   const refresh = page.getByRole("button", { name: "Refresh mappings", exact: true, includeHidden: true });
-  await expect(page.getByRole("list", { name: "Mapping claims" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Mapping results" })).toBeVisible();
   await refresh.click();
   const mapping = await inspectMapping(page, "movie/603");
   await mapping.getByRole("button", { name: "Delete mapping", exact: true }).click();
@@ -311,13 +311,13 @@ test("a deletion applies to the revision that was confirmed and can be confirmed
 });
 
 test("a local decision can be reverted to the shared record", async ({ page }) => {
-  let items = [claim("original", original, ["local", "mirror"])];
+  let items = [mappingResult("original", original, ["local", "mirror"])];
   await mockApi(page, {
     "GET /mappings/state": () => state(items),
     "GET /mappings": () => mappingPage(items),
     "POST /mappings/original/revert": ({ body }) => {
       expect(body).toEqual({ expectedFingerprint: fingerprint });
-      items = [claim("original", original, ["mirror"])];
+      items = [mappingResult("original", original, ["mirror"])];
       return state(items, "reverted");
     },
   });

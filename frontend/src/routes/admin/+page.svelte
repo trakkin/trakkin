@@ -15,7 +15,7 @@ import {
 import { formatTimestamp } from "@trakkin/svelte/format";
 import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { auditHistory, serverOverview, type AuditEvent, type Overview } from "#/lib/api/generated/client.ts";
+import { getServerOverview, listAuditEvents, type AuditEvent, type Overview } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { administration } from "#/lib/components/layout/navigation.ts";
 import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
@@ -38,11 +38,13 @@ async function load() {
   loading = true;
   error = "";
   try {
-    const loaded = await Promise.all([
-      serverOverview({ signal }),
-      auditHistory({ limit: 5 }, { signal }).catch(() => undefined),
+    const [server, audit] = await Promise.all([
+      getServerOverview({ signal }),
+      listAuditEvents({ limit: 5 }, { signal }).catch(() => undefined),
     ]);
-    if (!signal.aborted) [overview, recent] = loaded;
+    if (signal.aborted) return;
+    overview = server;
+    recent = audit?.events;
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load the server's status.");
   } finally {
@@ -67,7 +69,7 @@ async function load() {
 
 <SectionFrame
   section={administration}
-  refresh={{ label: "Refresh overview", loading: loading, onclick: load }}
+  refresh={{ label: "Refresh overview", loading, onclick: load }}
 >
   {#if error}
     <UnavailableState

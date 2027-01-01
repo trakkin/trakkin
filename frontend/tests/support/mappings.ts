@@ -6,7 +6,7 @@ import type {
   MappingEntry,
   MappingPage,
   MappingResult,
-  MappingSourceResponse as MappingSource,
+  MappingSource,
   PredicateForm,
   SelectionForm,
 } from "#/lib/api/generated/client.ts";
@@ -22,7 +22,7 @@ export const localSource: MappingSource = {
   displayName: "Local",
   kind: "local",
   enabled: true,
-  cachedRecords: "2",
+  cachedRecords: 2,
   consecutiveFailures: 0,
 };
 
@@ -45,7 +45,7 @@ export function sourceList(sources: MappingSource[], revision = fingerprint) {
   return { fingerprint: revision, sources };
 }
 
-export const claim = (
+export const mappingResult = (
   id: string,
   statement: string,
   sources = ["community"],
@@ -53,7 +53,7 @@ export const claim = (
 ): MappingResult => {
   const [left, right = ""] = statement.split(" <=> ");
   return {
-    claimId: id,
+    mappingId: id,
     canonicalStatement: statement,
     canonicalRecord: `${[...metadata, statement].join("\n")}\n`,
     form: { operator: "<=>", left: expression(left), right: expression(right) },
@@ -66,9 +66,9 @@ export const claim = (
 };
 export const state = (items: MappingResult[], revision = fingerprint) => ({
   fingerprint: revision,
-  records: String(items.length),
-  active: String(items.filter((item) => !item.rejected).length),
-  rejected: String(items.filter((item) => item.rejected).length),
+  records: items.length,
+  active: items.filter((item) => !item.rejected).length,
+  rejected: items.filter((item) => item.rejected).length,
 });
 
 export function mappingPage(items: MappingResult[], revision = fingerprint): MappingPage {
@@ -133,6 +133,6 @@ export async function pickEntry(choose: Locator, reference: string) {
 }
 
 export async function inspectMapping(page: Page, reference: string) {
-  await page.getByRole("list", { name: "Mapping claims" }).getByRole("button", { name: reference }).click();
+  await page.getByRole("list", { name: "Mapping results" }).getByRole("button", { name: reference }).click();
   return inspector(page, "Mapping");
 }

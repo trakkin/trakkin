@@ -1,7 +1,7 @@
 import type { ReadonlyURLSearchParams } from "$app/state";
-import type { QueryMappingsParams } from "#/lib/api/generated/client.ts";
+import type { ListMappingsParams } from "#/lib/api/generated/client.ts";
 
-export type MappingFilters = Pick<QueryMappingsParams, "catalogOnly" | "endpoint" | "operator" | "search" | "source">;
+export type MappingFilters = Pick<ListMappingsParams, "catalogOnly" | "endpoint" | "operator" | "search" | "source">;
 
 export function mappingFilters(params: ReadonlyURLSearchParams): MappingFilters {
   const operator = params.get("operator");

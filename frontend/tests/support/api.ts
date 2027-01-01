@@ -50,23 +50,23 @@ export function instanceSettings(overrides: Partial<InstanceSettings> = {}): Ins
 
 const defaults: Routes = {
   "GET /activity": { events: [], nextCursor: null },
-  "GET /admin/audit": [],
+  "GET /admin/audit": { events: [], nextCursor: null },
   "GET /auth/session": session(),
   "GET /connections": [],
-  "GET /connections/*/discovery": null,
-  "GET /connections/*/inspection": {
+  "GET /connections/*/discoveries/latest": null,
+  "GET /connections/*/inspect": {
     fields: [],
     settings: [],
     configuredSecretKeys: [],
     fieldProblems: [],
     authenticationMethods: [],
   },
-  "GET /connections/*/sources": [],
+  "GET /connections/*/libraries": [],
   "GET /logs": { entries: [], hasMoreBefore: false, hasMoreAfter: false },
   "GET /logs/stream": reply({ contentType: "text/event-stream", body: ":ping\n\n" }),
   "GET /mappings": mappingPage([]),
   "GET /mappings/entries": [],
-  "GET /mappings/sources": sourceList([localSource]),
+  "GET /mapping-sources": sourceList([localSource]),
   "GET /mappings/state": state([]),
   "POST /mappings/check": ({ body }) => checked(body),
   "GET /notifications": [],
@@ -74,7 +74,7 @@ const defaults: Routes = {
   "GET /providers": [provider()],
   "GET /settings/instance": instanceSettings(),
   "GET /settings/sign-in": { ownerLinked: false, hasPassword: true, managed: false, hasSecret: false },
-  "GET /sources/*/items/filters": [
+  "GET /libraries/*/items/filters": [
     {
       group: "identifiers",
       name: "key",
@@ -84,10 +84,10 @@ const defaults: Routes = {
       operators: [{ name: "eq", label: "is", arity: "one" }],
     },
   ],
-  "GET /sources/*/items/*/artwork/*": apiError(404, "image_not_found", "Image not found"),
-  "GET /sources/*/items/*/events": { events: [], nextCursor: null },
-  "GET /sources/*/items/*/locks": [],
-  "GET /sources/*/profile": {
+  "GET /libraries/*/items/*/artwork/*": apiError(404, "image_not_found", "Image not found"),
+  "GET /libraries/*/items/*/events": { events: [], nextCursor: null },
+  "GET /libraries/*/items/*/locks": [],
+  "GET /libraries/*/profile": {
     callbacks: false,
     capabilityProfiles: [],
     listEvents: false,
@@ -96,7 +96,7 @@ const defaults: Routes = {
     writeEvents: false,
     firstWatchOnly: false,
   },
-  "GET /sources/*/scans/latest": null,
+  "GET /libraries/*/scans/latest": null,
   "GET /sync/findings": { groups: [], nextCursor: null },
   "GET /sync/policies": [],
   "GET /sync/runs": { runs: [], nextCursor: null },

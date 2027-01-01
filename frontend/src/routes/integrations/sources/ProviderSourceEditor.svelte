@@ -1,13 +1,14 @@
 <script lang="ts">
 import { Button, CheckboxField, Dialog, Field, Notice, TextInput } from "@trakkin/svelte";
 import { untrack } from "svelte";
-import type { ProviderPublisher, TrustProviderSourceRequest } from "#/lib/api/generated/client.ts";
-import SourceChecks from "#/routes/integrations/sources/SourceChecks.svelte";
+import type { CreateProviderSourceRequest, ProviderPublisher } from "#/lib/api/generated/client.ts";
+import SourceChecks from "#/lib/components/SourceChecks.svelte";
+import { checkInterval, checkSchedule } from "#/lib/presentation/source-checks.ts";
 import SourcePublisher from "#/routes/integrations/sources/SourcePublisher.svelte";
 
 type Props = {
   open: boolean;
-  onsave: (input: TrustProviderSourceRequest, onerror: (message: string) => void) => Promise<boolean>;
+  onsave: (input: CreateProviderSourceRequest, onerror: (message: string) => void) => Promise<boolean>;
 };
 
 let { open = $bindable(false), onsave }: Props = $props();
@@ -15,7 +16,7 @@ let { open = $bindable(false), onsave }: Props = $props();
 let form = $state<HTMLFormElement>();
 let input = $state<HTMLInputElement>();
 let repositoryUrl = $state("");
-let checks = $state({ enabled: true, intervalMinutes: 360 });
+let checks = $state(checkSchedule());
 let publisher = $state<ProviderPublisher | null>(null);
 let trusted = $state(false);
 let busy = $state(false);
@@ -25,7 +26,7 @@ $effect(() => {
   if (!open) return;
   untrack(() => {
     repositoryUrl = "";
-    checks = { enabled: true, intervalMinutes: 360 };
+    checks = checkSchedule();
     publisher = null;
     trusted = false;
     error = "";
@@ -44,11 +45,11 @@ function signer(): ProviderPublisher | undefined {
       identities: publisher.identities.map((identity) => identity.trim()).filter(Boolean),
     };
   }
-  if (publisher?.method === "publicKey") return { method: "publicKey", pem: publisher.pem.trim() };
+  if (publisher?.method === "public_key") return { method: "public_key", pem: publisher.pem.trim() };
 }
 
 function signerProblem(signer?: ProviderPublisher) {
-  if (signer?.method === "publicKey" && !signer.pem) return "Enter the publisher's public key.";
+  if (signer?.method === "public_key" && !signer.pem) return "Enter the publisher's public key.";
   if (signer?.method !== "keyless") return "";
   const { issuer, identities } = signer;
   if (!issuer || !identities.length) return "Enter the OIDC issuer and at least one certificate identity.";
@@ -64,7 +65,12 @@ async function save(trustExecution: boolean) {
   if (error) return;
   busy = true;
   const saved = await onsave(
-    { repositoryUrl: repositoryUrl.trim(), checks, trustExecution, publisher },
+    {
+      repositoryUrl: repositoryUrl.trim(),
+      intervalMinutes: checkInterval(checks),
+      trustExecution,
+      publisher,
+    },
     (message) => (error = message),
   );
   busy = false;

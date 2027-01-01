@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AdapterField, ConnectionInspection } from "#/lib/api/connections.ts";
+import type { ConfigurationField, ConnectionInspection } from "#/lib/api/generated/client.ts";
 import {
-  adapterValue,
+  configurationValue,
   authenticationInput,
   configurationInput,
   fieldValue,
@@ -10,7 +10,7 @@ import {
   valueToDraft,
 } from "#/routes/integrations/connections/fields.ts";
 
-const field: AdapterField = {
+const field: ConfigurationField = {
   key: "name",
   displayName: "Name",
   valueKind: "text",
@@ -59,21 +59,24 @@ test("configuration omits blank saved secrets and never uses a secret default", 
 test("configuration drafts preserve full-width integers, decimal precision and arbitrary bytes", () => {
   for (const [valueKind, kind] of [
     ["integer", "integer"],
-    ["timestamp", "timestampMilliseconds"],
+    ["timestamp", "timestamp_milliseconds"],
   ] as const) {
     for (const value of ["9223372036854775807", "-9223372036854775808", "9007199254740993"]) {
       const wire = { kind, value };
-      assert.deepEqual(adapterValue({ ...field, valueKind }, valueToDraft(wire)!), wire);
+      assert.deepEqual(configurationValue({ ...field, valueKind }, valueToDraft(wire)!), wire);
     }
     for (const raw of ["1.5", "NaN", "", "1e3", "01", "-0", "9223372036854775808", "-9223372036854775809"]) {
-      assert.throws(() => adapterValue({ ...field, valueKind }, raw), /Name must be a signed 64-bit integer/);
+      assert.throws(() => configurationValue({ ...field, valueKind }, raw), /Name must be a signed 64-bit integer/);
     }
   }
-  assert.deepEqual(adapterValue({ ...field, valueKind: "boolean" }, "false"), { kind: "boolean", value: false });
-  assert.deepEqual(adapterValue({ ...field, valueKind: "decimal" }, "1.2300"), { kind: "decimal", value: "1.2300" });
+  assert.deepEqual(configurationValue({ ...field, valueKind: "boolean" }, "false"), { kind: "boolean", value: false });
+  assert.deepEqual(configurationValue({ ...field, valueKind: "decimal" }, "1.2300"), {
+    kind: "decimal",
+    value: "1.2300",
+  });
   const bytes = { kind: "bytes" as const, value: "0080ffe282" };
-  assert.deepEqual(adapterValue({ ...field, valueKind: "bytes" }, valueToDraft(bytes)!), bytes);
-  assert.throws(() => adapterValue({ ...field, valueKind: "bytes" }, "800"), /must be hexadecimal/);
+  assert.deepEqual(configurationValue({ ...field, valueKind: "bytes" }, valueToDraft(bytes)!), bytes);
+  assert.throws(() => configurationValue({ ...field, valueKind: "bytes" }, "800"), /must be hexadecimal/);
   assert.deepEqual(
     configurationInput(
       {

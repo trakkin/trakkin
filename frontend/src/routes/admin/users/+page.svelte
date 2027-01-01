@@ -25,7 +25,7 @@ import {
 import { formatTimestamp } from "@trakkin/svelte/format";
 import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } from "#/lib/api/generated/client.ts";
+import { deleteUser, listUsers, revokeSessions, updateUserAccess, type Account } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { administration } from "#/lib/components/layout/navigation.ts";
 import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
@@ -113,7 +113,7 @@ function ask(user: Account, action: "access" | "revoke" | "delete") {
       description: user.disabled
         ? "They'll be able to sign in again."
         : "They'll be signed out on all devices and won't be able to sign back in. Their data will be kept.",
-      run: () => setUserAccess(user.id, { disabled: !user.disabled }),
+      run: () => updateUserAccess(user.id, { disabled: !user.disabled }),
     },
     revoke: {
       title: `Sign ${user.name} out on all devices?`,

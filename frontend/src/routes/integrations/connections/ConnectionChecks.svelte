@@ -3,8 +3,11 @@ import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import { Checkbox, Chip, Notice, Panel, SectionHeading } from "@trakkin/svelte";
 import { tick } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
-import type { ConnectionDirectoryEntry } from "#/lib/api/connections.ts";
-import { changeConnectionChecks, type ConnectionChecks } from "#/lib/api/generated/client.ts";
+import {
+  updateConnectionChecks,
+  type ConnectionChecks,
+  type ConnectionDirectoryEntry,
+} from "#/lib/api/generated/client.ts";
 import SectionSaveActions from "#/lib/components/SectionSaveActions.svelte";
 import { cronFieldCountError } from "#/lib/presentation/cron.ts";
 import CronInput from "#/routes/integrations/connections/CronInput.svelte";
@@ -50,7 +53,7 @@ async function save(event: SubmitEvent) {
   if (incomplete) return reject(incomplete);
   busy = true;
   try {
-    const updated = await changeConnectionChecks(connection.id, checks, { signal });
+    const updated = await updateConnectionChecks(connection.id, checks, { signal });
     if (signal.aborted) return;
     onsaved(updated.checks);
     saved = true;

@@ -2,35 +2,35 @@ import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { getAbortSignal, untrack } from "svelte";
 import { activeScan, requireCompletedScan, waitForScan } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { latestScan, startScan, type Scan } from "#/lib/api/generated/client.ts";
+import { getLatestScan, startScan, type Scan } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 
 type Options = {
-  sourceId: () => string | undefined;
+  libraryId: () => string | undefined;
   reload: () => Promise<void>;
   report: (message: string) => void;
 };
 
-export function catalogScan({ sourceId, reload, report }: Options) {
+export function catalogScan({ libraryId, reload, report }: Options) {
   const request = latestRequest();
   let scan = $state<Scan>();
   let busy = $state(false);
-  const id = $derived(sourceId());
-  const active = $derived(scan?.sourceId === id ? scan : undefined);
+  const id = $derived(libraryId());
+  const active = $derived(scan?.libraryId === id ? scan : undefined);
 
   $effect(() => {
-    const source = id;
+    const library = id;
     busy = false;
     scan = undefined;
-    if (!source) return;
+    if (!library) return;
     const signal = getAbortSignal();
     let initialized = false;
     async function check(signal: AbortSignal) {
-      if (busy || !source) return;
+      if (busy || !library) return;
       const previous = scan;
-      const latest = await latestScan(source, { signal });
+      const latest = await getLatestScan(library, { signal });
       if (signal.aborted || busy || previous !== scan) return;
-      if (latest && latest.sourceId === source) {
+      if (latest && latest.libraryId === library) {
         scan = latest;
         if (
           initialized &&
@@ -55,14 +55,14 @@ export function catalogScan({ sourceId, reload, report }: Options) {
   });
 
   async function start() {
-    const source = sourceId();
-    if (!source || busy || activeScan(active)) return;
+    const library = libraryId();
+    if (!library || busy || activeScan(active)) return;
     const signal = request.start();
     busy = true;
     report("");
     try {
-      const final = await waitForScan(await startScan(source, { signal }), signal, (value) => {
-        if (!signal.aborted && source === sourceId()) scan = value;
+      const final = await waitForScan(await startScan(library, { signal }), signal, (value) => {
+        if (!signal.aborted && library === libraryId()) scan = value;
       });
       requireCompletedScan(final);
       if (!signal.aborted) await reload();

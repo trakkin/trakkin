@@ -17,16 +17,20 @@ test("discovery polls only the task already started by the workflow", async (con
   const paths: string[] = [];
   context.mock.method(globalThis, "fetch", async (path: string) => {
     paths.push(path);
-    if (path.endsWith("/discovery")) return Response.json({ id: "discovery", terminal: true, status: "succeeded" });
+    if (path.endsWith("/discoveries/latest"))
+      return Response.json({ id: "discovery", terminal: true, status: "succeeded" });
     return Response.json([]);
   });
   const pending = waitForDiscovery("connection", discoveryTask, new AbortController().signal);
   context.mock.timers.tick(250);
   assert.deepEqual(await pending, []);
-  assert.deepEqual(paths, ["/api/v1/connections/connection/discovery", "/api/v1/connections/connection/sources"]);
+  assert.deepEqual(paths, [
+    "/api/v1/connections/connection/discoveries/latest",
+    "/api/v1/connections/connection/libraries",
+  ]);
 });
 
-test("discovery preserves failed and cancelled messages without listing sources", async (context) => {
+test("discovery preserves failed and cancelled messages without listing libraries", async (context) => {
   context.mock.method(globalThis, "fetch", () => assert.fail("Terminal tasks must not fetch"));
   for (const status of ["failed", "cancelled"]) {
     await assert.rejects(
@@ -41,7 +45,7 @@ test("discovery preserves failed and cancelled messages without listing sources"
 test("a replaced discovery cannot satisfy a wait for the original task", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
   context.mock.method(globalThis, "fetch", async (path: string) => {
-    assert.equal(path, "/api/v1/connections/connection/discovery");
+    assert.equal(path, "/api/v1/connections/connection/discoveries/latest");
     return Response.json({ ...discoveryTask, id: "replacement", terminal: true, status: "succeeded" });
   });
   const pending = waitForDiscovery("connection", discoveryTask, new AbortController().signal);

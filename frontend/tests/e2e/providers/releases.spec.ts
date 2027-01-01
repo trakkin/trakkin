@@ -1,4 +1,4 @@
-import type { ProviderInstallationResponse as Installation } from "#/lib/api/generated/client.ts";
+import type { ProviderInstallation as Installation } from "#/lib/api/generated/client.ts";
 import { apiError, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
 import {
@@ -26,7 +26,7 @@ const listed = {
   "GET /provider-sources": [providerSource()],
   "GET /provider-sources/*/providers/*/releases/*": ({ params }: { params: string[] }) =>
     providerRelease({ version: params[2] }),
-  "GET /providers/*/history": [installation()],
+  "GET /providers/*/installations": [installation()],
 };
 
 test("an installed provider loads its release and version history only when opened", async ({ page }) => {
@@ -38,7 +38,7 @@ test("an installed provider loads its release and version history only when open
       return providerRelease({ publisher: "Trusted signer", indexDigest: installedDigest });
     },
     "GET /providers": [provider({ publisher: "Trusted signer" })],
-    "GET /providers/*/history": () => {
+    "GET /providers/*/installations": () => {
       reads += 1;
       const older = Array.from({ length: 5 }, (_, index) => installation({ version: `0.${9 - index}.0` }));
       return [installation({ automatic: true }), ...older];

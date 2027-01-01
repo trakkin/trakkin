@@ -28,25 +28,24 @@ import {
 } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
 import { onMount, untrack } from "svelte";
-import type { CatalogEntry } from "#/lib/api/catalog.ts";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
-import { getCatalog, type Item } from "#/lib/api/generated/client.ts";
+import { listItems, type CatalogEntry, type Item } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
 import CatalogDetails from "#/routes/catalog/CatalogDetails.svelte";
 import CatalogListing from "#/routes/catalog/CatalogListing.svelte";
 import CatalogRecovery from "#/routes/catalog/CatalogRecovery.svelte";
 import CatalogScanButton from "#/routes/catalog/CatalogScanButton.svelte";
 import CatalogSearch from "#/routes/catalog/CatalogSearch.svelte";
-import { connectionRows, entryName, entryRow, sourceRows, type CatalogRow } from "#/routes/catalog/listing.ts";
+import { connectionRows, entryName, entryRow, libraryRows, type CatalogRow } from "#/routes/catalog/listing.ts";
 import { catalogUrl, readCatalogLocation, type CatalogLocation } from "#/routes/catalog/location.ts";
 import { catalogLayout } from "#/routes/catalog/page-layout.ts";
 import { CatalogPages, type CatalogWindow } from "#/routes/catalog/pages.ts";
 import { type CatalogViewMode, catalogViewPreference, isCatalogViewMode } from "#/routes/catalog/preferences.ts";
 import { catalogScan } from "#/routes/catalog/scan.svelte.ts";
 
-type Props = { data: SourceDirectory; onreload: () => Promise<void> };
+type Props = { data: LibraryDirectory; onreload: () => Promise<void> };
 
 let { data, onreload }: Props = $props();
 
@@ -65,31 +64,31 @@ let error = $state("");
 let invalidSearch = $state(false);
 const location = $derived(readCatalogLocation(page.url));
 const connectionId = $derived(location.connection);
-const sourceId = $derived(location.source);
+const libraryId = $derived(location.library);
 const parent = $derived(location.path.at(-1)?.key);
 const descendants = $derived(location.descendants);
 const appliedSearch = $derived(location.search);
 const appliedFilter = $derived(location.filter);
-// Built from single values, so that selecting an entry doesn't load the page again.
+// Selecting an entry changes the URL but must not reload the page.
 const filters = $derived({
   parent,
   search: appliedSearch.trim() || undefined,
   filter: appliedFilter || undefined,
   descendants: descendants || undefined,
 });
-const connections = $derived(connectionRows(data.sources));
+const connections = $derived(connectionRows(data.libraries));
 const connection = $derived(connections.find((row) => row.id === connectionId));
-const libraries = $derived(data.sources.filter((entry) => entry.connection.id === connectionId));
-const sources = $derived(sourceRows(libraries));
-const library = $derived(libraries.find((entry) => entry.source.id === sourceId));
-const source = $derived(library?.source);
+const libraries = $derived(data.libraries.filter((entry) => entry.connection.id === connectionId));
+const choices = $derived(libraryRows(libraries));
+const selectedLibrary = $derived(libraries.find((entry) => entry.library.id === libraryId));
+const library = $derived(selectedLibrary?.library);
 const crumbs = $derived([
   { label: "Connections", onclick: showConnections },
   ...(connection ? [{ label: connection.name, onclick: showLibraries }] : []),
-  ...(source ? [{ label: source.displayName, onclick: () => setDepth(0) }] : []),
+  ...(library ? [{ label: library.displayName, onclick: () => setDepth(0) }] : []),
   ...location.path.map(({ title }, index) => ({ label: title, onclick: () => setDepth(index + 1) })),
 ]);
-const browse = $derived({ library: source, filters, pages: new CatalogPages() });
+const browse = $derived({ library, filters, pages: new CatalogPages() });
 const layout = $derived(
   space &&
     catalogLayout(
@@ -104,13 +103,13 @@ const pageSize = $derived(layout?.limit);
 const entries = $derived(currentPage?.entries ?? []);
 const selectedIndex = $derived(location.entry ? entries.findIndex(({ item }) => item.key === location.entry) : -1);
 const focusedEntry = $derived(inspected?.item.key === location.entry ? inspected : entries[selectedIndex]);
-const rows = $derived(source ? entries.map(entryRow) : connection ? sources : connections);
+const rows = $derived(library ? entries.map(entryRow) : connection ? choices : connections);
 let pendingSearch: string | undefined;
 let activeBrowse: typeof browse | undefined;
 let inspectionTrigger: HTMLButtonElement | undefined;
 let anchor = 0;
 const scan = catalogScan({
-  sourceId: () => source?.id,
+  libraryId: () => library?.id,
   reload: () => onreload(),
   report: (message) => (error = message),
 });
@@ -121,18 +120,18 @@ onMount(() => {
 });
 
 $effect(() => {
-  if (connectionId && !connection) untrack(() => void openSource("", "", true));
-  else if (sourceId && !source) untrack(() => void openSource(connectionId, "", true));
+  if (connectionId && !connection) untrack(() => void openLibrary("", "", true));
+  else if (libraryId && !library) untrack(() => void openLibrary(connectionId, "", true));
 });
 
 $effect(() => {
-  void sourceId;
+  void libraryId;
   if (pendingSearch !== appliedSearch) query = appliedSearch;
 });
 
 $effect(() => {
   const text = query;
-  if (!sourceId || text === appliedSearch) return;
+  if (!libraryId || text === appliedSearch) return;
   const timer = setTimeout(() => void submitSearch(text), 250);
   return () => clearTimeout(timer);
 });
@@ -185,7 +184,7 @@ $effect(() => {
 });
 
 async function submitSearch(text: string) {
-  if (!sourceId || text === appliedSearch || text === pendingSearch) return;
+  if (!libraryId || text === appliedSearch || text === pendingSearch) return;
   pendingSearch = text;
   try {
     await navigate({ search: text, entry: "" }, true);
@@ -208,7 +207,7 @@ async function loadPage(start: number, turn = false) {
     const result = await pages.read(
       start,
       limit,
-      (limit, cursor) => getCatalog(id, { ...filters, cursor, limit }, { signal }),
+      (limit, cursor) => listItems(id, { ...filters, cursor, limit }, { signal }),
       signal,
     );
     if (signal.aborted) return;
@@ -240,8 +239,8 @@ function clearSearch() {
   void navigate({ search: "", filter: "", entry: "" }, true);
 }
 
-function openSource(connection: string, source = "", replace = false) {
-  return navigate({ connection, source, path: [], descendants: false, search: "", filter: "", entry: "" }, replace);
+function openLibrary(connection: string, library = "", replace = false) {
+  return navigate({ connection, library, path: [], descendants: false, search: "", filter: "", entry: "" }, replace);
 }
 
 function focusChoice(kind: "connection" | "library", id?: string) {
@@ -251,13 +250,13 @@ function focusChoice(kind: "connection" | "library", id?: string) {
 
 async function showConnections() {
   const previousId = connectionId;
-  await openSource("");
+  await openLibrary("");
   focusChoice("connection", previousId);
 }
 
 async function showLibraries() {
-  const previousId = sourceId;
-  await openSource(connectionId);
+  const previousId = libraryId;
+  await openLibrary(connectionId);
   focusChoice("library", previousId);
 }
 
@@ -267,10 +266,10 @@ async function openRow(row: CatalogRow, trigger: HTMLButtonElement) {
     inspected = row.entry;
     await navigate({ entry: row.id });
   } else if (row.type === "connection") {
-    await openSource(row.id);
+    await openLibrary(row.id);
     focusChoice("library");
   } else {
-    await openSource(connectionId, row.id);
+    await openLibrary(connectionId, row.id);
     toolbar?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
   }
 }
@@ -352,13 +351,13 @@ function changeView(value: string) {
     label="History for unavailable or unselected libraries"
     class="page-gutter max-h-48 shrink-0 overflow-y-auto py-2 text-label text-text-secondary"
   >
-    {#each data.unavailable as entry (entry.source.id)}
+    {#each data.unavailable as entry (entry.library.id)}
       <div class="flex items-center justify-between gap-2 py-1">
         <span>
-          {joined(libraryName(entry), entry.source.accountDisplayName)}
+          {joined(libraryName(entry), entry.library.accountDisplayName)}
         </span>
         <CatalogRecovery
-          sourceId={entry.source.id}
+          libraryId={entry.library.id}
           available={false}
         />
       </div>
@@ -366,7 +365,7 @@ function changeView(value: string) {
   </Disclosure>
 {/if}
 
-{#if !data.sources.length}
+{#if !data.libraries.length}
   <EmptyState
     fill
     icon={Library}
@@ -402,16 +401,16 @@ function changeView(value: string) {
           Connections <Chip size="xs">{connections.length}</Chip>
         </SectionHeading>
       {/if}
-      {#if source}
+      {#if library}
         <CatalogRecovery
-          sourceId={source.id}
-          available={source.availability === "available" && library?.connection.status === "ready"}
+          libraryId={library.id}
+          available={library.availability === "available" && selectedLibrary?.connection.status === "ready"}
         />
         <CatalogScanButton
-          name={source.displayName}
+          name={library.displayName}
           scan={scan.active}
           busy={scan.busy}
-          disabled={source.availability !== "available"}
+          disabled={library.availability !== "available"}
           onscan={scan.start}
         />
       {:else}
@@ -419,7 +418,7 @@ function changeView(value: string) {
       {/if}
     </div>
   </PageToolbar>
-  {#if error && (currentPage || !source)}
+  {#if error && (currentPage || !library)}
     <Notice
       banner
       dismiss={{ label: "Dismiss catalog error", onclick: () => (error = "") }}
@@ -431,15 +430,15 @@ function changeView(value: string) {
     bind:this={viewport}
     class="page-gutter @container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto py-(--section-gap)"
   >
-    {#if source}
+    {#if library}
       <div
         role="region"
         aria-label="Catalog filters"
         class="mb-4 flex min-w-0 shrink-0 flex-wrap items-center gap-2"
       >
-        {#key source.id}
+        {#key library.id}
           <CatalogSearch
-            {source}
+            {library}
             text={query}
             filter={appliedFilter}
             onfilter={(filter) => void navigate({ filter, search: query, entry: "" })}
@@ -455,7 +454,7 @@ function changeView(value: string) {
         <div class="ml-auto flex">{@render viewPicker()}</div>
       </div>
     {/if}
-    {#if !source}
+    {#if !library}
       <CatalogListing
         {rows}
         {view}
@@ -463,7 +462,7 @@ function changeView(value: string) {
         onopen={openRow}
         onbrowse={drillInto}
       />
-    {:else if source.availability !== "available"}
+    {:else if library.availability !== "available"}
       <EmptyState
         icon={Library}
         role="alert"
@@ -550,7 +549,7 @@ function changeView(value: string) {
       </div>
     {/if}
   </section>
-  {#if focusedEntry && source}
+  {#if focusedEntry && library}
     <Inspector
       title={entryName(focusedEntry)}
       onclose={closeDetails}
@@ -573,11 +572,11 @@ function changeView(value: string) {
           size="sm"
         />
       {/snippet}
-      {#key `${sourceId}:${location.entry}`}
+      {#key `${libraryId}:${location.entry}`}
         <CatalogDetails
           entry={focusedEntry}
-          {sourceId}
-          sourceName={source.displayName}
+          {libraryId}
+          libraryName={library.displayName}
           onchanged={updateItem}
           onbrowse={() => drillInto(focusedEntry)}
         />

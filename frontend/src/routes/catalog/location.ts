@@ -3,7 +3,7 @@ import type { Ancestor } from "#/lib/api/generated/client.ts";
 
 export type CatalogLocation = {
   connection: string;
-  source: string;
+  library: string;
   path: Ancestor[];
   search: string;
   filter: string;
@@ -13,9 +13,9 @@ export type CatalogLocation = {
 
 export function readCatalogLocation(url: ReadonlyURL): CatalogLocation {
   const connection = url.searchParams.get("connection") ?? "";
-  const source = connection ? (url.searchParams.get("source") ?? "") : "";
+  const library = connection ? (url.searchParams.get("library") ?? "") : "";
   let path: Ancestor[] = [];
-  if (source) {
+  if (library) {
     try {
       const parsed: unknown = JSON.parse(url.searchParams.get("path") ?? "[]");
       if (Array.isArray(parsed) && parsed.every(validPart)) {
@@ -25,12 +25,12 @@ export function readCatalogLocation(url: ReadonlyURL): CatalogLocation {
   }
   return {
     connection,
-    source,
+    library,
     path,
-    search: source ? (url.searchParams.get("q") ?? "") : "",
-    filter: source ? (url.searchParams.get("filter") ?? "") : "",
-    descendants: !!source && url.searchParams.get("scope") === "descendants",
-    entry: source ? (url.searchParams.get("entry") ?? "") : "",
+    search: library ? (url.searchParams.get("q") ?? "") : "",
+    filter: library ? (url.searchParams.get("filter") ?? "") : "",
+    descendants: !!library && url.searchParams.get("scope") === "descendants",
+    entry: library ? (url.searchParams.get("entry") ?? "") : "",
   };
 }
 
@@ -50,7 +50,7 @@ export function catalogUrl(current: ReadonlyURL, location: CatalogLocation): URL
   const url = new URL(current.href);
   const values = {
     connection: location.connection,
-    source: location.source,
+    library: location.library,
     path: location.path.length ? JSON.stringify(location.path) : "",
     q: location.search,
     filter: location.filter,

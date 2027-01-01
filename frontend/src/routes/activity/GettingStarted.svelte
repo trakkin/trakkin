@@ -10,7 +10,7 @@ import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { Button, Disclosure, Panel, Tabs } from "@trakkin/svelte";
 import { preference } from "@trakkin/svelte/preferences";
 import { onMount, type Snippet } from "svelte";
-import { listConnections, listProviders, listProviderSources, policies } from "#/lib/api/generated/client.ts";
+import { listConnections, listPolicies, listProviders, listProviderSources } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
@@ -114,11 +114,11 @@ function hide(value: boolean) {
 async function nextStep(signal: AbortSignal): Promise<Progress> {
   const connections = await listConnections({ signal });
   const ready = connections.filter((connection) => connection.status === "ready");
-  const usable = ready.filter(({ sources }) =>
-    sources.some((source) => source.included && source.availability === "available"),
+  const usable = ready.filter(({ libraries }) =>
+    libraries.some((library) => library.included && library.availability === "available"),
   );
   if (usable.length) {
-    if ((await policies({ signal })).length) return { step: "complete" };
+    if ((await listPolicies({ signal })).length) return { step: "complete" };
     return { step: "Sync", connected: usable.length > 1 };
   }
   if (ready.length) return { step: "Libraries" };

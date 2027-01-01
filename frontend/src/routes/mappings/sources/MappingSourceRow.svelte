@@ -14,7 +14,7 @@ import { DropdownMenu, IconButton, MetadataGrid, Notice, Switch } from "@trakkin
 import { countLabel, formatTimestamp } from "@trakkin/svelte/format";
 import { dragHandle } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
-import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
+import type { MappingSource } from "#/lib/api/generated/client.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
 import { formatInterval } from "#/lib/presentation/format.ts";
 import { mappingHref } from "#/lib/presentation/links.ts";
@@ -98,7 +98,7 @@ const fields = $derived.by(() => {
     {/if}
   {/snippet}
   {#snippet metadata()}
-    <span class="shrink-0 tabular-nums">{countLabel(Number(source.cachedRecords), "mapping")}</span>
+    <span class="shrink-0 tabular-nums">{countLabel(source.cachedRecords, "mapping")}</span>
     <span aria-hidden="true">&middot;</span>
     {#if local}
       <span class="truncate">Shared across accounts</span>

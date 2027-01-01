@@ -1,4 +1,4 @@
-import type { LogEntryResponse as LogEntry } from "#/lib/api/generated/client.ts";
+import type { LogEntry } from "#/lib/api/generated/client.ts";
 
 function jsonObject(fields: LogEntry["fields"]): string {
   return `{${Object.entries(fields)

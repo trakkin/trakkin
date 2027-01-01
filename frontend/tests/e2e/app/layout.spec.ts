@@ -2,7 +2,7 @@ import { mockApi } from "#tests/support/api.ts";
 import { expect, test, type Page } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, libraryPage, noArtwork } from "#tests/support/catalog.ts";
 import { connection, library, openConnection, scan } from "#tests/support/connections.ts";
-import { claim, gitSource, localSource, mappingPage, sourceList, state } from "#tests/support/mappings.ts";
+import { mappingResult, gitSource, localSource, mappingPage, sourceList, state } from "#tests/support/mappings.ts";
 import { provider, providerSource } from "#tests/support/providers.ts";
 import { administrator } from "#tests/support/session.ts";
 import { policy, run, runDetail, runId } from "#tests/support/synchronization.ts";
@@ -25,9 +25,9 @@ async function expectToFit(page: Page, name: string) {
 test("every page fits a phone, even with long names", { tag: "@mobile" }, async ({ page, isMobile }) => {
   test.skip(!isMobile, "Controls are only this large on a touch screen");
   const libraries = [library({ displayName: word }), library({ id: "second", displayName: sentence })];
-  const claims = [
-    claim("word", `example.registry://${word} <=> example.tracker://${word}`, ["local"]),
-    claim("sentence", "a://1 <=> b://1", ["mirror"], [`#@note ${sentence}`]),
+  const mappings = [
+    mappingResult("word", `example.registry://${word} <=> example.tracker://${word}`, ["local"]),
+    mappingResult("sentence", "a://1 <=> b://1", ["mirror"], [`#@note ${sentence}`]),
   ];
   const event = {
     id: "event",
@@ -36,7 +36,7 @@ test("every page fits a phone, even with long names", { tag: "@mobile" }, async 
     title: word,
     summary: sentence,
     occurredAt: 0,
-    sourceName: word,
+    libraryName: word,
     connectionName: sentence,
     artwork: noArtwork,
     providerIcon: null,
@@ -46,9 +46,10 @@ test("every page fits a phone, even with long names", { tag: "@mobile" }, async 
   await mockApi(page, {
     "GET /activity": { events: [event, { ...event, id: "second", title: sentence }] },
     "GET /activity/*": { event, evidence: { kind: "scan", data: { scanId: word, itemCount: 1 } } },
-    "GET /admin/audit": [
-      { id: 1, actor: word, action: sentence, target: word, resource: sentence, status: 200, occurredAt: 0 },
-    ],
+    "GET /admin/audit": {
+      events: [{ id: 1, actor: word, action: sentence, target: word, resource: sentence, status: 200, occurredAt: 0 }],
+      nextCursor: null,
+    },
     "GET /admin/overview": {
       attention: [],
       releaseCheckFailed: false,
@@ -60,29 +61,29 @@ test("every page fits a phone, even with long names", { tag: "@mobile" }, async 
       runningWorkers: 4,
     },
     "GET /connections": [
-      connection({ sources: libraries }),
+      connection({ libraries }),
       connection({
         id: "word",
         displayName: word,
         status: "unavailable",
         discoveryError: sentence,
-        sources: libraries,
+        libraries,
       }),
     ],
     "GET /logs": { entries: [{ ...log, fields: { message: JSON.stringify(word) } }] },
-    "GET /mappings": mappingPage(claims),
-    "GET /mappings/sources": sourceList([
+    "GET /mappings": mappingPage(mappings),
+    "GET /mapping-sources": sourceList([
       localSource,
       gitSource({ displayName: word, url: `https://example.com/${word}`, branch: word, lastError: sentence }),
     ]),
-    "GET /mappings/state": state(claims),
+    "GET /mappings/state": state(mappings),
     "GET /provider-sources": [
       providerSource({ repositoryUrl: `https://registry.example/${word}`, lastError: sentence }),
     ],
     "GET /providers": [provider({ name: word, description: sentence, lastUpdateError: sentence })],
-    "GET /sources/*/items": catalogPage([catalogEntry(word, "word"), catalogEntry(sentence, "sentence", true)]),
-    "GET /sources/*/items/*": catalogEntry(word, "word").item,
-    "GET /sources/*/scans/latest": scan({ status: "failed", error: sentence }),
+    "GET /libraries/*/items": catalogPage([catalogEntry(word, "word"), catalogEntry(sentence, "sentence", true)]),
+    "GET /libraries/*/items/*": catalogEntry(word, "word").item,
+    "GET /libraries/*/scans/latest": scan({ status: "failed", error: sentence }),
     "GET /sync/policies": [{ ...saved, draft: { ...draft, name: word } }],
     "GET /sync/runs": { runs: [run({ name: word }), run({ id: "second", name: sentence })] },
     "GET /sync/runs/*": runDetail({ run: { name: word } }),

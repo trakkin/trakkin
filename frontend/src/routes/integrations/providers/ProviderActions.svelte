@@ -4,15 +4,15 @@ import Download from "@lucide/svelte/icons/download";
 import Pin from "@lucide/svelte/icons/pin";
 import Trash from "@lucide/svelte/icons/trash";
 import { IconButton, Switch } from "@trakkin/svelte";
-import type { ProviderResponse } from "#/lib/api/generated/client.ts";
+import type { Provider } from "#/lib/api/generated/client.ts";
 import { newConnectionHref } from "#/lib/presentation/links.ts";
 import { providerName } from "#/lib/presentation/providers.ts";
 
 type Props = {
-  provider: ProviderResponse;
+  provider: Provider;
   busy: boolean;
   trusted: boolean;
-  onpolicy: (policy: ProviderResponse["updatePolicy"]) => Promise<void>;
+  onpolicy: (policy: Provider["updatePolicy"]) => Promise<void>;
   onupdate: () => void;
   onremove: () => void;
 };

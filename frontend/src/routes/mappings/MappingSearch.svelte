@@ -6,11 +6,11 @@ import GitFork from "@lucide/svelte/icons/git-fork";
 import Hash from "@lucide/svelte/icons/hash";
 import { type FilterEditor, FilterSearch, FilterSwitch, PageToolbar } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
-import type { MappingSourceResponse } from "#/lib/api/generated/client.ts";
+import type { MappingSource } from "#/lib/api/generated/client.ts";
 import type { MappingFilters } from "#/routes/mappings/filters.ts";
 
 type Props = {
-  sources: MappingSourceResponse[];
+  sources: MappingSource[];
   filters: MappingFilters;
   children: Snippet;
 };

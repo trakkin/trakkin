@@ -183,14 +183,14 @@ function close() {
           </div>
         </Dialog.Body>
       {/key}
-      {#if shown.runId || (shown.connectionId && shown.sourceId)}
+      {#if shown.runId || (shown.connectionId && shown.libraryId)}
         <Dialog.Footer>
-          {#if shown.connectionId && shown.sourceId}
+          {#if shown.connectionId && shown.libraryId}
             <Button
               class="flex-1 whitespace-nowrap"
               icon={BookOpen}
               aria-label={shown.itemKey ? "Open item in catalog" : "Open library catalog"}
-              href={catalogHref(shown.connectionId, shown.sourceId, shown.itemKey)}
+              href={catalogHref(shown.connectionId, shown.libraryId, shown.itemKey)}
             >
               Open in catalog
             </Button>

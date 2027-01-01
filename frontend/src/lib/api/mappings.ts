@@ -1,19 +1,20 @@
 import type { MappingDraft, MappingEditorSource } from "@trakkin/mapping-editor";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { checkMapping, mappingEntries, mappingPositions, type MappingEntry } from "#/lib/api/generated/client.ts";
-import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import {
+  checkMapping,
+  listMappingEntries,
+  listMappingPositions,
+  type MappingEntry,
+} from "#/lib/api/generated/client.ts";
+import type { LibraryDirectoryEntry } from "#/lib/api/library-directory.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
 
 export const mappingEditorSource: MappingEditorSource = {
-  search: async (search, signal, sourceId) =>
-    (await request(mappingEntries({ search, sourceId }, { signal }))).map(editorEntry),
-  positions: async (reference, target, cursor, signal) => {
-    const { next, ...page } = await request(
-      mappingPositions({ reference, target, cursor: cursor ?? undefined }, { signal }),
-    );
-    return { ...page, nextCursor: next };
-  },
+  search: async (search, signal, libraryId) =>
+    (await request(listMappingEntries({ search, libraryId }, { signal }))).map(editorEntry),
+  positions: (reference, target, cursor, signal) =>
+    request(listMappingPositions({ reference, target, cursor: cursor ?? undefined }, { signal })),
   check: async (input, signal) => {
     const checked = await request(checkMapping(input, { signal }));
     const entries = Object.entries(checked.entries).map(([key, entry]) => [key, editorEntry(entry)]);
@@ -21,11 +22,11 @@ export const mappingEditorSource: MappingEditorSource = {
   },
 };
 
-export function mappingLibraries(libraries: SourceDirectoryEntry[]) {
+export function mappingLibraries(libraries: LibraryDirectoryEntry[]) {
   return {
     label: "Library",
     items: libraries.map((entry) => ({
-      value: entry.source.id,
+      value: entry.library.id,
       label: libraryName(entry),
     })),
   };

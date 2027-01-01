@@ -5,7 +5,7 @@ import { noArtwork } from "#tests/support/catalog.ts";
 import { connection, library, libraryId } from "#tests/support/connections.ts";
 import {
   checked,
-  claim,
+  mappingResult,
   corrected,
   fingerprint,
   inspectMapping,
@@ -77,7 +77,9 @@ test("a mapping can be narrowed to an entry's positions", { tag: "@mobile" }, as
   const show = entry("example.tracker://show/1", "The Expanse", { parts: [{ target: "episode", fields }] });
   const searches: unknown[] = [];
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [library(), library({ id: "other", displayName: "Other Catalog" })] })],
+    "GET /connections": [
+      connection({ libraries: [library(), library({ id: "other", displayName: "Other Catalog" })] }),
+    ],
     "GET /mappings/entries": ({ query }) => {
       searches.push(Object.fromEntries(query));
       return query.get("search") === "expanse" ? [show] : [];
@@ -90,7 +92,7 @@ test("a mapping can be narrowed to an entry's positions", { tag: "@mobile" }, as
         label: `season 1 \u00b7 episode ${episode}`,
         detail: `Episode ${episode}`,
       }));
-      return { rows, next: null, complete: true };
+      return { rows, nextCursor: null, complete: true };
     },
     "POST /mappings/check": ({ body }) => checked(body, { [show.reference]: show }),
   });
@@ -107,7 +109,7 @@ test("a mapping can be narrowed to an entry's positions", { tag: "@mobile" }, as
   await page.getByRole("option", { name: "Fixture account \u00b7 Fixture Catalog" }).click();
   await picker.getByRole("combobox", { name: "Search catalog" }).fill("expanse");
   await picker.getByRole("option", { name: "The Expanse" }).click();
-  expect(searches).toEqual([{ search: "expanse", sourceId: libraryId }]);
+  expect(searches).toEqual([{ search: "expanse", libraryId }]);
   await editor.getByRole("combobox", { name: "Part", exact: true }).click();
   await page.getByRole("option", { name: /^Episode/ }).click();
   const season = editor.getByRole("group", { name: "Season 1" });
@@ -135,10 +137,10 @@ test("a new mapping starts with the entry that the list is filtered to", async (
 
 test("the editor opens from a link and closes with Back, even if storage is blocked", async ({ page }) => {
   await blockLocalStorage(page);
-  const items = [claim("original", original, ["local"])];
+  const items = [mappingResult("original", original, ["local"])];
   await mockApi(page, {
     "GET /mappings/state": state(items),
-    "GET /mappings": ({ query }) => mappingPage(query.get("claimId") === "missing" ? [] : items),
+    "GET /mappings": ({ query }) => mappingPage(query.get("mappingId") === "missing" ? [] : items),
   });
   await page.goto("/mappings");
   const mapping = await inspectMapping(page, "movie/603");
@@ -168,7 +170,7 @@ test("a local mapping can be created, edited and deleted", async ({ page }) => {
     "GET /mappings": () => mappingPage(items, revision),
     "POST /mappings": ({ body }) => {
       writes.push(body);
-      items = [claim("local", body.record.trim(), ["local"])];
+      items = [mappingResult("local", body.record.trim(), ["local"])];
       revision = `saved-${writes.length}`;
       return state(items, revision);
     },
@@ -204,13 +206,13 @@ test("a local mapping can be created, edited and deleted", async ({ page }) => {
 });
 
 test("an edited shared mapping is saved as a local one beside it", async ({ page }) => {
-  let items = [claim("original", original)];
+  let items = [mappingResult("original", original)];
   await mockApi(page, {
     "GET /mappings/state": () => state(items),
     "GET /mappings": () => mappingPage(items),
     "POST /mappings": ({ body }) => {
       expect(body).toEqual({ expectedFingerprint: fingerprint, record: `${corrected}\n`, replaces: "original" });
-      items = [...items, claim("corrected", corrected, ["local"])];
+      items = [...items, mappingResult("corrected", corrected, ["local"])];
       return state(items, "replaced");
     },
   });
@@ -226,7 +228,7 @@ test("an edited shared mapping is saved as a local one beside it", async ({ page
   await editor.getByRole("button", { name: "Save changes" }).click();
   await expect(editor).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("list", { name: "Mapping claims" }).getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByRole("list", { name: "Mapping results" }).getByRole("listitem")).toHaveCount(2);
 });
 
 test("a save after someone else's change keeps the record and succeeds on the next try", async ({ page }) => {
@@ -237,7 +239,7 @@ test("a save after someone else's change keeps the record and succeeds on the ne
     "GET /mappings": () => mappingPage([], revision),
     "POST /mappings": ({ body }) => {
       writes.push(body.expectedFingerprint);
-      if (writes.length > 1) return state([claim("local", original, ["local"])], "saved");
+      if (writes.length > 1) return state([mappingResult("local", original, ["local"])], "saved");
       revision = "new";
       return apiError(409, "mappings_changed", "Mappings changed");
     },

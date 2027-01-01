@@ -6,9 +6,19 @@ import { AlertDialog, Button, Notice, PageFrame, Tabs, UnavailableState } from "
 import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { getAbortSignal, onDestroy, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
-import * as Api from "#/lib/api/generated/client.ts";
+import {
+  createPolicy,
+  deletePolicy,
+  getRun,
+  listPolicies,
+  startRun,
+  updatePolicy,
+  type Policy,
+  type PolicyDraft,
+  type RunDetail,
+} from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { loadSourceDirectory, type SourceDirectory, emptySourceDirectory } from "#/lib/api/source-directory.ts";
+import { emptyLibraryDirectory, loadLibraryDirectory, type LibraryDirectory } from "#/lib/api/library-directory.ts";
 import { onCreateAction } from "#/lib/state/create-action.svelte.ts";
 import { focusReturn } from "#/lib/state/focus.ts";
 import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
@@ -17,22 +27,22 @@ import PolicyOverview from "#/routes/synchronization/PolicyOverview.svelte";
 import RunDialog from "#/routes/synchronization/RunDialog.svelte";
 import RunHistory from "#/routes/synchronization/RunHistory.svelte";
 
-type Editor = { policy?: Api.Policy; draft?: Api.PolicyDraft };
+type Editor = { policy?: Policy; draft?: PolicyDraft };
 
 const detailsRequest = latestRequest();
 const focus = focusReturn("new-policy");
-let directory = $state.raw<SourceDirectory>(emptySourceDirectory);
-let policies = $state<Api.Policy[]>([]);
+let directory = $state.raw<LibraryDirectory>(emptyLibraryDirectory);
+let policies = $state<Policy[]>([]);
 let editor = $state<Editor>();
 let form = $state<{ cancel: () => void }>();
-let detail = $state<Api.RunDetail>();
+let detail = $state<RunDetail>();
 let loading = $state(true);
 let setupError = $state("");
 let loadingRun = $state(false);
 let error = $state("");
 let revision = $state(0);
 let starting = $state<{ id: string; preview: boolean }>();
-let removal = $state<Api.Policy>();
+let removal = $state<Policy>();
 let deleting = $state(false);
 let deleteError = $state("");
 const section = $derived(page.url.searchParams.get("tab") === "findings" ? "findings" : "runs");
@@ -52,9 +62,9 @@ $effect(() => {
     () => 30_000,
     async (signal) => {
       if (loading || editor || removal || starting) return;
-      const [sources, available] = await Promise.all([loadSourceDirectory(signal), Api.policies({ signal })]);
+      const [libraries, available] = await Promise.all([loadLibraryDirectory(signal), listPolicies({ signal })]);
       if (!signal.aborted && !editor) {
-        directory = sources;
+        directory = libraries;
         policies = available;
         setupError = "";
       }
@@ -73,9 +83,9 @@ async function load(signal: AbortSignal) {
   loading = true;
   setupError = "";
   try {
-    const [sources, available] = await Promise.all([loadSourceDirectory(signal), Api.policies({ signal })]);
+    const [libraries, available] = await Promise.all([loadLibraryDirectory(signal), listPolicies({ signal })]);
     if (signal.aborted) return;
-    directory = sources;
+    directory = libraries;
     policies = available;
   } catch (cause) {
     if (!signal.aborted) setupError = getErrorMessage(cause, "Couldn't load synchronization.");
@@ -96,27 +106,27 @@ function changeSection(value: string) {
   void goto(url, { reset: false });
 }
 
-async function edit(policy: Api.Policy) {
+async function edit(policy: Policy) {
   if (detail || loadingRun) await closeRun();
   editor = { policy, draft: policy.draft };
 }
 
-function duplicate(policy: Api.Policy) {
+function duplicate(policy: Policy) {
   const name = Array.from(`Copy of ${policy.draft.name}`).slice(0, 160).join("");
   editor = { draft: { ...policy.draft, name, enabled: false } };
 }
 
-async function save(draft: Api.PolicyDraft) {
+async function save(draft: PolicyDraft) {
   const current = editor;
-  if (current?.policy) await Api.updatePolicy(current.policy.id, { policy: draft, revision: current.policy.revision });
-  else await Api.createPolicy(draft);
+  if (current?.policy) await updatePolicy(current.policy.id, { policy: draft, revision: current.policy.revision });
+  else await createPolicy(draft);
   if (editor === current) {
     editor = undefined;
     revision++;
   }
 }
 
-function confirmRemove(policy: Api.Policy, trigger: HTMLElement) {
+function confirmRemove(policy: Policy, trigger: HTMLElement) {
   focus.remember(trigger);
   deleteError = "";
   removal = policy;
@@ -128,7 +138,7 @@ async function remove() {
   deleting = true;
   deleteError = "";
   try {
-    await Api.removePolicy(id);
+    await deletePolicy(id);
     policies = policies.filter((policy) => policy.id !== id);
     removal = undefined;
     refresh();
@@ -139,16 +149,16 @@ async function remove() {
   }
 }
 
-async function start(policy: Api.Policy, preview: boolean) {
+async function start(policy: Policy, preview: boolean) {
   starting = { id: policy.id, preview };
   error = "";
   try {
-    const result = await Api.start(policy.id, { preview }).catch(async (cause: unknown) => {
-      if (!(cause instanceof ApiRequestError) || cause.code !== "synchronization_changed") throw cause;
-      const available = await Api.policies();
+    const result = await startRun(policy.id, { preview }).catch(async (cause: unknown) => {
+      if (!(cause instanceof ApiRequestError) || cause.code !== "sync_changed") throw cause;
+      const available = await listPolicies();
       const active = available.find(({ id }) => id === policy.id)?.activeRun;
       if (!active) throw cause;
-      return Api.run(active.id);
+      return getRun(active.id);
     });
     detailsRequest.cancel();
     loadingRun = false;
@@ -167,7 +177,7 @@ async function open(id: string) {
   loadingRun = true;
   detail = undefined;
   try {
-    const result = await Api.run(id, { signal });
+    const result = await getRun(id, { signal });
     if (signal.aborted) return;
     detail = result;
     const active = policies.find((policy) => policy.id === result.run.policyId)?.activeRun;

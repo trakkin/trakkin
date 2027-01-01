@@ -1,9 +1,9 @@
 import { resolve } from "$app/paths";
 import { filterBy } from "@trakkin/svelte/filters";
 
-export function catalogHref(connectionId: string, sourceId?: string, itemKey?: string | null) {
+export function catalogHref(connectionId: string, libraryId?: string, itemKey?: string | null) {
   const params = new URLSearchParams({ connection: connectionId });
-  if (sourceId) params.set("source", sourceId);
+  if (libraryId) params.set("library", libraryId);
   if (itemKey) {
     params.set("scope", "descendants");
     params.set("filter", filterBy("key", "eq", itemKey));

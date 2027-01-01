@@ -7,7 +7,7 @@ import FunnelX from "@lucide/svelte/icons/funnel-x";
 import History from "@lucide/svelte/icons/history";
 import { Chip, EmptyState, IconButton, NoResults, Panel, SectionHeading, Select } from "@trakkin/svelte";
 import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
-import { runs, RunStatus, type Policy, type Run } from "#/lib/api/generated/client.ts";
+import { listRuns, RunStatus, type Policy, type Run } from "#/lib/api/generated/client.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { groupByDay } from "#/lib/presentation/format.ts";
 import { runTone, triggerLabel, isActive, isPreparing } from "#/lib/presentation/synchronization.ts";
@@ -31,7 +31,7 @@ $effect(() => {
   const selectedStatus = status;
   history.start(
     async (cursor, signal) => {
-      const { runs: items, nextCursor } = await runs({ policyId, status: selectedStatus, cursor }, { signal });
+      const { runs: items, nextCursor } = await listRuns({ policyId, status: selectedStatus, cursor }, { signal });
       return { items, nextCursor };
     },
     () => (history.items.some((run) => isActive(run.status)) ? 2_000 : 15_000),

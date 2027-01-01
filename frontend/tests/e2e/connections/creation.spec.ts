@@ -86,7 +86,7 @@ test("a name typed while a connection is being created stays in the form", async
     "POST /connections": async () => {
       requested.resolve();
       await created.promise;
-      return connection({ sources: [] });
+      return connection({ libraries: [] });
     },
   });
   await page.goto("/integrations/connections?create=1");

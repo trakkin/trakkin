@@ -1,12 +1,18 @@
 import type { Page } from "@playwright/test";
-import type { ConnectionDirectoryEntry, ConnectionDiscovery, ConnectionSource } from "#/lib/api/connections.ts";
-import type { FieldProfile, Profile, Scan } from "#/lib/api/generated/client.ts";
+import type {
+  ConnectionDirectoryEntry,
+  ConnectionDiscovery,
+  ConnectionLibrary,
+  FieldProfile,
+  Profile,
+  Scan,
+} from "#/lib/api/generated/client.ts";
 import { providerId, timestamp } from "#tests/support/providers.ts";
 
 export const connectionId = "22222222-2222-2222-2222-222222222222";
 export const libraryId = "33333333-3333-3333-3333-333333333333";
 
-export function library(overrides: Partial<ConnectionSource> = {}): ConnectionSource {
+export function library(overrides: Partial<ConnectionLibrary> = {}): ConnectionLibrary {
   return {
     id: libraryId,
     included: true,
@@ -23,7 +29,7 @@ export function library(overrides: Partial<ConnectionSource> = {}): ConnectionSo
 export function connection(overrides: Partial<ConnectionDirectoryEntry> = {}): ConnectionDirectoryEntry {
   return {
     id: connectionId,
-    providerId: providerId,
+    providerId,
     displayName: "Fixture account",
     status: "ready",
     checks: { follow: true, timer: "0 0 * * *" },
@@ -31,7 +37,7 @@ export function connection(overrides: Partial<ConnectionDirectoryEntry> = {}): C
     updatedAt: timestamp,
     icon: null,
     providerIcon: null,
-    sources: [library()],
+    libraries: [library()],
     ...overrides,
   };
 }
@@ -56,13 +62,13 @@ export function discovery(overrides: Partial<ConnectionDiscovery> = {}): Connect
     status: "succeeded",
     terminal: true,
     cancelRequested: false,
-    createdAt: Date.parse(timestamp),
+    createdAt: timestamp,
     ...overrides,
   };
 }
 
 export function scan(overrides: Partial<Scan> = {}): Scan {
-  return { id: "scan", sourceId: libraryId, status: "complete", itemCount: 1, ...overrides };
+  return { id: "scan", libraryId, status: "complete", itemCount: 1, ...overrides };
 }
 
 export async function openConnection(page: Page, tab?: string | RegExp) {

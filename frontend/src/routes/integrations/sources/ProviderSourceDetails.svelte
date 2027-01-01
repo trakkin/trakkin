@@ -3,28 +3,29 @@ import RefreshCw from "@lucide/svelte/icons/refresh-cw";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import { MetadataGrid, Notice, SectionHeading } from "@trakkin/svelte";
 import { formatTimestamp } from "@trakkin/svelte/format";
-import type { ProviderSourceChecks, ProviderSourceResponse } from "#/lib/api/generated/client.ts";
+import type { ProviderSource } from "#/lib/api/generated/client.ts";
 import SectionSaveActions from "#/lib/components/SectionSaveActions.svelte";
-import SourceChecks from "#/routes/integrations/sources/SourceChecks.svelte";
+import SourceChecks from "#/lib/components/SourceChecks.svelte";
+import { type CheckSchedule, checkInterval, checkSchedule } from "#/lib/presentation/source-checks.ts";
 
 type Props = {
-  source: ProviderSourceResponse;
+  source: ProviderSource;
   installed: number;
   busy: boolean;
-  onsave: (checks: ProviderSourceChecks, onerror: (message: string) => void) => Promise<boolean>;
+  onsave: (intervalMinutes: number | null, onerror: (message: string) => void) => Promise<boolean>;
 };
 
 let { source, installed, busy, onsave }: Props = $props();
 
-let draft = $state<ProviderSourceChecks>();
+let draft = $state<CheckSchedule>();
 let error = $state("");
 let saved = $state(false);
-const checks = $derived(draft ?? source.checks);
-const dirty = $derived(
-  checks.enabled !== source.checks.enabled || checks.intervalMinutes !== source.checks.intervalMinutes,
-);
 
-function edit(value?: ProviderSourceChecks) {
+const checks = $derived(draft ?? checkSchedule(source));
+const interval = $derived(checkInterval(checks));
+const dirty = $derived(interval !== (source.intervalMinutes ?? null));
+
+function edit(value?: CheckSchedule) {
   draft = value;
   error = "";
   saved = false;
@@ -32,9 +33,9 @@ function edit(value?: ProviderSourceChecks) {
 
 async function save(event: SubmitEvent) {
   event.preventDefault();
-  if (busy || !dirty) return;
+  if (busy || !dirty || interval === undefined) return;
   error = "";
-  saved = await onsave(checks, (message) => (error = message));
+  saved = await onsave(interval, (message) => (error = message));
   if (saved) draft = undefined;
 }
 </script>
@@ -44,6 +45,7 @@ async function save(event: SubmitEvent) {
     ["Repository", source.repositoryUrl],
     ["Added", formatTimestamp(source.trustedAt)],
     ["Last check", formatTimestamp(source.lastCheckedAt, "Never")],
+    ["Next check", formatTimestamp(source.nextCheckAt, "Not scheduled")],
     [
       "Permission to run providers",
       source.revokedAt ? `Disabled since ${formatTimestamp(source.revokedAt)}` : "Enabled",
@@ -79,7 +81,7 @@ async function save(event: SubmitEvent) {
     bind:checks={() => checks, edit}
     disabled={busy}
   />
-  {#if source.revokedAt && checks.enabled}
+  {#if source.revokedAt && checks.automatic}
     <p class="text-meta text-text-muted">Automatic checks will start when you trust this source.</p>
   {/if}
   {#if error}<Notice>{error}</Notice>{/if}

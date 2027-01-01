@@ -8,15 +8,15 @@ import { Button, Checkbox, CheckboxField, EmptyState, MediaArtwork, Panel } from
 import { joined } from "@trakkin/svelte/format";
 import { dragHandle, SHADOW_ITEM_MARKER_PROPERTY_NAME } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
-import type { SourceDirectory, SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import type { LibraryDirectory, LibraryDirectoryEntry } from "#/lib/api/library-directory.ts";
 import PriorityList from "#/lib/components/PriorityList.svelte";
 import { iconImages } from "#/lib/presentation/artwork.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
 
-type PriorityItem = { id: string; sourceId: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
+type PriorityItem = { id: string; libraryId: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 
 type Props = {
-  directory: SourceDirectory;
+  directory: LibraryDirectory;
   sourceOrder: string[];
   destinationOrder: string[];
   sources: string[];
@@ -48,17 +48,17 @@ let {
 const zone = $props.id();
 const keyboardHelp = `${zone}-reorder-help`;
 let dragging = $state(false);
-const priority: PriorityItem[] = $derived(sourceOrder.map((id) => ({ id, sourceId: id })));
+const priority: PriorityItem[] = $derived(sourceOrder.map((id) => ({ id, libraryId: id })));
 const reorderable = $derived(sourceOrder.length > 1);
-const available = $derived(new Set(directory.sources.map(({ source }) => source.id)));
+const available = $derived(new Set(directory.libraries.map(({ library }) => library.id)));
 
-const title = (entry?: SourceDirectoryEntry) => entry?.source.displayName ?? libraryName(entry);
-const context = (entry?: SourceDirectoryEntry) =>
+const title = (entry?: LibraryDirectoryEntry) => entry?.library.displayName ?? libraryName(entry);
+const context = (entry?: LibraryDirectoryEntry) =>
   entry
     ? joined(
         entry.connection.displayName,
         entry.providerName !== entry.connection.displayName && entry.providerName,
-        entry.source.accountDisplayName,
+        entry.library.accountDisplayName,
       )
     : "This library is no longer listed in Connections.";
 </script>
@@ -108,7 +108,7 @@ const context = (entry?: SourceDirectoryEntry) =>
 {#snippet library(role: "sources" | "destinations", id: string, selected: boolean, opposite: boolean)}
   {const entry = $derived(directory.byId.get(id))}
   {const images = $derived(
-    entry ? iconImages(entry.source.icon, entry.connection.icon, entry.connection.providerIcon) : [],
+    entry ? iconImages(entry.library.icon, entry.connection.icon, entry.connection.providerIcon) : [],
   )}
   {const conflict = $derived(opposite ? `Selected in ${role === "sources" ? "Write to" : "Read from"}` : undefined)}
   {const conflictId = $derived(`${zone}-${role}-${id}-conflict`)}
@@ -183,20 +183,20 @@ const context = (entry?: SourceDirectoryEntry) =>
           items={priority}
           disabled={!reorderable}
           bind:dragging
-          onreorder={(order) => onreorder(order.map(({ sourceId }) => sourceId))}
+          onreorder={(order) => onreorder(order.map(({ libraryId }) => libraryId))}
         >
           {#snippet children(item, _, handleId)}
-            {const label = $derived(title(directory.byId.get(item.sourceId)))}
+            {const label = $derived(title(directory.byId.get(item.libraryId)))}
             <li
               aria-label={label}
               data-is-dnd-shadow-item-hint={item[SHADOW_ITEM_MARKER_PROPERTY_NAME] || undefined}
-              class={["flex min-w-0 items-center gap-2 px-4 py-2.5", sources.includes(item.sourceId) && "bg-accent/5"]}
+              class={["flex min-w-0 items-center gap-2 px-4 py-2.5", sources.includes(item.libraryId) && "bg-accent/5"]}
             >
               {@render library(
                 "sources",
-                item.sourceId,
-                sources.includes(item.sourceId),
-                destinations.includes(item.sourceId),
+                item.libraryId,
+                sources.includes(item.libraryId),
+                destinations.includes(item.libraryId),
               )}
               {#if reorderable}
                 <span

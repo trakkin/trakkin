@@ -4,19 +4,19 @@ import { Notice } from "@trakkin/svelte";
 import { filterBy } from "@trakkin/svelte/filters";
 import { getAbortSignal } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { getCatalog, mappingState, saveMapping, type FindingItem } from "#/lib/api/generated/client.ts";
+import { getMappingState, listItems, saveMapping, type FindingItem } from "#/lib/api/generated/client.ts";
+import type { LibraryDirectoryEntry } from "#/lib/api/library-directory.ts";
 import { mappingDraftFrom, mappingEditorSource, mappingLibraries } from "#/lib/api/mappings.ts";
-import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import MappingEditor from "#/lib/components/mappings/MappingEditor.svelte";
 
 type Props = {
   item?: FindingItem;
-  sourceId?: string | null;
-  destinations: SourceDirectoryEntry[];
+  libraryId?: string | null;
+  destinations: LibraryDirectoryEntry[];
   onsaved: (item: FindingItem) => void;
 };
 
-let { item = $bindable(), sourceId, destinations, onsaved }: Props = $props();
+let { item = $bindable(), libraryId, destinations, onsaved }: Props = $props();
 
 let draft = $state.raw<MappingDraft>();
 let query = $state("");
@@ -42,11 +42,11 @@ async function prepare(next: FindingItem, signal: AbortSignal) {
   }
 }
 
-/** A search only finds top-level entries, so a nested item starts with the title of the one that holds it. */
+// Search only finds top-level entries. Start with the ancestor title for nested items.
 async function searchTitle({ itemKey, title }: FindingItem, signal: AbortSignal) {
-  if (!sourceId || !itemKey) return title ?? "";
-  const { entries } = await getCatalog(
-    sourceId,
+  if (!libraryId || !itemKey) return title ?? "";
+  const { entries } = await listItems(
+    libraryId,
     { descendants: true, filter: filterBy("key", "eq", itemKey), limit: 1 },
     { signal },
   );
@@ -54,7 +54,7 @@ async function searchTitle({ itemKey, title }: FindingItem, signal: AbortSignal)
 }
 
 async function save(record: string) {
-  const { fingerprint } = await mappingState();
+  const { fingerprint } = await getMappingState();
   await saveMapping({ expectedFingerprint: fingerprint, record });
   if (item) onsaved(item);
 }

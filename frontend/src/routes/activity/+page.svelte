@@ -1,5 +1,5 @@
 <script lang="ts">
-import Activity from "@lucide/svelte/icons/activity";
+import ActivityIcon from "@lucide/svelte/icons/activity";
 import CalendarDays from "@lucide/svelte/icons/calendar-days";
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import SearchX from "@lucide/svelte/icons/search-x";
@@ -15,7 +15,7 @@ import {
   UnavailableState,
 } from "@trakkin/svelte";
 import { countLabel } from "@trakkin/svelte/format";
-import { listActivity, type Activity as ActivityEvent, type TimelineFilter } from "#/lib/api/generated/client.ts";
+import { listActivity, type Activity, type TimelineFilter } from "#/lib/api/generated/client.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { activityFilters } from "#/lib/presentation/activity.ts";
 import { dateBounds } from "#/lib/presentation/date-range.ts";
@@ -30,7 +30,7 @@ let range = $state.raw<DateRange>();
 let revision = $state(0);
 let selected = $state<string>();
 let collapsed = $state<string[]>([]);
-const timeline = new PagedResults<ActivityEvent, string>("Couldn't load activity.");
+const timeline = new PagedResults<Activity, string>("Couldn't load activity.");
 const groups = $derived(groupByDay(timeline.items, ({ occurredAt }) => occurredAt));
 const visible = $derived(
   collapsed.length
@@ -135,7 +135,7 @@ $effect(() => {
       {:else}
         {#snippet empty()}
           <EmptyState
-            icon={overview ? Activity : SearchX}
+            icon={overview ? ActivityIcon : SearchX}
             description={range
               ? "Try a different date range or clear the dates."
               : overview

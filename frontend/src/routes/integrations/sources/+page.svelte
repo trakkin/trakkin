@@ -18,13 +18,13 @@ import {
 } from "@trakkin/svelte";
 import { countLabel } from "@trakkin/svelte/format";
 import {
-  changeProviderSourceChecks,
-  changeProviderSourceTrust,
-  type ProviderSourceResponse as ProviderSource,
+  createProviderSource,
+  deleteProviderSource,
   refreshProviderSource,
-  removeProviderSource,
-  trustProviderSource,
-  type TrustProviderSourceRequest,
+  updateProviderSourceChecks,
+  updateProviderSourceTrust,
+  type CreateProviderSourceRequest,
+  type ProviderSource,
 } from "#/lib/api/generated/client.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
 import { integrations } from "#/lib/components/layout/navigation.ts";
@@ -74,21 +74,21 @@ function sourceStatus(source: ProviderSource) {
   return { label: "Trusted", tone: "success" } as const;
 }
 
-function schedule({ checks, revokedAt }: ProviderSource) {
-  if (!checks.enabled) return "Checks only when you ask";
+function schedule({ intervalMinutes, revokedAt }: ProviderSource) {
+  if (!intervalMinutes) return "Checks only when you ask";
   if (revokedAt) return "Checks paused";
-  return `Checks every ${formatInterval(checks.intervalMinutes)}`;
+  return `Checks every ${formatInterval(intervalMinutes)}`;
 }
 
 function installed(source: ProviderSource) {
   return directory.providers.filter((provider) => provider.sourceId === source.id).length;
 }
 
-function add(input: TrustProviderSourceRequest, onerror: (message: string) => void) {
+function add(input: CreateProviderSourceRequest, onerror: (message: string) => void) {
   return directory.change(
     "add",
     async (signal) => {
-      added = await trustProviderSource(input, { signal });
+      added = await createProviderSource(input, { signal });
     },
     onerror,
   );
@@ -105,7 +105,7 @@ async function remove() {
   const { id } = removing;
   const removed = await directory.change(
     id,
-    (signal) => removeProviderSource(id, { signal }),
+    (signal) => deleteProviderSource(id, { signal }),
     (message) => (removeError = message),
   );
   if (removed) removeOpen = false;
@@ -233,7 +233,7 @@ async function remove() {
                 () => !source.revokedAt,
                 (trusted) =>
                   void directory.change(source.id, (signal) =>
-                    changeProviderSourceTrust(source.id, { trusted: !!trusted }, { signal }),
+                    updateProviderSourceTrust(source.id, { trusted: !!trusted }, { signal }),
                   )
               }
               disabled={busy}
@@ -260,10 +260,10 @@ async function remove() {
               {source}
               {busy}
               installed={installed(source)}
-              onsave={(checks, onerror) =>
+              onsave={(intervalMinutes, onerror) =>
                 directory.change(
                   source.id,
-                  (signal) => changeProviderSourceChecks(source.id, checks, { signal }),
+                  (signal) => updateProviderSourceChecks(source.id, { intervalMinutes }, { signal }),
                   onerror,
                 )}
             />

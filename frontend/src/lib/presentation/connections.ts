@@ -1,7 +1,7 @@
 import type { ChipTone } from "@trakkin/svelte";
 import { joined, sentenceLabel } from "@trakkin/svelte/format";
-import type { Connection, ConnectionSource } from "#/lib/api/connections.ts";
-import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import type { Connection, ConnectionLibrary } from "#/lib/api/generated/client.ts";
+import type { LibraryDirectoryEntry } from "#/lib/api/library-directory.ts";
 
 export const connectionStatuses = {
   ready: { label: "Connected", tone: "success" },
@@ -16,15 +16,15 @@ export function connectionSummary(connection: Connection, providerName: string |
   return joined(...[provider, ...details].filter((part) => part?.trim().toLowerCase() !== name));
 }
 
-export function libraryName(library?: SourceDirectoryEntry) {
-  if (!library) return "Unavailable library";
-  return joined(library.connection.displayName, library.source.displayName);
+export function libraryName(entry?: LibraryDirectoryEntry) {
+  if (!entry) return "Unavailable library";
+  return joined(entry.connection.displayName, entry.library.displayName);
 }
 
-export function sourceSummary(source: ConnectionSource) {
+export function librarySummary(library: ConnectionLibrary) {
   return joined(
-    source.accountDisplayName,
-    !source.included && "Not included",
-    (source.included || source.availability !== "available") && sentenceLabel(source.availability),
+    library.accountDisplayName,
+    !library.included && "Not included",
+    (library.included || library.availability !== "available") && sentenceLabel(library.availability),
   );
 }

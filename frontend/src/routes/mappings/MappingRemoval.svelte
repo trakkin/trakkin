@@ -2,16 +2,11 @@
 import { AlertDialog } from "@trakkin/svelte";
 import { onDestroy, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
-import {
-  deleteMapping,
-  type MappingResult,
-  type MappingStateResponse as MappingState,
-  revertMapping,
-} from "#/lib/api/generated/client.ts";
+import { deleteMapping, revertMapping, type MappingResult, type MappingState } from "#/lib/api/generated/client.ts";
 
 type Props = {
   open: boolean;
-  claim?: MappingResult;
+  mapping?: MappingResult;
   revert: boolean;
   fingerprint: string;
   onremoved: (state: MappingState) => void;
@@ -19,7 +14,7 @@ type Props = {
   onrestorefocus: (event: Event) => void;
 };
 
-let { open = $bindable(), claim, revert, fingerprint, onremoved, onreload, onrestorefocus }: Props = $props();
+let { open = $bindable(), mapping, revert, fingerprint, onremoved, onreload, onrestorefocus }: Props = $props();
 
 const lifetime = new AbortController();
 let busy = $state(false);
@@ -36,12 +31,12 @@ $effect(() => {
 onDestroy(() => lifetime.abort());
 
 async function remove() {
-  if (!claim || busy) return;
+  if (!mapping || busy) return;
   busy = true;
   error = "";
   try {
     const change = revert ? revertMapping : deleteMapping;
-    onremoved(await change(claim.claimId, { expectedFingerprint }, { signal: lifetime.signal }));
+    onremoved(await change(mapping.mappingId, { expectedFingerprint }, { signal: lifetime.signal }));
     open = false;
   } catch (cause) {
     error = getErrorMessage(cause, revert ? "Couldn't revert this mapping." : "Couldn't delete this mapping.");
@@ -65,7 +60,7 @@ async function remove() {
   >
     {#if revert}<span class="block">Trakkin will undo your local change to this mapping.</span>{/if}
     <span class="block border-l-2 border-border-strong pl-3 font-mono wrap-anywhere text-text-secondary">
-      {claim?.canonicalStatement}
+      {mapping?.canonicalStatement}
     </span>
   </AlertDialog.Confirm>
 </AlertDialog.Root>

@@ -15,13 +15,13 @@ import Trash from "@lucide/svelte/icons/trash";
 import { Button, Chip, EmptyState, IconButton, LoadingState, Panel, SectionHeading } from "@trakkin/svelte";
 import { formatTimestamp } from "@trakkin/svelte/format";
 import type { Policy } from "#/lib/api/generated/client.ts";
-import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
-import { selections } from "#/lib/presentation/policy.ts";
+import { channels } from "#/lib/presentation/policy.ts";
 
 type Props = {
   policies: Policy[];
-  directory: SourceDirectory;
+  directory: LibraryDirectory;
   loading: boolean;
   starting?: { id: string; preview: boolean };
   oncreate: () => void;
@@ -83,9 +83,9 @@ function describe(ids: string[]) {
   {#if !collapsed || !policies.length}
     {#each policies as policy (policy.id)}
       {const active = $derived(policy.activeRun)}
-      {const data = $derived(policy.draft.request.selections ?? [{ data: "progress" }])}
-      {const sources = $derived(describe(policy.draft.request.sources))}
-      {const destinations = $derived(describe(policy.draft.request.destinations))}
+      {const selectedChannels = $derived(policy.draft.route.channels ?? [{ channel: "progress" }])}
+      {const sources = $derived(describe(policy.draft.route.sources))}
+      {const destinations = $derived(describe(policy.draft.route.destinations))}
       <Panel class="grid min-w-0 items-center gap-3 p-3 @2xl:grid-cols-[minmax(0,1fr)_auto]">
         <div class="min-w-0 space-y-1.5">
           <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-label">
@@ -116,11 +116,11 @@ function describe(ids: string[]) {
           </p>
           <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-text-muted">
             <span>
-              {selections
+              {channels
                 .filter(({ kind }) =>
                   kind === "membership"
-                    ? policy.draft.request.memberships?.length
-                    : data.some((value) => value.data === kind),
+                    ? policy.draft.route.memberships?.length
+                    : selectedChannels.some((value) => value.channel === kind),
                 )
                 .map(({ title }) => title)
                 .join(" \u00b7 ")}
@@ -219,12 +219,12 @@ function describe(ids: string[]) {
         <EmptyState
           icon={GitMerge}
           title="No policies"
-          description={directory.sources.length < 2
+          description={directory.libraries.length < 2
             ? "Select at least two libraries in Connections before creating a policy."
             : "A policy sets which libraries to read from and what to update in each destination."}
         >
           {#snippet actions()}
-            {#if directory.sources.length < 2}
+            {#if directory.libraries.length < 2}
               <Button
                 href={resolve("integrations/connections")}
                 size="sm"

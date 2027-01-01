@@ -7,17 +7,17 @@ import type { MappingResult } from "#/lib/api/generated/client.ts";
 import MappingStatus from "#/lib/components/mappings/MappingStatus.svelte";
 import { mappingSides, type MappingSide } from "#/lib/presentation/mappings.ts";
 
-type Props = { claim: MappingResult; source: string; selected: boolean; onselect: () => void };
+type Props = { mapping: MappingResult; source: string; selected: boolean; onselect: () => void };
 
-let { claim, source, selected, onselect }: Props = $props();
+let { mapping, source, selected, onselect }: Props = $props();
 
-const [left, right] = $derived(mappingSides(claim));
+const [left, right] = $derived(mappingSides(mapping));
 </script>
 
 {#snippet side([shown, ...others]: MappingSide[], position: string)}
   {const { reference, title, images, coverage, item } = $derived(shown)}
   {const detail = $derived(joined(item?.direct && item.connectionName, coverage))}
-  <span class={["flex min-w-0 items-center gap-3", position, claim.rejected && "opacity-60"]}>
+  <span class={["flex min-w-0 items-center gap-3", position, mapping.rejected && "opacity-60"]}>
     <MediaArtwork
       frame="thumbnail"
       class="w-7 shrink-0 @max-xl:hidden"
@@ -62,7 +62,7 @@ const [left, right] = $derived(mappingSides(claim));
     >
       {@render side(left, "col-start-2 @xl:col-start-1")}
       <span class="row-span-2 row-start-1 text-center @xl:col-start-2 @xl:row-span-1">
-        <MappingOperator value={claim.form.operator} />
+        <MappingOperator value={mapping.form.operator} />
       </span>
       {@render side(right, "col-start-2 @xl:col-start-3")}
     </span>
@@ -74,7 +74,7 @@ const [left, right] = $derived(mappingSides(claim));
     </span>
     <MappingStatus
       class="justify-self-start"
-      rejected={claim.rejected}
+      rejected={mapping.rejected}
     />
   </button>
 </li>

@@ -1,6 +1,11 @@
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type { Connection, ConnectionDirectoryEntry, ConnectionInspection } from "#/lib/api/connections.ts";
-import { inspectConnection, reconfigureConnection } from "#/lib/api/generated/client.ts";
+import {
+  inspectConnection,
+  updateConnectionConfiguration,
+  type Connection,
+  type ConnectionDirectoryEntry,
+  type ConnectionInspection,
+} from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { authenticationSession } from "#/routes/integrations/connections/authentication.svelte.ts";
 import {
@@ -30,7 +35,7 @@ export function connectionSettings({ connection, signal, discover, onconfigured,
   let error = $state("");
   let busy = $state(false);
   let saved = $state(false);
-  /** Increased by every edit, so that an answer doesn't replace what was typed after its request. */
+  // An earlier save must not replace edits made while it was in flight.
   let revision = 0;
   const method = $derived(inspection?.authenticationMethods.find(({ key }) => key === methodKey));
   const auth = authenticationSession({
@@ -99,7 +104,7 @@ export function connectionSettings({ connection, signal, discover, onconfigured,
       if (!values) return;
       const submitted = revision;
       busy = true;
-      const updated = await reconfigureConnection(connection().id, values, { signal });
+      const updated = await updateConnectionConfiguration(connection().id, values, { signal });
       if (signal.aborted) return;
       auth.reset();
       onconfigured(updated);
@@ -122,7 +127,7 @@ export function connectionSettings({ connection, signal, discover, onconfigured,
       const values = input();
       if (!values) return false;
       const submitted = revision;
-      const updated = await reconfigureConnection(connection().id, values, { signal });
+      const updated = await updateConnectionConfiguration(connection().id, values, { signal });
       if (signal.aborted) return false;
       onconfigured(updated);
       const { fields, configuredSecretKeys } = inspection;
@@ -166,7 +171,7 @@ export function connectionSettings({ connection, signal, discover, onconfigured,
     get saved() {
       return saved;
     },
-    /** True as well for a new connection, where saving the defaults is the setup. */
+    /** New connections need an initial save even when every default is accepted. */
     get dirty() {
       return dirty || connection().status === "pending";
     },

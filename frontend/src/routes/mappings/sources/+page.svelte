@@ -20,13 +20,13 @@ import {
   createMappingSource,
   deleteMappingSource,
   exportLocalMappings,
-  type MappingSourceResponse as MappingSource,
-  type SaveMappingSourceRequest as SaveMappingSourceInput,
-  mappingSources as getMappingSources,
+  listMappingSources,
   orderMappingSources,
   refreshMappingSource,
-  setMappingSourceEnabled,
   updateMappingSource,
+  updateMappingSourceEnabled,
+  type MappingSource,
+  type SaveMappingSourceRequest,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { mappings } from "#/lib/components/layout/navigation.ts";
@@ -112,7 +112,7 @@ async function load(silent = false, poll?: AbortSignal) {
   loading = silent ? "poll" : "manual";
   if (!silent) error = "";
   try {
-    const snapshot = await getMappingSources({ signal });
+    const snapshot = await listMappingSources({ signal });
     if (signal.aborted) return;
     fingerprint = snapshot.fingerprint;
     sources = snapshot.sources;
@@ -142,7 +142,7 @@ async function reportFailure(cause: unknown) {
   error = message(cause);
 }
 
-/** A menu closes before its action runs, so the row's menu button gets the focus back. */
+// The menu closes before the action runs, so restore focus to its trigger.
 function rememberFocus(source?: MappingSource) {
   focus.remember((source && document.getElementById(`source-actions-${source.id}`)) ?? undefined);
 }
@@ -154,7 +154,7 @@ function edit(source?: MappingSource) {
   editorOpen = true;
 }
 
-async function save(input: SaveMappingSourceInput, id?: string) {
+async function save(input: SaveMappingSourceRequest, id?: string) {
   if (busy) throw new Error("Another change is still being saved.");
   beginMutation();
   try {
@@ -172,7 +172,7 @@ async function toggle(source: MappingSource, checked: boolean) {
   beginMutation();
   sources = sources.map((candidate) => (candidate.id === source.id ? { ...source, enabled: checked } : candidate));
   try {
-    await setMappingSourceEnabled(
+    await updateMappingSourceEnabled(
       source.id,
       { enabled: checked, expectedFingerprint: fingerprint },
       { signal: lifetime.signal },

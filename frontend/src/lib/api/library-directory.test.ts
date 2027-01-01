@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadSourceDirectory } from "#/lib/api/source-directory.ts";
+import { loadLibraryDirectory } from "#/lib/api/library-directory.ts";
 
 test("one request lists the libraries and separates selectable ones from retained ones", async (context) => {
   const providerId = "Opaque/Provider?Case=YES";
@@ -14,7 +14,7 @@ test("one request lists the libraries and separates selectable ones from retaine
         providerId,
         providerName: " Library service ",
         status: "ready",
-        sources: [
+        libraries: [
           { id: "included", included: true, availability: "available" },
           { id: "missing", included: true, availability: "unavailable" },
           { id: "excluded", included: false, availability: "available" },
@@ -24,20 +24,20 @@ test("one request lists the libraries and separates selectable ones from retaine
         id: "disabled",
         providerId,
         status: "disabled",
-        sources: [{ id: "disabled-source", included: true, availability: "available" }],
+        libraries: [{ id: "disabled-library", included: true, availability: "available" }],
       },
     ]);
   });
-  const directory = await loadSourceDirectory();
+  const directory = await loadLibraryDirectory();
   assert.deepEqual(requests, ["/api/v1/connections"]);
   assert.deepEqual(
-    directory.sources.map(({ source }) => source.id),
+    directory.libraries.map(({ library }) => library.id),
     ["included", "missing"],
   );
   assert.deepEqual(
-    directory.unavailable.map(({ source }) => source.id),
-    ["excluded", "disabled-source"],
+    directory.unavailable.map(({ library }) => library.id),
+    ["excluded", "disabled-library"],
   );
-  assert.equal(directory.sources[0].connection.providerId, providerId);
-  assert.equal(directory.sources[0].providerName, "Library service");
+  assert.equal(directory.libraries[0].connection.providerId, providerId);
+  assert.equal(directory.libraries[0].providerName, "Library service");
 });

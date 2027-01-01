@@ -50,11 +50,11 @@ export interface Activity {
   id: string;
   itemKey?: string | null;
   kind: string;
+  libraryId?: string | null;
+  libraryName?: string | null;
   occurredAt: number;
   providerIcon: string | null;
   runId?: string | null;
-  sourceId?: string | null;
-  sourceName?: string | null;
   status: string;
   summary?: string | null;
   title: string;
@@ -205,7 +205,7 @@ export interface ObservedChange {
 export interface RatingScale {
   maximum: string;
   minimum: string;
-  minimum_exclusive: boolean;
+  minimumExclusive: boolean;
   step: string;
 }
 
@@ -221,9 +221,9 @@ export interface Contributor {
   source: string;
 }
 
-export type Selection = (typeof Selection)[keyof typeof Selection];
+export type Channel = (typeof Channel)[keyof typeof Channel];
 
-export const Selection = {
+export const Channel = {
   progress: "progress",
   rating: "rating",
   status: "status",
@@ -276,7 +276,7 @@ export interface ProposedWrite {
   contributors: Contributor[];
   derivedStatus: boolean;
   destination: string;
-  effects: Selection[];
+  effects: Channel[];
   events?: Event[];
   fields: FieldValue[];
   interpretation: string;
@@ -318,7 +318,7 @@ export const FindingKind = {
 export interface FindingSummary {
   count: number;
   kind: FindingKind;
-  sourceId?: string | null;
+  libraryId?: string | null;
 }
 
 export type RunTrigger = (typeof RunTrigger)[keyof typeof RunTrigger];
@@ -375,84 +375,6 @@ export interface ActivityPage {
   nextCursor?: string | null;
 }
 
-export type Signed64 = string;
-
-export type HexBytes = string;
-
-export type ScalarValueDto =
-  | {
-      kind: "boolean";
-      value: boolean;
-    }
-  | {
-      kind: "integer";
-      value: Signed64;
-    }
-  | {
-      kind: "decimal";
-      value: string;
-    }
-  | {
-      kind: "text";
-      value: string;
-    }
-  | {
-      kind: "bytes";
-      value: HexBytes;
-    }
-  | {
-      kind: "timestampMilliseconds";
-      value: Signed64;
-    };
-
-export interface AdapterConfigurationOptionResponse {
-  displayName: string;
-  value: ScalarValueDto;
-}
-
-export type AdapterValueKindResponse = (typeof AdapterValueKindResponse)[keyof typeof AdapterValueKindResponse];
-
-export const AdapterValueKindResponse = {
-  text: "text",
-  integer: "integer",
-  decimal: "decimal",
-  boolean: "boolean",
-  timestamp: "timestamp",
-  bytes: "bytes",
-} as const;
-
-export interface AdapterConfigurationFieldResponse {
-  defaultValue?: ScalarValueDto | null;
-  displayName: string;
-  key: string;
-  options: AdapterConfigurationOptionResponse[];
-  optionsOnly: boolean;
-  placeholder: string;
-  required: boolean;
-  secret: boolean;
-  valueKind: AdapterValueKindResponse;
-}
-
-export interface AdapterSecretPatchRequest {
-  key: string;
-  value?: HexBytes | null;
-}
-
-export interface AdapterSecretRequest {
-  key: string;
-  value: HexBytes;
-}
-
-export interface AdapterSettingRequest {
-  key: string;
-  value: ScalarValueDto;
-}
-
-export interface AdapterSettingResponse {
-  key: string;
-  value: ScalarValueDto;
-}
-
 export interface Ancestor {
   key: string;
   title: string;
@@ -478,58 +400,115 @@ export interface AuditEvent {
   target?: string | null;
 }
 
+export interface AuditPage {
+  events: AuditEvent[];
+  nextCursor?: number | null;
+}
+
 export interface Key {
   namespace: string;
   value: string;
 }
 
-export interface AuthenticationAccountResponse {
+export interface AuthenticationAccount {
   displayName: string;
   key: Key;
 }
 
-export interface TermResponse {
+export type Signed64 = string;
+
+export type HexBytes = string;
+
+export type ConfigurationScalar =
+  | {
+      kind: "boolean";
+      value: boolean;
+    }
+  | {
+      kind: "integer";
+      value: Signed64;
+    }
+  | {
+      kind: "decimal";
+      value: string;
+    }
+  | {
+      kind: "text";
+      value: string;
+    }
+  | {
+      kind: "bytes";
+      value: HexBytes;
+    }
+  | {
+      kind: "timestamp_milliseconds";
+      value: Signed64;
+    };
+
+export interface ConfigurationOption {
+  displayName: string;
+  value: ConfigurationScalar;
+}
+
+export type ConfigurationValueKind = (typeof ConfigurationValueKind)[keyof typeof ConfigurationValueKind];
+
+export const ConfigurationValueKind = {
+  text: "text",
+  integer: "integer",
+  decimal: "decimal",
+  boolean: "boolean",
+  timestamp: "timestamp",
+  bytes: "bytes",
+} as const;
+
+export interface ConfigurationField {
+  defaultValue?: ConfigurationScalar | null;
+  displayName: string;
+  key: string;
+  options: ConfigurationOption[];
+  optionsOnly: boolean;
+  placeholder: string;
+  required: boolean;
+  secret: boolean;
+  valueKind: ConfigurationValueKind;
+}
+
+export interface Term {
   name: string;
   namespace: string;
 }
 
-export interface AuthenticationMethodResponse {
+export interface AuthenticationMethod {
   displayName: string;
-  fields: AdapterConfigurationFieldResponse[];
-  interactions: TermResponse[];
+  fields: ConfigurationField[];
+  interactions: Term[];
   key: string;
 }
 
-export interface AuthenticationPromptResponse {
-  fields: AdapterConfigurationFieldResponse[];
+export interface AuthenticationPrompt {
+  fields: ConfigurationField[];
   message: string;
   userCode: string;
   verificationUrl: string;
 }
 
-export type AuthenticationStatusResponse =
-  (typeof AuthenticationStatusResponse)[keyof typeof AuthenticationStatusResponse];
+export type AuthenticationStatus = (typeof AuthenticationStatus)[keyof typeof AuthenticationStatus];
 
-export const AuthenticationStatusResponse = {
+export const AuthenticationStatus = {
   waiting: "waiting",
-  inputRequired: "inputRequired",
+  input_required: "input_required",
   completed: "completed",
   cancelled: "cancelled",
   expired: "expired",
   unsupported: "unsupported",
 } as const;
 
-export interface RetryAfterResponse {
-  nanoseconds: number;
-  seconds: Signed64;
-}
-
-export interface AuthenticationStepResponse {
-  accounts: AuthenticationAccountResponse[];
+export interface AuthenticationStep {
+  accounts: AuthenticationAccount[];
   id: string;
-  prompt?: AuthenticationPromptResponse | null;
-  retryAfter?: RetryAfterResponse | null;
-  status: AuthenticationStatusResponse;
+  prompt?: AuthenticationPrompt | null;
+  retryAfterMilliseconds?: number | null;
+  status: AuthenticationStatus;
 }
 
 export interface AvailableProvider {
@@ -563,6 +542,85 @@ export interface CapabilityProfile {
   fields: FieldProfile[];
   id: string;
   removable: boolean;
+}
+
+export type ContentAddress =
+  | {
+      kind: "reference";
+      reference: string;
+    }
+  | {
+      kind: "selection";
+      selection: string;
+    }
+  | (ProgressCounter & {
+      kind: "counter";
+    });
+
+export interface Extent {
+  axis: string;
+  complete: boolean;
+  count: number;
+}
+
+export type ScalarValue =
+  | {
+      kind: "boolean";
+      value: boolean;
+    }
+  | {
+      kind: "integer";
+      value: number;
+    }
+  | {
+      kind: "decimal";
+      value: string;
+    }
+  | {
+      kind: "text";
+      value: string;
+    }
+  | {
+      kind: "bytes";
+      value: string;
+    }
+  | {
+      kind: "timestamp_milliseconds";
+      value: number;
+    };
+
+export interface MetadataField {
+  label: string;
+  values: ScalarValue[];
+}
+
+export interface State {
+  fields: FieldValue[];
+  revision?: string | null;
+  tracked: boolean;
+}
+
+export type ItemMetadata = { [key: string]: MetadataField };
+
+export interface Item {
+  addresses: ContentAddress[];
+  alternates: ContentAddress[];
+  artwork: Artwork;
+  capabilityProfile: string;
+  extents: Extent[];
+  key: string;
+  metadata: ItemMetadata;
+  order: number[];
+  parent?: string | null;
+  ratingScale?: RatingScale | null;
+  state?: State | null;
+  title: string;
+}
+
+export interface CatalogEntry {
+  ancestors: Ancestor[];
+  hasChildren: boolean;
+  item: Item;
 }
 
 export interface CatalogEvent {
@@ -639,30 +697,30 @@ export interface CatalogFilter {
   valueType: FilterType;
 }
 
+export interface CatalogPage {
+  entries: CatalogEntry[];
+  nextCursor?: string | null;
+}
+
 export interface ChangePassword {
   currentPassword: string;
   password: string;
 }
 
-export interface ChangeProviderReleaseRequest {
-  indexDigest: string;
-  version: string;
-}
+export type Resolver = (typeof Resolver)[keyof typeof Resolver];
 
-export interface ChangeProviderSourceTrustRequest {
-  trusted: boolean;
-}
-
-export type ProviderUpdatePolicy = (typeof ProviderUpdatePolicy)[keyof typeof ProviderUpdatePolicy];
-
-export const ProviderUpdatePolicy = {
-  manual: "manual",
-  automatic: "automatic",
-  pinned: "pinned",
+export const Resolver = {
+  union: "union",
+  precedence: "precedence",
+  latest: "latest",
+  maximum: "maximum",
+  unanimous: "unanimous",
+  merge: "merge",
 } as const;
 
-export interface ChangeProviderUpdatePolicyRequest {
-  updatePolicy: ProviderUpdatePolicy;
+export interface ChannelRule {
+  channel: Channel;
+  resolver: Resolver;
 }
 
 export type Composition = (typeof Composition)[keyof typeof Composition];
@@ -736,64 +794,74 @@ export interface Checkpoint {
   scanId?: string | null;
 }
 
+export interface CheckpointPage {
+  checkpoints: Checkpoint[];
+  nextCursor?: string | null;
+}
+
+export interface ConfigurationValue {
+  key: string;
+  value: ConfigurationScalar;
+}
+
 export interface ConnectionChecks {
   follow: boolean;
   timer: string | null;
 }
 
-export interface ConnectionDeletionImpactResponse {
-  activeDiscoveryCount: Signed64;
-  authenticationSessionCount: Signed64;
-  connectionId: string;
-  discoveryCount: Signed64;
-  sourceCount: Signed64;
-}
+export type ConnectionStatus = (typeof ConnectionStatus)[keyof typeof ConnectionStatus];
 
-export type ConnectionStatusResponse = (typeof ConnectionStatusResponse)[keyof typeof ConnectionStatusResponse];
-
-export const ConnectionStatusResponse = {
+export const ConnectionStatus = {
   pending: "pending",
   ready: "ready",
   unavailable: "unavailable",
   disabled: "disabled",
 } as const;
 
-export interface ConnectionResponse {
+export interface Connection {
   checks: ConnectionChecks;
-  createdAt: string;
+  createdAt: number;
   displayName: string;
   id: string;
   providerId: string;
-  status: ConnectionStatusResponse;
-  updatedAt: string;
+  status: ConnectionStatus;
+  updatedAt: number;
 }
 
-export type SourceAvailabilityResponse = (typeof SourceAvailabilityResponse)[keyof typeof SourceAvailabilityResponse];
+export interface ConnectionDeletionImpact {
+  activeDiscoveryCount: number;
+  authenticationSessionCount: number;
+  connectionId: string;
+  discoveryCount: number;
+  libraryCount: number;
+}
 
-export const SourceAvailabilityResponse = {
+export type LibraryAvailability = (typeof LibraryAvailability)[keyof typeof LibraryAvailability];
+
+export const LibraryAvailability = {
   available: "available",
   unavailable: "unavailable",
   removed: "removed",
 } as const;
 
-export interface ConnectionSourceResponse {
+export interface ConnectionLibrary {
   accountDisplayName: string;
   accountId: string;
-  availability: SourceAvailabilityResponse;
+  availability: LibraryAvailability;
   displayName: string;
   icon: string | null;
   id: string;
   included: boolean;
-  kind: TermResponse;
+  kind: Term;
 }
 
-export type ConnectionDirectoryResponse = ConnectionResponse & {
+export type ConnectionDirectoryEntry = Connection & {
   discoveryError?: string | null;
   icon: string | null;
+  libraries: ConnectionLibrary[];
   providerIcon: string | null;
   providerName?: string | null;
   retryAt?: number | null;
-  sources: ConnectionSourceResponse[];
 };
 
 export interface ConnectionDiscovery {
@@ -809,35 +877,22 @@ export interface ConnectionDiscovery {
   terminal: boolean;
 }
 
-export interface FieldProblemResponse {
+export interface FieldProblem {
   code: string;
   message: string;
   path: string;
 }
 
-export interface ConnectionInspectionResponse {
-  authenticationMethods: AuthenticationMethodResponse[];
+export interface ConnectionInspection {
+  authenticationMethods: AuthenticationMethod[];
   configuredSecretKeys: string[];
-  fieldProblems: FieldProblemResponse[];
-  fields: AdapterConfigurationFieldResponse[];
-  settings: AdapterSettingResponse[];
+  fieldProblems: FieldProblem[];
+  fields: ConfigurationField[];
+  settings: ConfigurationValue[];
 }
 
-export type ContentAddress =
-  | {
-      kind: "reference";
-      reference: string;
-    }
-  | {
-      kind: "selection";
-      selection: string;
-    }
-  | (ProgressCounter & {
-      kind: "counter";
-    });
-
 export interface ContinueAuthenticationRequest {
-  values: AdapterSettingRequest[];
+  values: ConfigurationValue[];
 }
 
 export interface Coordinate {
@@ -845,11 +900,34 @@ export interface Coordinate {
   value: string;
 }
 
+export interface SecretValue {
+  key: string;
+  value: HexBytes;
+}
+
 export interface CreateConnectionRequest {
   displayName: string;
   providerId: string;
-  secrets: AdapterSecretRequest[];
-  settings: AdapterSettingRequest[];
+  secrets: SecretValue[];
+  settings: ConfigurationValue[];
+}
+
+export type ProviderPublisher =
+  | {
+      identities: string[];
+      issuer: string;
+      method: "keyless";
+    }
+  | {
+      method: "public_key";
+      pem: string;
+    };
+
+export interface CreateProviderSourceRequest {
+  intervalMinutes?: number | null;
+  publisher?: ProviderPublisher | null;
+  repositoryUrl: string;
+  trustExecution?: boolean;
 }
 
 export interface Credentials {
@@ -863,7 +941,6 @@ export interface DecideMappingRequest {
 }
 
 export interface DeleteConnectionRequest {
-  confirmed: boolean;
   forget?: boolean;
 }
 
@@ -873,89 +950,10 @@ export interface Edit {
 }
 
 export interface EffectReceipt {
-  channel: Selection;
+  channel: Channel;
   confirmed: boolean;
   event?: string | null;
   field?: Field | null;
-}
-
-export interface Extent {
-  axis: string;
-  complete: boolean;
-  count: number;
-}
-
-export type ScalarValue =
-  | {
-      kind: "boolean";
-      value: boolean;
-    }
-  | {
-      kind: "integer";
-      value: number;
-    }
-  | {
-      kind: "decimal";
-      value: string;
-    }
-  | {
-      kind: "text";
-      value: string;
-    }
-  | {
-      kind: "bytes";
-      value: string;
-    }
-  | {
-      kind: "timestamp_milliseconds";
-      value: number;
-    };
-
-export interface MetadataField {
-  label: string;
-  values: ScalarValue[];
-}
-
-export interface State {
-  fields: FieldValue[];
-  revision?: string | null;
-  tracked: boolean;
-}
-
-export type ItemMetadata = { [key: string]: MetadataField };
-
-export interface Item {
-  addresses: ContentAddress[];
-  alternates: ContentAddress[];
-  artwork: Artwork;
-  capabilityProfile: string;
-  extents: Extent[];
-  key: string;
-  metadata: ItemMetadata;
-  order: number[];
-  parent?: string | null;
-  ratingScale?: RatingScale | null;
-  state?: State | null;
-  title: string;
-}
-
-export interface Entry {
-  ancestors: Ancestor[];
-  hasChildren: boolean;
-  item: Item;
-}
-
-export interface RetryAdviceResponse {
-  after?: RetryAfterResponse | null;
-  retryable: boolean;
-}
-
-export interface ErrorResponse {
-  code: string;
-  fieldProblems: FieldProblemResponse[];
-  message: string;
-  providerCode?: string | null;
-  retry?: RetryAdviceResponse | null;
 }
 
 export interface EventPage {
@@ -972,10 +970,10 @@ export interface Finding {
   createdAt: number;
   id: string;
   kind: FindingKind;
+  libraryId?: string | null;
   policyId?: string | null;
   runId: string;
   runName: string;
-  sourceId?: string | null;
 }
 
 export interface FindingItem {
@@ -1008,6 +1006,14 @@ export interface IdentifierSettings {
 }
 
 export type ImageBody = Blob;
+
+export type ProviderUpdatePolicy = (typeof ProviderUpdatePolicy)[keyof typeof ProviderUpdatePolicy];
+
+export const ProviderUpdatePolicy = {
+  manual: "manual",
+  automatic: "automatic",
+  pinned: "pinned",
+} as const;
 
 export interface InstallProviderRequest {
   indexDigest: string;
@@ -1058,7 +1064,7 @@ export interface ItemIdentifiers {
 }
 
 export interface ItemMapping {
-  claimIds: string[];
+  mappingIds: string[];
   unitKey: string;
 }
 
@@ -1073,11 +1079,17 @@ export interface ItemVersion {
   writeId?: string | null;
 }
 
+export interface ItemVersionPage {
+  nextCursor?: string | null;
+  versions: ItemVersion[];
+}
+
 export interface LibraryOperations {
   historyError?: string | null;
   historyPending: boolean;
   historyThrough?: number | null;
   lastCompleteAt?: number | null;
+  libraryId: string;
   name: string;
   nextRetryAt?: number | null;
   oldestQueuedAt?: number | null;
@@ -1085,7 +1097,6 @@ export interface LibraryOperations {
   quarantined: boolean;
   rateLimitedUntil?: number | null;
   restorePending: boolean;
-  sourceId: string;
 }
 
 export type Side = (typeof Side)[keyof typeof Side];
@@ -1100,32 +1111,33 @@ export interface Location {
   side: Side;
 }
 
+export interface LockFieldRequest {
+  field: Field;
+  mode: LockMode;
+}
+
 export type OpaqueJson = string;
 
-export type LogEntryResponseFields = { [key: string]: OpaqueJson };
+export type LogEntryFields = { [key: string]: OpaqueJson };
 
-export type LogEntryResponseSpan = { [key: string]: OpaqueJson } | null;
+export type LogEntrySpan = { [key: string]: OpaqueJson } | null;
 
-export type LogEntryResponseSpansItem = { [key: string]: OpaqueJson };
+export type LogEntrySpansItem = { [key: string]: OpaqueJson };
 
-export interface LogEntryResponse {
+export interface LogEntry {
   cursor: string;
-  fields: LogEntryResponseFields;
+  fields: LogEntryFields;
   level: string;
-  span?: LogEntryResponseSpan;
-  spans?: LogEntryResponseSpansItem[];
+  span?: LogEntrySpan;
+  spans?: LogEntrySpansItem[];
   target: string;
   timestamp: string;
 }
 
-export interface LogPageResponse {
-  entries: LogEntryResponse[];
+export interface LogPage {
+  entries: LogEntry[];
   hasMoreAfter: boolean;
   hasMoreBefore: boolean;
-}
-
-export interface LoginRedirect {
-  url: string;
 }
 
 export interface MappingCatalogItem {
@@ -1134,9 +1146,9 @@ export interface MappingCatalogItem {
   connectionName: string;
   direct: boolean;
   itemKey: string;
+  libraryId: string;
+  libraryName: string;
   reference: string;
-  sourceId: string;
-  sourceName: string;
   title: string;
 }
 
@@ -1201,14 +1213,12 @@ export const MappingOperator = {
   implication: "implication",
 } as const;
 
-export type Unsigned64 = string;
-
 export interface MappingResult {
   canonicalRecord: string;
   canonicalStatement: string;
   catalogItems: MappingCatalogItem[];
-  claimId: string;
   form: StatementForm;
+  mappingId: string;
   metadata: string[];
   rejected: boolean;
   selectedSource: string;
@@ -1216,12 +1226,12 @@ export interface MappingResult {
 }
 
 export interface MappingPage {
-  active: Unsigned64;
+  active: number;
   fingerprint: string;
   items: MappingResult[];
   nextCursor?: string | null;
-  records: Unsigned64;
-  rejected: Unsigned64;
+  records: number;
+  rejected: number;
 }
 
 export type MappingPositionContext = { [key: string]: string };
@@ -1235,9 +1245,9 @@ export interface MappingPosition {
   label: string;
 }
 
-export interface MappingPositions {
+export interface MappingPositionPage {
   complete: boolean;
-  next: string | null;
+  nextCursor: string | null;
   rows: MappingPosition[];
 }
 
@@ -1248,36 +1258,36 @@ export const MappingSourceKind = {
   git: "git",
 } as const;
 
-export interface MappingSourceResponse {
+export interface MappingSource {
   branch?: string | null;
-  cachedRecords: Unsigned64;
-  checkStartedAt?: string | null;
+  cachedRecords: number;
+  checkStartedAt?: number | null;
   consecutiveFailures: number;
   displayName: string;
   enabled: boolean;
   id: string;
   intervalMinutes?: number | null;
   kind: MappingSourceKind;
-  lastCheckedAt?: string | null;
+  lastCheckedAt?: number | null;
   lastError?: string | null;
-  lastSuccessfulCheckAt?: string | null;
-  lastUpdatedAt?: string | null;
-  nextCheckAt?: string | null;
+  lastSuccessfulCheckAt?: number | null;
+  lastUpdatedAt?: number | null;
+  nextCheckAt?: number | null;
   priority: number;
   revision?: string | null;
   url?: string | null;
 }
 
-export interface MappingSourcesResponse {
+export interface MappingSources {
   fingerprint: string;
-  sources: MappingSourceResponse[];
+  sources: MappingSource[];
 }
 
-export interface MappingStateResponse {
-  active: Unsigned64;
+export interface MappingState {
+  active: number;
   fingerprint: string;
-  records: Unsigned64;
-  rejected: Unsigned64;
+  records: number;
+  rejected: number;
 }
 
 export interface MembershipRoute {
@@ -1324,7 +1334,7 @@ export interface Operations {
   mappingRevision: string;
 }
 
-export interface OrderMappingSources {
+export interface OrderMappingSourcesRequest {
   expectedFingerprint: string;
   sourceIds: string[];
 }
@@ -1350,9 +1360,9 @@ export interface Overview {
   workers: number;
 }
 
-export interface Page {
-  entries: Entry[];
-  nextCursor?: string | null;
+export interface Plan {
+  findings: FindingSummary[];
+  writes: ProposedWrite[];
 }
 
 export interface PlanCoverage {
@@ -1380,36 +1390,20 @@ export interface Rules {
   startRepeats?: boolean;
 }
 
-export type Resolver = (typeof Resolver)[keyof typeof Resolver];
-
-export const Resolver = {
-  union: "union",
-  precedence: "precedence",
-  latest: "latest",
-  maximum: "maximum",
-  unanimous: "unanimous",
-  merge: "merge",
-} as const;
-
-export interface Selected {
-  data: Selection;
-  resolver: Resolver;
-}
-
-export interface PreviewRequest {
+export interface Route {
+  channels?: ChannelRule[];
   destinations: string[];
   memberships?: MembershipRoute[];
   progressCounting?: ProgressCounting;
   rules?: Rules;
-  selections?: Selected[];
   sources: string[];
 }
 
 export interface PolicyDraft {
   enabled: boolean;
   name: string;
-  request: PreviewRequest;
   review: boolean;
+  route: Route;
 }
 
 export interface Policy {
@@ -1420,26 +1414,27 @@ export interface Policy {
   revision: number;
 }
 
-export interface Preview {
-  findings: FindingSummary[];
-  writes: ProposedWrite[];
-}
-
-export interface PreviousProviderReleaseResponse {
+export interface PreviousProviderRelease {
   compatible: boolean;
   indexDigest: string;
   version: string;
 }
 
+export interface Problem {
+  code: string;
+  fieldProblems: FieldProblem[];
+  message: string;
+}
+
 export interface WriteEffect {
-  affects: Selection[];
+  affects: Channel[];
   description: string;
 }
 
 export interface Profile {
   callbacks: boolean;
   capabilityProfiles: CapabilityProfile[];
-  firstWatchOnly: boolean;
+  firstWatchOnly?: boolean;
   follow?: string | null;
   identityNamespaces?: string[];
   listEvents: boolean;
@@ -1460,10 +1455,34 @@ export const Protection = {
   none: "none",
 } as const;
 
-export interface ProviderInstallationResponse {
+export interface ProviderUpdate {
+  discoveredAt: number;
+  version: string;
+}
+
+export interface Provider {
+  availableUpdate?: ProviderUpdate | null;
+  binaryDigest: string;
+  description?: string | null;
+  icon: string | null;
+  indexDigest: string;
+  installedAt: number;
+  lastUpdateError?: string | null;
+  name?: string | null;
+  platform: string;
+  previousRelease?: PreviousProviderRelease | null;
+  providerId: string;
+  publisher?: string | null;
+  sourceId: string;
+  updatePolicy: ProviderUpdatePolicy;
+  updatedAt: number;
+  version: string;
+}
+
+export interface ProviderInstallation {
   automatic: boolean;
   indexDigest: string;
-  installedAt: string;
+  installedAt: number;
   publisher?: string | null;
   version: string;
 }
@@ -1474,27 +1493,26 @@ export interface ProviderMaintainer {
   url?: string | null;
 }
 
-export type ProviderPublisher =
-  | {
-      identities: string[];
-      issuer: string;
-      method: "keyless";
-    }
-  | {
-      method: "publicKey";
-      pem: string;
-    };
+export interface RetryAdvice {
+  afterMilliseconds?: number | null;
+  retryable: boolean;
+}
+
+export type ProviderProblem = Problem & {
+  providerCode?: string | null;
+  retry?: RetryAdvice | null;
+};
 
 export type ProviderReleaseCompatibility =
   (typeof ProviderReleaseCompatibility)[keyof typeof ProviderReleaseCompatibility];
 
 export const ProviderReleaseCompatibility = {
   compatible: "compatible",
-  unsupportedPlatform: "unsupportedPlatform",
-  incompatibleProtocol: "incompatibleProtocol",
+  unsupported_platform: "unsupported_platform",
+  incompatible_protocol: "incompatible_protocol",
 } as const;
 
-export interface ProviderReleaseInspectionResponse {
+export interface ProviderReleaseInspection {
   binaryDigest?: string | null;
   binarySize?: number | null;
   compatibility: ProviderReleaseCompatibility;
@@ -1513,7 +1531,7 @@ export interface ProviderReleaseInspectionResponse {
   platforms: string[];
   protocol: string;
   providerId: string;
-  publishedAt?: string | null;
+  publishedAt?: number | null;
   publisher?: string | null;
   releaseNotesUrl?: string | null;
   repositoryUrl?: string | null;
@@ -1522,50 +1540,21 @@ export interface ProviderReleaseInspectionResponse {
   version: string;
 }
 
-export interface ProviderUpdateResponse {
-  discoveredAt: string;
-  version: string;
-}
-
-export interface ProviderResponse {
-  availableUpdate?: ProviderUpdateResponse | null;
-  binaryDigest: string;
-  description?: string | null;
-  icon: string | null;
-  indexDigest: string;
-  installedAt: string;
-  lastUpdateError?: string | null;
-  name?: string | null;
-  platform: string;
-  previousRelease?: PreviousProviderReleaseResponse | null;
-  providerId: string;
-  publisher?: string | null;
-  sourceId: string;
-  updatePolicy: ProviderUpdatePolicy;
-  updatedAt: string;
-  version: string;
+export interface ProviderSource {
+  availableProviders: AvailableProvider[];
+  id: string;
+  intervalMinutes?: number | null;
+  lastCheckedAt?: number | null;
+  lastError?: string | null;
+  nextCheckAt?: number | null;
+  publisher?: ProviderPublisher | null;
+  repositoryUrl: string;
+  revokedAt?: number | null;
+  trustedAt: number;
 }
 
 export interface ProviderSourceChecks {
-  enabled: boolean;
-  intervalMinutes: number;
-}
-
-export interface ProviderSourceResponse {
-  availableProviders: AvailableProvider[];
-  checks: ProviderSourceChecks;
-  id: string;
-  lastCheckedAt?: string | null;
-  lastError?: string | null;
-  publisher?: ProviderPublisher | null;
-  repositoryUrl: string;
-  revokedAt?: string | null;
-  trustedAt: string;
-}
-
-export interface ReconfigureConnectionRequest {
-  secretPatches: AdapterSecretPatchRequest[];
-  settings: AdapterSettingRequest[];
+  intervalMinutes: number | null;
 }
 
 export type RecoveryTarget =
@@ -1577,13 +1566,13 @@ export type RecoveryTarget =
       fields?: Field[] | null;
       key: string;
       kind: "item";
+      libraryId: string;
       revision: number;
-      source: string;
     }
   | {
       checkpoint: string;
       kind: "library";
-      source: string;
+      libraryId: string;
     };
 
 export interface RecoveryRequest {
@@ -1600,7 +1589,7 @@ export interface ResetPassword {
   password: string;
 }
 
-export interface ResolveAttempt {
+export interface ResolveWriteRequest {
   action: AttemptAction;
   attempt: number;
   write: string;
@@ -1621,12 +1610,6 @@ export type ReviewDecision =
       mode: LockMode;
     };
 
-export interface Review {
-  decision: ReviewDecision;
-  reviewToken: string;
-  writes?: string[] | null;
-}
-
 export interface ReviewImpact {
   clearances: number;
   completionChanges: number;
@@ -1639,6 +1622,12 @@ export interface ReviewImpact {
   ratingChanges: number;
   statusChanges: number;
   undated: number;
+}
+
+export interface ReviewRunRequest {
+  decision: ReviewDecision;
+  reviewToken: string;
+  writes?: string[] | null;
 }
 
 export interface Run {
@@ -1700,7 +1689,7 @@ export interface RunDetail {
   impact: ReviewImpact;
   mappingRevision?: string | null;
   nextWriteCursor?: string | null;
-  request?: PreviewRequest | null;
+  route?: Route | null;
   run: Run;
   writes: WriteDetail[];
 }
@@ -1710,7 +1699,7 @@ export interface RunPage {
   runs: Run[];
 }
 
-export interface SaveMapping {
+export interface SaveMappingRequest {
   expectedFingerprint: string;
   record: string;
   replaces?: string | null;
@@ -1744,15 +1733,20 @@ export interface Scan {
   id: string;
   itemCount: number;
   lastCompleteAt?: number | null;
+  libraryId: string;
   retryAt?: number | null;
-  sourceId: string;
   status: ScanStatus;
 }
 
-export interface SelectConnectionSourcesRequest {
+export interface SecretPatch {
+  key: string;
+  value?: HexBytes | null;
+}
+
+export interface SelectConnectionLibrariesRequest {
   confirmSynchronizationImpact?: boolean;
+  libraryIds: string[];
   scan?: boolean;
-  sourceIds: string[];
 }
 
 export interface User {
@@ -1770,38 +1764,23 @@ export interface Session {
   user?: User | null;
 }
 
-export interface SetIdentifierSettings {
-  ignored: string[];
-  preferred: string[];
-}
-
-export interface SetLock {
-  field: Field;
-  mode: LockMode;
-}
-
-export interface SetMappingSourceEnabledRequest {
-  enabled: boolean;
-  expectedFingerprint: string;
-}
-
 export interface SettingChange {
   value?: string | null;
   variable: string;
 }
 
-export interface SetupCode {
-  code: string;
-}
-
-export interface SetupOidc {
+export interface SetupOidcRequest {
   client?: OidcClient | null;
   code: string;
 }
 
-export interface SetupPassword {
+export interface SetupPasswordRequest {
   code: string;
   credentials: Credentials;
+}
+
+export interface SignInRedirect {
+  url: string;
 }
 
 export interface SignInSettings {
@@ -1813,13 +1792,13 @@ export interface SignInSettings {
   ownerLinked: boolean;
 }
 
-export interface Start {
-  preview: boolean;
-}
-
 export interface StartAuthenticationRequest {
   method: string;
-  values: AdapterSettingRequest[];
+  values: ConfigurationValue[];
+}
+
+export interface StartRunRequest {
+  preview: boolean;
 }
 
 export type TimelineFilter = (typeof TimelineFilter)[keyof typeof TimelineFilter];
@@ -1832,11 +1811,14 @@ export const TimelineFilter = {
   attention: "attention",
 } as const;
 
-export interface TrustProviderSourceRequest {
-  checks?: ProviderSourceChecks | null;
-  publisher?: ProviderPublisher | null;
-  repositoryUrl: string;
-  trustExecution?: boolean;
+export interface UpdateConnectionConfigurationRequest {
+  secretPatches: SecretPatch[];
+  settings: ConfigurationValue[];
+}
+
+export interface UpdateIdentifierSettingsRequest {
+  ignored: string[];
+  preferred: string[];
 }
 
 export type UpdateInstanceSettings =
@@ -1850,9 +1832,31 @@ export type UpdateInstanceSettings =
       options: SettingChange[];
     };
 
-export interface UpdatePolicy {
+export interface UpdateMappingSourceEnabledRequest {
+  enabled: boolean;
+  expectedFingerprint: string;
+}
+
+export interface UpdatePolicyRequest {
   policy: PolicyDraft;
   revision: number;
+}
+
+export interface UpdateProviderPolicyRequest {
+  updatePolicy: ProviderUpdatePolicy;
+}
+
+export interface UpdateProviderReleaseRequest {
+  indexDigest: string;
+  version: string;
+}
+
+export interface UpdateProviderSourceTrustRequest {
+  trusted: boolean;
+}
+
+export interface VerifySetupRequest {
+  code: string;
 }
 
 export interface WritePage {
@@ -1867,12 +1871,37 @@ export type ListActivityParams = {
   until?: number;
 };
 
-export type AuditHistoryParams = {
-  before?: number;
+export type ListAuditEventsParams = {
+  cursor?: number;
   limit?: number;
   search?: string;
   resource?: string;
   failed?: boolean;
+};
+
+export type ListCheckpointsParams = {
+  limit?: number;
+  cursor?: string;
+};
+
+export type ListItemsParams = {
+  parent?: string;
+  descendants?: boolean;
+  search?: string;
+  filter?: string;
+  limit?: number;
+  cursor?: string;
+};
+
+export type ListItemEventsParams = {
+  cursor?: string;
+};
+
+export type ListItemVersionsParams = {
+  key?: string;
+  limit?: number;
+  search?: string;
+  cursor?: string;
 };
 
 export type ListLogsParams = {
@@ -1885,12 +1914,12 @@ export type StreamLogsParams = {
   after?: string;
 };
 
-export type QueryMappingsParams = {
+export type ListMappingsParams = {
   expectedFingerprint?: string;
   source?: string;
   search?: string;
   canonicalStatement?: string;
-  claimId?: string;
+  mappingId?: string;
   operator?: MappingOperator;
   endpoint?: string;
   catalogOnly?: boolean;
@@ -1898,57 +1927,33 @@ export type QueryMappingsParams = {
   cursor?: string;
 };
 
-export type MappingEntriesParams = {
+export type ListMappingEntriesParams = {
   search: string;
-  sourceId?: string;
+  libraryId?: string;
 };
 
-export type MappingPositionsParams = {
+export type ListMappingPositionsParams = {
   reference: string;
   target: string;
   cursor?: string;
 };
 
-export type CheckpointsParams = {
-  cursor?: string;
-};
-
-export type GetCatalogParams = {
-  parent?: string;
-  descendants?: boolean;
-  search?: string;
-  filter?: string;
-  limit?: number;
-  cursor?: string;
-};
-
-export type ItemEventsParams = {
-  before?: string;
-};
-
-export type VersionsParams = {
-  key?: string;
-  before?: number;
-  search?: string;
-  after?: string;
-};
-
-export type FindingsParams = {
+export type ListFindingsParams = {
   runId?: string;
   cursor?: string;
 };
 
-export type FindingItemsParams = {
+export type ListFindingItemsParams = {
   cursor?: number;
 };
 
-export type RunsParams = {
+export type ListRunsParams = {
   policyId?: string;
   status?: RunStatus;
   cursor?: string;
 };
 
-export type RunWritesParams = {
+export type ListRunWritesParams = {
   destination?: string;
   parent?: string;
   cursor?: string;
@@ -2015,21 +2020,21 @@ export const listActivity = async (
   });
 };
 
-export const getGetActivityUrl = (id: string) => {
-  return `/api/v1/activity/${encodeURIComponent(String(id))}`;
+export const getGetActivityUrl = (eventId: string) => {
+  return `/api/v1/activity/${encodeURIComponent(String(eventId))}`;
 };
 
 export const getActivity = async (
-  id: string,
+  eventId: string,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<ActivityDetail> => {
-  return generatedFetch<ActivityDetail>(getGetActivityUrl(id), {
+  return generatedFetch<ActivityDetail>(getGetActivityUrl(eventId), {
     ...options,
     method: "GET",
   });
 };
 
-export const getAuditHistoryUrl = (params?: AuditHistoryParams) => {
+export const getListAuditEventsUrl = (params?: ListAuditEventsParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -2043,55 +2048,55 @@ export const getAuditHistoryUrl = (params?: AuditHistoryParams) => {
   return stringifiedParams.length > 0 ? `/api/v1/admin/audit?${stringifiedParams}` : `/api/v1/admin/audit`;
 };
 
-export const auditHistory = async (
-  params?: AuditHistoryParams,
+export const listAuditEvents = async (
+  params?: ListAuditEventsParams,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<AuditEvent[]> => {
-  return generatedFetch<AuditEvent[]>(getAuditHistoryUrl(params), {
+): Promise<AuditPage> => {
+  return generatedFetch<AuditPage>(getListAuditEventsUrl(params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getServerOverviewUrl = () => {
+export const getGetServerOverviewUrl = () => {
   return `/api/v1/admin/overview`;
 };
 
-export const serverOverview = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Overview> => {
-  return generatedFetch<Overview>(getServerOverviewUrl(), {
+export const getServerOverview = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Overview> => {
+  return generatedFetch<Overview>(getGetServerOverviewUrl(), {
     ...options,
     method: "GET",
   });
 };
 
-export const getLatestReleaseUrl = () => {
+export const getCheckReleaseUrl = () => {
   return `/api/v1/admin/release`;
 };
 
-export const latestRelease = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Release> => {
-  return generatedFetch<Release>(getLatestReleaseUrl(), {
+export const checkRelease = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Release> => {
+  return generatedFetch<Release>(getCheckReleaseUrl(), {
     ...options,
     method: "POST",
   });
 };
 
-export const getLoginUrl = () => {
+export const getSignInUrl = () => {
   return `/api/v1/auth/login`;
 };
 
-export const login = (credentials: Credentials, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getLoginUrl(), {
+export const signIn = (credentials: Credentials, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getSignInUrl(), {
     ...options,
     ...jsonRequestOptions("POST", credentials, options?.headers),
   });
 };
 
-export const getLogoutUrl = () => {
+export const getSignOutUrl = () => {
   return `/api/v1/auth/logout`;
 };
 
-export const logout = (options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getLogoutUrl(), {
+export const signOut = (options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getSignOutUrl(), {
     ...options,
     method: "POST",
   });
@@ -2101,8 +2106,8 @@ export const getStartOidcUrl = () => {
   return `/api/v1/auth/oidc`;
 };
 
-export const startOidc = async (options?: Parameters<typeof generatedFetch>[1]): Promise<LoginRedirect> => {
-  return generatedFetch<LoginRedirect>(getStartOidcUrl(), {
+export const startOidc = async (options?: Parameters<typeof generatedFetch>[1]): Promise<SignInRedirect> => {
+  return generatedFetch<SignInRedirect>(getStartOidcUrl(), {
     ...options,
     method: "POST",
   });
@@ -2124,12 +2129,12 @@ export const getSetupOidcUrl = () => {
 };
 
 export const setupOidc = async (
-  setupOidcBody: SetupOidc,
+  setupOidcRequest: SetupOidcRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<LoginRedirect> => {
-  return generatedFetch<LoginRedirect>(getSetupOidcUrl(), {
+): Promise<SignInRedirect> => {
+  return generatedFetch<SignInRedirect>(getSetupOidcUrl(), {
     ...options,
-    ...jsonRequestOptions("POST", setupOidcBody, options?.headers),
+    ...jsonRequestOptions("POST", setupOidcRequest, options?.headers),
   });
 };
 
@@ -2138,12 +2143,12 @@ export const getSetupPasswordUrl = () => {
 };
 
 export const setupPassword = (
-  setupPasswordBody: SetupPassword,
+  setupPasswordRequest: SetupPasswordRequest,
   options?: Parameters<typeof generatedEmptyFetch>[1],
 ) => {
   return generatedEmptyFetch<void>(getSetupPasswordUrl(), {
     ...options,
-    ...jsonRequestOptions("POST", setupPasswordBody, options?.headers),
+    ...jsonRequestOptions("POST", setupPasswordRequest, options?.headers),
   });
 };
 
@@ -2151,10 +2156,13 @@ export const getVerifySetupUrl = () => {
   return `/api/v1/auth/setup/verify`;
 };
 
-export const verifySetup = (setupCode: SetupCode, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+export const verifySetup = (
+  verifySetupRequest: VerifySetupRequest,
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
   return generatedEmptyFetch<void>(getVerifySetupUrl(), {
     ...options,
-    ...jsonRequestOptions("POST", setupCode, options?.headers),
+    ...jsonRequestOptions("POST", verifySetupRequest, options?.headers),
   });
 };
 
@@ -2163,12 +2171,12 @@ export const getSetupWithoutAuthenticationUrl = () => {
 };
 
 export const setupWithoutAuthentication = (
-  setupCode: SetupCode,
+  verifySetupRequest: VerifySetupRequest,
   options?: Parameters<typeof generatedEmptyFetch>[1],
 ) => {
   return generatedEmptyFetch<void>(getSetupWithoutAuthenticationUrl(), {
     ...options,
-    ...jsonRequestOptions("POST", setupCode, options?.headers),
+    ...jsonRequestOptions("POST", verifySetupRequest, options?.headers),
   });
 };
 
@@ -2178,8 +2186,8 @@ export const getListConnectionsUrl = () => {
 
 export const listConnections = async (
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionDirectoryResponse[]> => {
-  return generatedFetch<ConnectionDirectoryResponse[]>(getListConnectionsUrl(), {
+): Promise<ConnectionDirectoryEntry[]> => {
+  return generatedFetch<ConnectionDirectoryEntry[]>(getListConnectionsUrl(), {
     ...options,
     method: "GET",
   });
@@ -2192,10 +2200,25 @@ export const getCreateConnectionUrl = () => {
 export const createConnection = async (
   createConnectionRequest: CreateConnectionRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionResponse> => {
-  return generatedFetch<ConnectionResponse>(getCreateConnectionUrl(), {
+): Promise<Connection> => {
+  return generatedFetch<Connection>(getCreateConnectionUrl(), {
     ...options,
     ...jsonRequestOptions("POST", createConnectionRequest, options?.headers),
+  });
+};
+
+export const getDeleteConnectionUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}`;
+};
+
+export const deleteConnection = async (
+  connectionId: string,
+  deleteConnectionRequest: DeleteConnectionRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionDeletionImpact> => {
+  return generatedFetch<ConnectionDeletionImpact>(getDeleteConnectionUrl(connectionId), {
+    ...options,
+    ...jsonRequestOptions("DELETE", deleteConnectionRequest, options?.headers),
   });
 };
 
@@ -2207,8 +2230,8 @@ export const renameConnection = async (
   connectionId: string,
   renameConnectionRequest: RenameConnectionRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionResponse> => {
-  return generatedFetch<ConnectionResponse>(getRenameConnectionUrl(connectionId), {
+): Promise<Connection> => {
+  return generatedFetch<Connection>(getRenameConnectionUrl(connectionId), {
     ...options,
     ...jsonRequestOptions("PATCH", renameConnectionRequest, options?.headers),
   });
@@ -2222,30 +2245,30 @@ export const startAuthentication = async (
   connectionId: string,
   startAuthenticationRequest: StartAuthenticationRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<AuthenticationStepResponse> => {
-  return generatedFetch<AuthenticationStepResponse>(getStartAuthenticationUrl(connectionId), {
+): Promise<AuthenticationStep> => {
+  return generatedFetch<AuthenticationStep>(getStartAuthenticationUrl(connectionId), {
     ...options,
     ...jsonRequestOptions("POST", startAuthenticationRequest, options?.headers),
   });
 };
 
 export const getCancelAuthenticationUrl = (connectionId: string, authenticationId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/authentications/${encodeURIComponent(String(authenticationId))}/cancellation`;
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/authentications/${encodeURIComponent(String(authenticationId))}/cancel`;
 };
 
 export const cancelAuthentication = async (
   connectionId: string,
   authenticationId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<AuthenticationStepResponse> => {
-  return generatedFetch<AuthenticationStepResponse>(getCancelAuthenticationUrl(connectionId, authenticationId), {
+): Promise<AuthenticationStep> => {
+  return generatedFetch<AuthenticationStep>(getCancelAuthenticationUrl(connectionId, authenticationId), {
     ...options,
     method: "POST",
   });
 };
 
 export const getContinueAuthenticationUrl = (connectionId: string, authenticationId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/authentications/${encodeURIComponent(String(authenticationId))}/continuation`;
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/authentications/${encodeURIComponent(String(authenticationId))}/continue`;
 };
 
 export const continueAuthentication = async (
@@ -2253,55 +2276,54 @@ export const continueAuthentication = async (
   authenticationId: string,
   continueAuthenticationRequest: ContinueAuthenticationRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<AuthenticationStepResponse> => {
-  return generatedFetch<AuthenticationStepResponse>(getContinueAuthenticationUrl(connectionId, authenticationId), {
+): Promise<AuthenticationStep> => {
+  return generatedFetch<AuthenticationStep>(getContinueAuthenticationUrl(connectionId, authenticationId), {
     ...options,
     ...jsonRequestOptions("POST", continueAuthenticationRequest, options?.headers),
   });
 };
 
-export const getChangeConnectionChecksUrl = (connectionId: string) => {
+export const getGetCallbackEndpointUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/callback-endpoint`;
+};
+
+export const getCallbackEndpoint = async (
+  connectionId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<CallbackEndpoint> => {
+  return generatedFetch<CallbackEndpoint>(getGetCallbackEndpointUrl(connectionId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getUpdateConnectionChecksUrl = (connectionId: string) => {
   return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/checks`;
 };
 
-export const changeConnectionChecks = async (
+export const updateConnectionChecks = async (
   connectionId: string,
   connectionChecks: ConnectionChecks,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionResponse> => {
-  return generatedFetch<ConnectionResponse>(getChangeConnectionChecksUrl(connectionId), {
+): Promise<Connection> => {
+  return generatedFetch<Connection>(getUpdateConnectionChecksUrl(connectionId), {
     ...options,
     ...jsonRequestOptions("PUT", connectionChecks, options?.headers),
   });
 };
 
-export const getReconfigureConnectionUrl = (connectionId: string) => {
+export const getUpdateConnectionConfigurationUrl = (connectionId: string) => {
   return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/configuration`;
 };
 
-export const reconfigureConnection = async (
+export const updateConnectionConfiguration = async (
   connectionId: string,
-  reconfigureConnectionRequest: ReconfigureConnectionRequest,
+  updateConnectionConfigurationRequest: UpdateConnectionConfigurationRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionResponse> => {
-  return generatedFetch<ConnectionResponse>(getReconfigureConnectionUrl(connectionId), {
+): Promise<Connection> => {
+  return generatedFetch<Connection>(getUpdateConnectionConfigurationUrl(connectionId), {
     ...options,
-    ...jsonRequestOptions("PUT", reconfigureConnectionRequest, options?.headers),
-  });
-};
-
-export const getDeleteConnectionUrl = (connectionId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/deletion`;
-};
-
-export const deleteConnection = async (
-  connectionId: string,
-  deleteConnectionRequest: DeleteConnectionRequest,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionDeletionImpactResponse> => {
-  return generatedFetch<ConnectionDeletionImpactResponse>(getDeleteConnectionUrl(connectionId), {
-    ...options,
-    ...jsonRequestOptions("POST", deleteConnectionRequest, options?.headers),
+    ...jsonRequestOptions("PUT", updateConnectionConfigurationRequest, options?.headers),
   });
 };
 
@@ -2312,51 +2334,51 @@ export const getGetConnectionDeletionImpactUrl = (connectionId: string) => {
 export const getConnectionDeletionImpact = async (
   connectionId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionDeletionImpactResponse> => {
-  return generatedFetch<ConnectionDeletionImpactResponse>(getGetConnectionDeletionImpactUrl(connectionId), {
+): Promise<ConnectionDeletionImpact> => {
+  return generatedFetch<ConnectionDeletionImpact>(getGetConnectionDeletionImpactUrl(connectionId), {
     ...options,
     method: "GET",
   });
 };
 
-export const getGetSourceDiscoveryUrl = (connectionId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/discovery`;
+export const getStartDiscoveryUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/discoveries`;
 };
 
-export const getSourceDiscovery = async (
-  connectionId: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionDiscovery | null> => {
-  return generatedFetch<ConnectionDiscovery | null>(getGetSourceDiscoveryUrl(connectionId), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getStartSourceDiscoveryUrl = (connectionId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/discovery`;
-};
-
-export const startSourceDiscovery = async (
+export const startDiscovery = async (
   connectionId: string,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<ConnectionDiscovery> => {
-  return generatedFetch<ConnectionDiscovery>(getStartSourceDiscoveryUrl(connectionId), {
+  return generatedFetch<ConnectionDiscovery>(getStartDiscoveryUrl(connectionId), {
     ...options,
     method: "POST",
   });
 };
 
-export const getCancelSourceDiscoveryUrl = (connectionId: string, discoveryId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/discovery/${encodeURIComponent(String(discoveryId))}/cancellation`;
+export const getGetLatestDiscoveryUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/discoveries/latest`;
 };
 
-export const cancelSourceDiscovery = async (
+export const getLatestDiscovery = async (
+  connectionId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ConnectionDiscovery | null> => {
+  return generatedFetch<ConnectionDiscovery | null>(getGetLatestDiscoveryUrl(connectionId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getCancelDiscoveryUrl = (connectionId: string, discoveryId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/discoveries/${encodeURIComponent(String(discoveryId))}/cancel`;
+};
+
+export const cancelDiscovery = async (
   connectionId: string,
   discoveryId: string,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<ConnectionDiscovery> => {
-  return generatedFetch<ConnectionDiscovery>(getCancelSourceDiscoveryUrl(connectionId, discoveryId), {
+  return generatedFetch<ConnectionDiscovery>(getCancelDiscoveryUrl(connectionId, discoveryId), {
     ...options,
     method: "POST",
   });
@@ -2374,57 +2396,373 @@ export const getConnectionIcon = (connectionId: string, options?: Parameters<typ
 };
 
 export const getInspectConnectionUrl = (connectionId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/inspection`;
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/inspect`;
 };
 
 export const inspectConnection = async (
   connectionId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionInspectionResponse> => {
-  return generatedFetch<ConnectionInspectionResponse>(getInspectConnectionUrl(connectionId), {
+): Promise<ConnectionInspection> => {
+  return generatedFetch<ConnectionInspection>(getInspectConnectionUrl(connectionId), {
     ...options,
     method: "GET",
   });
 };
 
-export const getListConnectionSourcesUrl = (connectionId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/sources`;
+export const getListConnectionLibrariesUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/libraries`;
 };
 
-export const listConnectionSources = async (
+export const listConnectionLibraries = async (
   connectionId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionSourceResponse[]> => {
-  return generatedFetch<ConnectionSourceResponse[]>(getListConnectionSourcesUrl(connectionId), {
+): Promise<ConnectionLibrary[]> => {
+  return generatedFetch<ConnectionLibrary[]>(getListConnectionLibrariesUrl(connectionId), {
     ...options,
     method: "GET",
   });
 };
 
-export const getSelectConnectionSourcesUrl = (connectionId: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/sources`;
+export const getSelectConnectionLibrariesUrl = (connectionId: string) => {
+  return `/api/v1/connections/${encodeURIComponent(String(connectionId))}/libraries`;
 };
 
-export const selectConnectionSources = async (
+export const selectConnectionLibraries = async (
   connectionId: string,
-  selectConnectionSourcesRequest: SelectConnectionSourcesRequest,
+  selectConnectionLibrariesRequest: SelectConnectionLibrariesRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ConnectionSourceResponse[]> => {
-  return generatedFetch<ConnectionSourceResponse[]>(getSelectConnectionSourcesUrl(connectionId), {
+): Promise<ConnectionLibrary[]> => {
+  return generatedFetch<ConnectionLibrary[]>(getSelectConnectionLibrariesUrl(connectionId), {
     ...options,
-    ...jsonRequestOptions("PUT", selectConnectionSourcesRequest, options?.headers),
+    ...jsonRequestOptions("PUT", selectConnectionLibrariesRequest, options?.headers),
   });
 };
 
-export const getGetCallbackEndpointUrl = (id: string) => {
-  return `/api/v1/connections/${encodeURIComponent(String(id))}/callback-endpoint`;
+export const getListCheckpointsUrl = (libraryId: string, params?: ListCheckpointsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/checkpoints?${stringifiedParams}`
+    : `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/checkpoints`;
 };
 
-export const getCallbackEndpoint = async (
-  id: string,
+export const listCheckpoints = async (
+  libraryId: string,
+  params?: ListCheckpointsParams,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<CallbackEndpoint> => {
-  return generatedFetch<CallbackEndpoint>(getGetCallbackEndpointUrl(id), {
+): Promise<CheckpointPage> => {
+  return generatedFetch<CheckpointPage>(getListCheckpointsUrl(libraryId, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetLibraryIconUrl = (libraryId: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/icon`;
+};
+
+export const getLibraryIcon = (libraryId: string, options?: Parameters<typeof generatedBinaryFetch>[1]) => {
+  return generatedBinaryFetch<ImageBody>(getGetLibraryIconUrl(libraryId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetIdentifierSettingsUrl = (libraryId: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/identifiers`;
+};
+
+export const getIdentifierSettings = async (
+  libraryId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<IdentifierSettings> => {
+  return generatedFetch<IdentifierSettings>(getGetIdentifierSettingsUrl(libraryId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getUpdateIdentifierSettingsUrl = (libraryId: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/identifiers`;
+};
+
+export const updateIdentifierSettings = async (
+  libraryId: string,
+  updateIdentifierSettingsRequest: UpdateIdentifierSettingsRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<IdentifierSettings> => {
+  return generatedFetch<IdentifierSettings>(getUpdateIdentifierSettingsUrl(libraryId), {
+    ...options,
+    ...jsonRequestOptions("PUT", updateIdentifierSettingsRequest, options?.headers),
+  });
+};
+
+export const getListItemsUrl = (libraryId: string, params?: ListItemsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items?${stringifiedParams}`
+    : `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items`;
+};
+
+export const listItems = async (
+  libraryId: string,
+  params?: ListItemsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<CatalogPage> => {
+  return generatedFetch<CatalogPage>(getListItemsUrl(libraryId, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListItemFiltersUrl = (libraryId: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/filters`;
+};
+
+export const listItemFilters = async (
+  libraryId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<CatalogFilter[]> => {
+  return generatedFetch<CatalogFilter[]>(getListItemFiltersUrl(libraryId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetItemUrl = (libraryId: string, itemKey: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}`;
+};
+
+export const getItem = async (
+  libraryId: string,
+  itemKey: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Item> => {
+  return generatedFetch<Item>(getGetItemUrl(libraryId, itemKey), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetItemArtworkUrl = (
+  libraryId: string,
+  itemKey: string,
+  shape: "portrait" | "landscape" | "square",
+) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}/artwork/${encodeURIComponent(String(shape))}`;
+};
+
+export const getItemArtwork = (
+  libraryId: string,
+  itemKey: string,
+  shape: "portrait" | "landscape" | "square",
+  options?: Parameters<typeof generatedBinaryFetch>[1],
+) => {
+  return generatedBinaryFetch<ImageBody>(getGetItemArtworkUrl(libraryId, itemKey, shape), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getEditItemUrl = (libraryId: string, itemKey: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}/edits`;
+};
+
+export const editItem = async (
+  libraryId: string,
+  itemKey: string,
+  edit: Edit,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<RunDetail> => {
+  return generatedFetch<RunDetail>(getEditItemUrl(libraryId, itemKey), {
+    ...options,
+    ...jsonRequestOptions("POST", edit, options?.headers),
+  });
+};
+
+export const getListItemEventsUrl = (libraryId: string, itemKey: string, params?: ListItemEventsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}/events?${stringifiedParams}`
+    : `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}/events`;
+};
+
+export const listItemEvents = async (
+  libraryId: string,
+  itemKey: string,
+  params?: ListItemEventsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<EventPage> => {
+  return generatedFetch<EventPage>(getListItemEventsUrl(libraryId, itemKey, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetItemIdentifiersUrl = (libraryId: string, itemKey: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}/identifiers`;
+};
+
+export const getItemIdentifiers = async (
+  libraryId: string,
+  itemKey: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ItemIdentifiers> => {
+  return generatedFetch<ItemIdentifiers>(getGetItemIdentifiersUrl(libraryId, itemKey), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListItemLocksUrl = (libraryId: string, itemKey: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}/locks`;
+};
+
+export const listItemLocks = async (
+  libraryId: string,
+  itemKey: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Lock[]> => {
+  return generatedFetch<Lock[]>(getListItemLocksUrl(libraryId, itemKey), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getLockFieldUrl = (libraryId: string, itemKey: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}/locks`;
+};
+
+export const lockField = async (
+  libraryId: string,
+  itemKey: string,
+  lockFieldRequest: LockFieldRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Lock> => {
+  return generatedFetch<Lock>(getLockFieldUrl(libraryId, itemKey), {
+    ...options,
+    ...jsonRequestOptions("PUT", lockFieldRequest, options?.headers),
+  });
+};
+
+export const getUnlockFieldUrl = (libraryId: string, itemKey: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}/locks`;
+};
+
+export const unlockField = (
+  libraryId: string,
+  itemKey: string,
+  field: Field,
+  options?: Parameters<typeof generatedEmptyFetch>[1],
+) => {
+  return generatedEmptyFetch<void>(getUnlockFieldUrl(libraryId, itemKey), {
+    ...options,
+    ...jsonRequestOptions("DELETE", field, options?.headers),
+  });
+};
+
+export const getListItemMappingsUrl = (libraryId: string, itemKey: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/items/${encodeURIComponent(String(itemKey))}/mappings`;
+};
+
+export const listItemMappings = async (
+  libraryId: string,
+  itemKey: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ItemMapping[]> => {
+  return generatedFetch<ItemMapping[]>(getListItemMappingsUrl(libraryId, itemKey), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetProfileUrl = (libraryId: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/profile`;
+};
+
+export const getProfile = async (
+  libraryId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Profile> => {
+  return generatedFetch<Profile>(getGetProfileUrl(libraryId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getStartScanUrl = (libraryId: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/scans`;
+};
+
+export const startScan = async (libraryId: string, options?: Parameters<typeof generatedFetch>[1]): Promise<Scan> => {
+  return generatedFetch<Scan>(getStartScanUrl(libraryId), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getGetLatestScanUrl = (libraryId: string) => {
+  return `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/scans/latest`;
+};
+
+export const getLatestScan = async (
+  libraryId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<Scan | null> => {
+  return generatedFetch<Scan | null>(getGetLatestScanUrl(libraryId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListItemVersionsUrl = (libraryId: string, params?: ListItemVersionsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/versions?${stringifiedParams}`
+    : `/api/v1/libraries/${encodeURIComponent(String(libraryId))}/versions`;
+};
+
+export const listItemVersions = async (
+  libraryId: string,
+  params?: ListItemVersionsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ItemVersionPage> => {
+  return generatedFetch<ItemVersionPage>(getListItemVersionsUrl(libraryId, params), {
     ...options,
     method: "GET",
   });
@@ -2447,8 +2785,8 @@ export const getListLogsUrl = (params?: ListLogsParams) => {
 export const listLogs = async (
   params?: ListLogsParams,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<LogPageResponse> => {
-  return generatedFetch<LogPageResponse>(getListLogsUrl(params), {
+): Promise<LogPage> => {
+  return generatedFetch<LogPage>(getListLogsUrl(params), {
     ...options,
     method: "GET",
   });
@@ -2480,13 +2818,123 @@ export const getStreamLogsUrl = (params?: StreamLogsParams) => {
 };
 
 export const streamLogs = (params?: StreamLogsParams, options?: Parameters<typeof generatedEventStreamFetch>[1]) => {
-  return generatedEventStreamFetch<LogEntryResponse>(getStreamLogsUrl(params), {
+  return generatedEventStreamFetch<LogEntry>(getStreamLogsUrl(params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getQueryMappingsUrl = (params?: QueryMappingsParams) => {
+export const getListMappingSourcesUrl = () => {
+  return `/api/v1/mapping-sources`;
+};
+
+export const listMappingSources = async (options?: Parameters<typeof generatedFetch>[1]): Promise<MappingSources> => {
+  return generatedFetch<MappingSources>(getListMappingSourcesUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getCreateMappingSourceUrl = () => {
+  return `/api/v1/mapping-sources`;
+};
+
+export const createMappingSource = async (
+  saveMappingSourceRequest: SaveMappingSourceRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getCreateMappingSourceUrl(), {
+    ...options,
+    ...jsonRequestOptions("POST", saveMappingSourceRequest, options?.headers),
+  });
+};
+
+export const getExportLocalMappingsUrl = () => {
+  return `/api/v1/mapping-sources/local/export`;
+};
+
+export const exportLocalMappings = (options?: Parameters<typeof generatedTextFetch>[1]) => {
+  return generatedTextFetch<string>(getExportLocalMappingsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getOrderMappingSourcesUrl = () => {
+  return `/api/v1/mapping-sources/order`;
+};
+
+export const orderMappingSources = async (
+  orderMappingSourcesRequest: OrderMappingSourcesRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getOrderMappingSourcesUrl(), {
+    ...options,
+    ...jsonRequestOptions("PUT", orderMappingSourcesRequest, options?.headers),
+  });
+};
+
+export const getUpdateMappingSourceUrl = (sourceId: string) => {
+  return `/api/v1/mapping-sources/${encodeURIComponent(String(sourceId))}`;
+};
+
+export const updateMappingSource = async (
+  sourceId: string,
+  saveMappingSourceRequest: SaveMappingSourceRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getUpdateMappingSourceUrl(sourceId), {
+    ...options,
+    ...jsonRequestOptions("PUT", saveMappingSourceRequest, options?.headers),
+  });
+};
+
+export const getDeleteMappingSourceUrl = (sourceId: string) => {
+  return `/api/v1/mapping-sources/${encodeURIComponent(String(sourceId))}`;
+};
+
+export const deleteMappingSource = async (
+  sourceId: string,
+  expectedFingerprintRequest: ExpectedFingerprintRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getDeleteMappingSourceUrl(sourceId), {
+    ...options,
+    ...jsonRequestOptions("DELETE", expectedFingerprintRequest, options?.headers),
+  });
+};
+
+export const getUpdateMappingSourceEnabledUrl = (sourceId: string) => {
+  return `/api/v1/mapping-sources/${encodeURIComponent(String(sourceId))}/enabled`;
+};
+
+export const updateMappingSourceEnabled = async (
+  sourceId: string,
+  updateMappingSourceEnabledRequest: UpdateMappingSourceEnabledRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getUpdateMappingSourceEnabledUrl(sourceId), {
+    ...options,
+    ...jsonRequestOptions("PUT", updateMappingSourceEnabledRequest, options?.headers),
+  });
+};
+
+export const getRefreshMappingSourceUrl = (sourceId: string) => {
+  return `/api/v1/mapping-sources/${encodeURIComponent(String(sourceId))}/refresh`;
+};
+
+export const refreshMappingSource = async (
+  sourceId: string,
+  expectedFingerprintRequest: ExpectedFingerprintRequest,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getRefreshMappingSourceUrl(sourceId), {
+    ...options,
+    ...jsonRequestOptions("POST", expectedFingerprintRequest, options?.headers),
+  });
+};
+
+export const getListMappingsUrl = (params?: ListMappingsParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -2500,11 +2948,11 @@ export const getQueryMappingsUrl = (params?: QueryMappingsParams) => {
   return stringifiedParams.length > 0 ? `/api/v1/mappings?${stringifiedParams}` : `/api/v1/mappings`;
 };
 
-export const queryMappings = async (
-  params?: QueryMappingsParams,
+export const listMappings = async (
+  params?: ListMappingsParams,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<MappingPage> => {
-  return generatedFetch<MappingPage>(getQueryMappingsUrl(params), {
+  return generatedFetch<MappingPage>(getListMappingsUrl(params), {
     ...options,
     method: "GET",
   });
@@ -2515,12 +2963,12 @@ export const getSaveMappingUrl = () => {
 };
 
 export const saveMapping = async (
-  saveMappingBody: SaveMapping,
+  saveMappingRequest: SaveMappingRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getSaveMappingUrl(), {
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getSaveMappingUrl(), {
     ...options,
-    ...jsonRequestOptions("POST", saveMappingBody, options?.headers),
+    ...jsonRequestOptions("POST", saveMappingRequest, options?.headers),
   });
 };
 
@@ -2538,7 +2986,7 @@ export const checkMapping = async (
   });
 };
 
-export const getMappingEntriesUrl = (params: MappingEntriesParams) => {
+export const getListMappingEntriesUrl = (params: ListMappingEntriesParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -2552,17 +3000,17 @@ export const getMappingEntriesUrl = (params: MappingEntriesParams) => {
   return stringifiedParams.length > 0 ? `/api/v1/mappings/entries?${stringifiedParams}` : `/api/v1/mappings/entries`;
 };
 
-export const mappingEntries = async (
-  params: MappingEntriesParams,
+export const listMappingEntries = async (
+  params: ListMappingEntriesParams,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<MappingEntry[]> => {
-  return generatedFetch<MappingEntry[]>(getMappingEntriesUrl(params), {
+  return generatedFetch<MappingEntry[]>(getListMappingEntriesUrl(params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getMappingPositionsUrl = (params: MappingPositionsParams) => {
+export const getListMappingPositionsUrl = (params: ListMappingPositionsParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -2578,179 +3026,67 @@ export const getMappingPositionsUrl = (params: MappingPositionsParams) => {
     : `/api/v1/mappings/positions`;
 };
 
-export const mappingPositions = async (
-  params: MappingPositionsParams,
+export const listMappingPositions = async (
+  params: ListMappingPositionsParams,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingPositions> => {
-  return generatedFetch<MappingPositions>(getMappingPositionsUrl(params), {
+): Promise<MappingPositionPage> => {
+  return generatedFetch<MappingPositionPage>(getListMappingPositionsUrl(params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getMappingSourcesUrl = () => {
-  return `/api/v1/mappings/sources`;
-};
-
-export const mappingSources = async (
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingSourcesResponse> => {
-  return generatedFetch<MappingSourcesResponse>(getMappingSourcesUrl(), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getCreateMappingSourceUrl = () => {
-  return `/api/v1/mappings/sources`;
-};
-
-export const createMappingSource = async (
-  saveMappingSourceRequest: SaveMappingSourceRequest,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getCreateMappingSourceUrl(), {
-    ...options,
-    ...jsonRequestOptions("POST", saveMappingSourceRequest, options?.headers),
-  });
-};
-
-export const getExportLocalMappingsUrl = () => {
-  return `/api/v1/mappings/sources/local/export`;
-};
-
-export const exportLocalMappings = (options?: Parameters<typeof generatedTextFetch>[1]) => {
-  return generatedTextFetch<string>(getExportLocalMappingsUrl(), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getOrderMappingSourcesUrl = () => {
-  return `/api/v1/mappings/sources/order`;
-};
-
-export const orderMappingSources = async (
-  orderMappingSourcesBody: OrderMappingSources,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getOrderMappingSourcesUrl(), {
-    ...options,
-    ...jsonRequestOptions("PUT", orderMappingSourcesBody, options?.headers),
-  });
-};
-
-export const getUpdateMappingSourceUrl = (sourceId: string) => {
-  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}`;
-};
-
-export const updateMappingSource = async (
-  sourceId: string,
-  saveMappingSourceRequest: SaveMappingSourceRequest,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getUpdateMappingSourceUrl(sourceId), {
-    ...options,
-    ...jsonRequestOptions("PUT", saveMappingSourceRequest, options?.headers),
-  });
-};
-
-export const getDeleteMappingSourceUrl = (sourceId: string) => {
-  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}`;
-};
-
-export const deleteMappingSource = async (
-  sourceId: string,
-  expectedFingerprintRequest: ExpectedFingerprintRequest,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getDeleteMappingSourceUrl(sourceId), {
-    ...options,
-    ...jsonRequestOptions("DELETE", expectedFingerprintRequest, options?.headers),
-  });
-};
-
-export const getSetMappingSourceEnabledUrl = (sourceId: string) => {
-  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}/enabled`;
-};
-
-export const setMappingSourceEnabled = async (
-  sourceId: string,
-  setMappingSourceEnabledRequest: SetMappingSourceEnabledRequest,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getSetMappingSourceEnabledUrl(sourceId), {
-    ...options,
-    ...jsonRequestOptions("POST", setMappingSourceEnabledRequest, options?.headers),
-  });
-};
-
-export const getRefreshMappingSourceUrl = (sourceId: string) => {
-  return `/api/v1/mappings/sources/${encodeURIComponent(String(sourceId))}/refresh`;
-};
-
-export const refreshMappingSource = async (
-  sourceId: string,
-  expectedFingerprintRequest: ExpectedFingerprintRequest,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getRefreshMappingSourceUrl(sourceId), {
-    ...options,
-    ...jsonRequestOptions("POST", expectedFingerprintRequest, options?.headers),
-  });
-};
-
-export const getMappingStateUrl = () => {
+export const getGetMappingStateUrl = () => {
   return `/api/v1/mappings/state`;
 };
 
-export const mappingState = async (options?: Parameters<typeof generatedFetch>[1]): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getMappingStateUrl(), {
+export const getMappingState = async (options?: Parameters<typeof generatedFetch>[1]): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getGetMappingStateUrl(), {
     ...options,
     method: "GET",
   });
 };
 
-export const getDeleteMappingUrl = (claimId: string) => {
-  return `/api/v1/mappings/${encodeURIComponent(String(claimId))}`;
+export const getDeleteMappingUrl = (mappingId: string) => {
+  return `/api/v1/mappings/${encodeURIComponent(String(mappingId))}`;
 };
 
 export const deleteMapping = async (
-  claimId: string,
+  mappingId: string,
   expectedFingerprintRequest: ExpectedFingerprintRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getDeleteMappingUrl(claimId), {
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getDeleteMappingUrl(mappingId), {
     ...options,
     ...jsonRequestOptions("DELETE", expectedFingerprintRequest, options?.headers),
   });
 };
 
-export const getDecideMappingUrl = (claimId: string) => {
-  return `/api/v1/mappings/${encodeURIComponent(String(claimId))}/decision`;
+export const getDecideMappingUrl = (mappingId: string) => {
+  return `/api/v1/mappings/${encodeURIComponent(String(mappingId))}/decision`;
 };
 
 export const decideMapping = async (
-  claimId: string,
+  mappingId: string,
   decideMappingRequest: DecideMappingRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getDecideMappingUrl(claimId), {
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getDecideMappingUrl(mappingId), {
     ...options,
     ...jsonRequestOptions("POST", decideMappingRequest, options?.headers),
   });
 };
 
-export const getRevertMappingUrl = (claimId: string) => {
-  return `/api/v1/mappings/${encodeURIComponent(String(claimId))}/revert`;
+export const getRevertMappingUrl = (mappingId: string) => {
+  return `/api/v1/mappings/${encodeURIComponent(String(mappingId))}/revert`;
 };
 
 export const revertMapping = async (
-  claimId: string,
+  mappingId: string,
   expectedFingerprintRequest: ExpectedFingerprintRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<MappingStateResponse> => {
-  return generatedFetch<MappingStateResponse>(getRevertMappingUrl(claimId), {
+): Promise<MappingState> => {
+  return generatedFetch<MappingState>(getRevertMappingUrl(mappingId), {
     ...options,
     ...jsonRequestOptions("POST", expectedFingerprintRequest, options?.headers),
   });
@@ -2767,12 +3103,12 @@ export const listNotifications = async (options?: Parameters<typeof generatedFet
   });
 };
 
-export const getClearNotificationsUrl = () => {
-  return `/api/v1/notifications/clear`;
+export const getDismissNotificationsUrl = () => {
+  return `/api/v1/notifications/dismiss`;
 };
 
-export const clearNotifications = (options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getClearNotificationsUrl(), {
+export const dismissNotifications = (options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getDismissNotificationsUrl(), {
     ...options,
     method: "POST",
   });
@@ -2792,16 +3128,16 @@ export const readNotifications = (
   });
 };
 
-export const getActNotificationUrl = (id: string) => {
-  return `/api/v1/notifications/${encodeURIComponent(String(id))}`;
+export const getUpdateNotificationUrl = (notificationId: string) => {
+  return `/api/v1/notifications/${encodeURIComponent(String(notificationId))}`;
 };
 
-export const actNotification = (
-  id: string,
+export const updateNotification = (
+  notificationId: string,
   notificationAction: NotificationAction,
   options?: Parameters<typeof generatedEmptyFetch>[1],
 ) => {
-  return generatedEmptyFetch<void>(getActNotificationUrl(id), {
+  return generatedEmptyFetch<void>(getUpdateNotificationUrl(notificationId), {
     ...options,
     ...jsonRequestOptions("POST", notificationAction, options?.headers),
   });
@@ -2835,48 +3171,48 @@ export const getListProviderSourcesUrl = () => {
 
 export const listProviderSources = async (
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderSourceResponse[]> => {
-  return generatedFetch<ProviderSourceResponse[]>(getListProviderSourcesUrl(), {
+): Promise<ProviderSource[]> => {
+  return generatedFetch<ProviderSource[]>(getListProviderSourcesUrl(), {
     ...options,
     method: "GET",
   });
 };
 
-export const getTrustProviderSourceUrl = () => {
+export const getCreateProviderSourceUrl = () => {
   return `/api/v1/provider-sources`;
 };
 
-export const trustProviderSource = async (
-  trustProviderSourceRequest: TrustProviderSourceRequest,
+export const createProviderSource = async (
+  createProviderSourceRequest: CreateProviderSourceRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderSourceResponse> => {
-  return generatedFetch<ProviderSourceResponse>(getTrustProviderSourceUrl(), {
+): Promise<ProviderSource> => {
+  return generatedFetch<ProviderSource>(getCreateProviderSourceUrl(), {
     ...options,
-    ...jsonRequestOptions("POST", trustProviderSourceRequest, options?.headers),
+    ...jsonRequestOptions("POST", createProviderSourceRequest, options?.headers),
   });
 };
 
-export const getRemoveProviderSourceUrl = (sourceId: string) => {
+export const getDeleteProviderSourceUrl = (sourceId: string) => {
   return `/api/v1/provider-sources/${encodeURIComponent(String(sourceId))}`;
 };
 
-export const removeProviderSource = (sourceId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getRemoveProviderSourceUrl(sourceId), {
+export const deleteProviderSource = (sourceId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getDeleteProviderSourceUrl(sourceId), {
     ...options,
     method: "DELETE",
   });
 };
 
-export const getChangeProviderSourceChecksUrl = (sourceId: string) => {
+export const getUpdateProviderSourceChecksUrl = (sourceId: string) => {
   return `/api/v1/provider-sources/${encodeURIComponent(String(sourceId))}/checks`;
 };
 
-export const changeProviderSourceChecks = async (
+export const updateProviderSourceChecks = async (
   sourceId: string,
   providerSourceChecks: ProviderSourceChecks,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderSourceResponse> => {
-  return generatedFetch<ProviderSourceResponse>(getChangeProviderSourceChecksUrl(sourceId), {
+): Promise<ProviderSource> => {
+  return generatedFetch<ProviderSource>(getUpdateProviderSourceChecksUrl(sourceId), {
     ...options,
     ...jsonRequestOptions("PUT", providerSourceChecks, options?.headers),
   });
@@ -2891,14 +3227,11 @@ export const inspectProviderRelease = async (
   providerId: string,
   version: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderReleaseInspectionResponse> => {
-  return generatedFetch<ProviderReleaseInspectionResponse>(
-    getInspectProviderReleaseUrl(sourceId, providerId, version),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
+): Promise<ProviderReleaseInspection> => {
+  return generatedFetch<ProviderReleaseInspection>(getInspectProviderReleaseUrl(sourceId, providerId, version), {
+    ...options,
+    method: "GET",
+  });
 };
 
 export const getRefreshProviderSourceUrl = (sourceId: string) => {
@@ -2908,25 +3241,25 @@ export const getRefreshProviderSourceUrl = (sourceId: string) => {
 export const refreshProviderSource = async (
   sourceId: string,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderSourceResponse> => {
-  return generatedFetch<ProviderSourceResponse>(getRefreshProviderSourceUrl(sourceId), {
+): Promise<ProviderSource> => {
+  return generatedFetch<ProviderSource>(getRefreshProviderSourceUrl(sourceId), {
     ...options,
     method: "POST",
   });
 };
 
-export const getChangeProviderSourceTrustUrl = (sourceId: string) => {
+export const getUpdateProviderSourceTrustUrl = (sourceId: string) => {
   return `/api/v1/provider-sources/${encodeURIComponent(String(sourceId))}/trust`;
 };
 
-export const changeProviderSourceTrust = async (
+export const updateProviderSourceTrust = async (
   sourceId: string,
-  changeProviderSourceTrustRequest: ChangeProviderSourceTrustRequest,
+  updateProviderSourceTrustRequest: UpdateProviderSourceTrustRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderSourceResponse> => {
-  return generatedFetch<ProviderSourceResponse>(getChangeProviderSourceTrustUrl(sourceId), {
+): Promise<ProviderSource> => {
+  return generatedFetch<ProviderSource>(getUpdateProviderSourceTrustUrl(sourceId), {
     ...options,
-    ...jsonRequestOptions("PUT", changeProviderSourceTrustRequest, options?.headers),
+    ...jsonRequestOptions("PUT", updateProviderSourceTrustRequest, options?.headers),
   });
 };
 
@@ -2934,8 +3267,8 @@ export const getListProvidersUrl = () => {
   return `/api/v1/providers`;
 };
 
-export const listProviders = async (options?: Parameters<typeof generatedFetch>[1]): Promise<ProviderResponse[]> => {
-  return generatedFetch<ProviderResponse[]>(getListProvidersUrl(), {
+export const listProviders = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Provider[]> => {
+  return generatedFetch<Provider[]>(getListProvidersUrl(), {
     ...options,
     method: "GET",
   });
@@ -2948,35 +3281,21 @@ export const getInstallProviderUrl = () => {
 export const installProvider = async (
   installProviderRequest: InstallProviderRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderResponse> => {
-  return generatedFetch<ProviderResponse>(getInstallProviderUrl(), {
+): Promise<Provider> => {
+  return generatedFetch<Provider>(getInstallProviderUrl(), {
     ...options,
     ...jsonRequestOptions("POST", installProviderRequest, options?.headers),
   });
 };
 
-export const getRemoveProviderUrl = (providerId: string) => {
+export const getDeleteProviderUrl = (providerId: string) => {
   return `/api/v1/providers/${encodeURIComponent(String(providerId))}`;
 };
 
-export const removeProvider = (providerId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getRemoveProviderUrl(providerId), {
+export const deleteProvider = (providerId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getDeleteProviderUrl(providerId), {
     ...options,
     method: "DELETE",
-  });
-};
-
-export const getProviderHistoryUrl = (providerId: string) => {
-  return `/api/v1/providers/${encodeURIComponent(String(providerId))}/history`;
-};
-
-export const providerHistory = async (
-  providerId: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderInstallationResponse[]> => {
-  return generatedFetch<ProviderInstallationResponse[]>(getProviderHistoryUrl(providerId), {
-    ...options,
-    method: "GET",
   });
 };
 
@@ -2991,42 +3310,58 @@ export const getProviderIcon = (providerId: string, options?: Parameters<typeof 
   });
 };
 
-export const getChangeProviderReleaseUrl = (providerId: string) => {
+export const getListProviderInstallationsUrl = (providerId: string) => {
+  return `/api/v1/providers/${encodeURIComponent(String(providerId))}/installations`;
+};
+
+export const listProviderInstallations = async (
+  providerId: string,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<ProviderInstallation[]> => {
+  return generatedFetch<ProviderInstallation[]>(getListProviderInstallationsUrl(providerId), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getUpdateProviderReleaseUrl = (providerId: string) => {
   return `/api/v1/providers/${encodeURIComponent(String(providerId))}/release`;
 };
 
-export const changeProviderRelease = async (
+export const updateProviderRelease = async (
   providerId: string,
-  changeProviderReleaseRequest: ChangeProviderReleaseRequest,
+  updateProviderReleaseRequest: UpdateProviderReleaseRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderResponse> => {
-  return generatedFetch<ProviderResponse>(getChangeProviderReleaseUrl(providerId), {
+): Promise<Provider> => {
+  return generatedFetch<Provider>(getUpdateProviderReleaseUrl(providerId), {
     ...options,
-    ...jsonRequestOptions("PUT", changeProviderReleaseRequest, options?.headers),
+    ...jsonRequestOptions("PUT", updateProviderReleaseRequest, options?.headers),
   });
 };
 
-export const getChangeProviderUpdatePolicyUrl = (providerId: string) => {
+export const getUpdateProviderPolicyUrl = (providerId: string) => {
   return `/api/v1/providers/${encodeURIComponent(String(providerId))}/update-policy`;
 };
 
-export const changeProviderUpdatePolicy = async (
+export const updateProviderPolicy = async (
   providerId: string,
-  changeProviderUpdatePolicyRequest: ChangeProviderUpdatePolicyRequest,
+  updateProviderPolicyRequest: UpdateProviderPolicyRequest,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<ProviderResponse> => {
-  return generatedFetch<ProviderResponse>(getChangeProviderUpdatePolicyUrl(providerId), {
+): Promise<Provider> => {
+  return generatedFetch<Provider>(getUpdateProviderPolicyUrl(providerId), {
     ...options,
-    ...jsonRequestOptions("PUT", changeProviderUpdatePolicyRequest, options?.headers),
+    ...jsonRequestOptions("PUT", updateProviderPolicyRequest, options?.headers),
   });
 };
 
-export const getInstanceSettingsUrl = () => {
+export const getGetInstanceSettingsUrl = () => {
   return `/api/v1/settings/instance`;
 };
 
-export const instanceSettings = async (options?: Parameters<typeof generatedFetch>[1]): Promise<InstanceSettings> => {
-  return generatedFetch<InstanceSettings>(getInstanceSettingsUrl(), {
+export const getInstanceSettings = async (
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<InstanceSettings> => {
+  return generatedFetch<InstanceSettings>(getGetInstanceSettingsUrl(), {
     ...options,
     method: "GET",
   });
@@ -3046,12 +3381,12 @@ export const updateInstanceSettings = async (
   });
 };
 
-export const getSignInSettingsUrl = () => {
+export const getGetSignInSettingsUrl = () => {
   return `/api/v1/settings/sign-in`;
 };
 
-export const signInSettings = async (options?: Parameters<typeof generatedFetch>[1]): Promise<SignInSettings> => {
-  return generatedFetch<SignInSettings>(getSignInSettingsUrl(), {
+export const getSignInSettings = async (options?: Parameters<typeof generatedFetch>[1]): Promise<SignInSettings> => {
+  return generatedFetch<SignInSettings>(getGetSignInSettingsUrl(), {
     ...options,
     method: "GET",
   });
@@ -3064,8 +3399,8 @@ export const getConnectOidcUrl = () => {
 export const connectOidc = async (
   oidcClient: OidcClient,
   options?: Parameters<typeof generatedFetch>[1],
-): Promise<LoginRedirect> => {
-  return generatedFetch<LoginRedirect>(getConnectOidcUrl(), {
+): Promise<SignInRedirect> => {
+  return generatedFetch<SignInRedirect>(getConnectOidcUrl(), {
     ...options,
     ...jsonRequestOptions("POST", oidcClient, options?.headers),
   });
@@ -3082,17 +3417,14 @@ export const disconnectOidc = (options?: Parameters<typeof generatedEmptyFetch>[
   });
 };
 
-export const getChangePasswordUrl = () => {
+export const getUpdatePasswordUrl = () => {
   return `/api/v1/settings/sign-in/password`;
 };
 
-export const changePassword = (
-  changePasswordBody: ChangePassword,
-  options?: Parameters<typeof generatedEmptyFetch>[1],
-) => {
-  return generatedEmptyFetch<void>(getChangePasswordUrl(), {
+export const updatePassword = (changePassword: ChangePassword, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getUpdatePasswordUrl(), {
     ...options,
-    ...jsonRequestOptions("PUT", changePasswordBody, options?.headers),
+    ...jsonRequestOptions("PUT", changePassword, options?.headers),
   });
 };
 
@@ -3107,330 +3439,7 @@ export const addPassword = (credentials: Credentials, options?: Parameters<typeo
   });
 };
 
-export const getCheckpointsUrl = (sourceId: string, params?: CheckpointsParams) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? "null" : String(value));
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/api/v1/sources/${encodeURIComponent(String(sourceId))}/checkpoints?${stringifiedParams}`
-    : `/api/v1/sources/${encodeURIComponent(String(sourceId))}/checkpoints`;
-};
-
-export const checkpoints = async (
-  sourceId: string,
-  params?: CheckpointsParams,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<Checkpoint[]> => {
-  return generatedFetch<Checkpoint[]>(getCheckpointsUrl(sourceId, params), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getGetSourceIconUrl = (sourceId: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/icon`;
-};
-
-export const getSourceIcon = (sourceId: string, options?: Parameters<typeof generatedBinaryFetch>[1]) => {
-  return generatedBinaryFetch<ImageBody>(getGetSourceIconUrl(sourceId), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getIdentifierSettingsUrl = (sourceId: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/identifiers`;
-};
-
-export const identifierSettings = async (
-  sourceId: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<IdentifierSettings> => {
-  return generatedFetch<IdentifierSettings>(getIdentifierSettingsUrl(sourceId), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getSetIdentifierSettingsUrl = (sourceId: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/identifiers`;
-};
-
-export const setIdentifierSettings = async (
-  sourceId: string,
-  setIdentifierSettingsBody: SetIdentifierSettings,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<IdentifierSettings> => {
-  return generatedFetch<IdentifierSettings>(getSetIdentifierSettingsUrl(sourceId), {
-    ...options,
-    ...jsonRequestOptions("PUT", setIdentifierSettingsBody, options?.headers),
-  });
-};
-
-export const getGetCatalogUrl = (sourceId: string, params?: GetCatalogParams) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? "null" : String(value));
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items?${stringifiedParams}`
-    : `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items`;
-};
-
-export const getCatalog = async (
-  sourceId: string,
-  params?: GetCatalogParams,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<Page> => {
-  return generatedFetch<Page>(getGetCatalogUrl(sourceId, params), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getCatalogFiltersUrl = (sourceId: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/filters`;
-};
-
-export const catalogFilters = async (
-  sourceId: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<CatalogFilter[]> => {
-  return generatedFetch<CatalogFilter[]>(getCatalogFiltersUrl(sourceId), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getGetItemUrl = (sourceId: string, key: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}`;
-};
-
-export const getItem = async (
-  sourceId: string,
-  key: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<Item> => {
-  return generatedFetch<Item>(getGetItemUrl(sourceId, key), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getGetItemArtworkUrl = (sourceId: string, key: string, shape: "portrait" | "landscape" | "square") => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/artwork/${encodeURIComponent(String(shape))}`;
-};
-
-export const getItemArtwork = (
-  sourceId: string,
-  key: string,
-  shape: "portrait" | "landscape" | "square",
-  options?: Parameters<typeof generatedBinaryFetch>[1],
-) => {
-  return generatedBinaryFetch<ImageBody>(getGetItemArtworkUrl(sourceId, key, shape), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getEditItemUrl = (sourceId: string, key: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/edits`;
-};
-
-export const editItem = async (
-  sourceId: string,
-  key: string,
-  edit: Edit,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<RunDetail> => {
-  return generatedFetch<RunDetail>(getEditItemUrl(sourceId, key), {
-    ...options,
-    ...jsonRequestOptions("POST", edit, options?.headers),
-  });
-};
-
-export const getItemEventsUrl = (sourceId: string, key: string, params?: ItemEventsParams) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? "null" : String(value));
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/events?${stringifiedParams}`
-    : `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/events`;
-};
-
-export const itemEvents = async (
-  sourceId: string,
-  key: string,
-  params?: ItemEventsParams,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<EventPage> => {
-  return generatedFetch<EventPage>(getItemEventsUrl(sourceId, key, params), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getItemIdentifiersUrl = (sourceId: string, key: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/identifiers`;
-};
-
-export const itemIdentifiers = async (
-  sourceId: string,
-  key: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<ItemIdentifiers> => {
-  return generatedFetch<ItemIdentifiers>(getItemIdentifiersUrl(sourceId, key), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getItemLocksUrl = (sourceId: string, key: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/locks`;
-};
-
-export const itemLocks = async (
-  sourceId: string,
-  key: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<Lock[]> => {
-  return generatedFetch<Lock[]>(getItemLocksUrl(sourceId, key), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getSetLockUrl = (sourceId: string, key: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/locks`;
-};
-
-export const setLock = async (
-  sourceId: string,
-  key: string,
-  setLockBody: SetLock,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<Lock> => {
-  return generatedFetch<Lock>(getSetLockUrl(sourceId, key), {
-    ...options,
-    ...jsonRequestOptions("PUT", setLockBody, options?.headers),
-  });
-};
-
-export const getRemoveLockUrl = (sourceId: string, key: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/locks`;
-};
-
-export const removeLock = (
-  sourceId: string,
-  key: string,
-  field: Field,
-  options?: Parameters<typeof generatedEmptyFetch>[1],
-) => {
-  return generatedEmptyFetch<void>(getRemoveLockUrl(sourceId, key), {
-    ...options,
-    ...jsonRequestOptions("DELETE", field, options?.headers),
-  });
-};
-
-export const getItemMappingsUrl = (sourceId: string, key: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/items/${encodeURIComponent(String(key))}/mappings`;
-};
-
-export const itemMappings = async (
-  sourceId: string,
-  key: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<ItemMapping[]> => {
-  return generatedFetch<ItemMapping[]>(getItemMappingsUrl(sourceId, key), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getProfileUrl = (sourceId: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/profile`;
-};
-
-export const profile = async (sourceId: string, options?: Parameters<typeof generatedFetch>[1]): Promise<Profile> => {
-  return generatedFetch<Profile>(getProfileUrl(sourceId), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getStartScanUrl = (sourceId: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/scans`;
-};
-
-export const startScan = async (sourceId: string, options?: Parameters<typeof generatedFetch>[1]): Promise<Scan> => {
-  return generatedFetch<Scan>(getStartScanUrl(sourceId), {
-    ...options,
-    method: "POST",
-  });
-};
-
-export const getLatestScanUrl = (sourceId: string) => {
-  return `/api/v1/sources/${encodeURIComponent(String(sourceId))}/scans/latest`;
-};
-
-export const latestScan = async (
-  sourceId: string,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<Scan | null> => {
-  return generatedFetch<Scan | null>(getLatestScanUrl(sourceId), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getVersionsUrl = (sourceId: string, params?: VersionsParams) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? "null" : String(value));
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/api/v1/sources/${encodeURIComponent(String(sourceId))}/versions?${stringifiedParams}`
-    : `/api/v1/sources/${encodeURIComponent(String(sourceId))}/versions`;
-};
-
-export const versions = async (
-  sourceId: string,
-  params?: VersionsParams,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<ItemVersion[]> => {
-  return generatedFetch<ItemVersion[]>(getVersionsUrl(sourceId, params), {
-    ...options,
-    method: "GET",
-  });
-};
-
-export const getFindingsUrl = (params?: FindingsParams) => {
+export const getListFindingsUrl = (params?: ListFindingsParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -3444,17 +3453,17 @@ export const getFindingsUrl = (params?: FindingsParams) => {
   return stringifiedParams.length > 0 ? `/api/v1/sync/findings?${stringifiedParams}` : `/api/v1/sync/findings`;
 };
 
-export const findings = async (
-  params?: FindingsParams,
+export const listFindings = async (
+  params?: ListFindingsParams,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<FindingPage> => {
-  return generatedFetch<FindingPage>(getFindingsUrl(params), {
+  return generatedFetch<FindingPage>(getListFindingsUrl(params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getFindingItemsUrl = (id: string, params?: FindingItemsParams) => {
+export const getListFindingItemsUrl = (findingId: string, params?: ListFindingItemsParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -3466,27 +3475,27 @@ export const getFindingItemsUrl = (id: string, params?: FindingItemsParams) => {
   const stringifiedParams = normalizedParams.toString();
 
   return stringifiedParams.length > 0
-    ? `/api/v1/sync/findings/${encodeURIComponent(String(id))}/items?${stringifiedParams}`
-    : `/api/v1/sync/findings/${encodeURIComponent(String(id))}/items`;
+    ? `/api/v1/sync/findings/${encodeURIComponent(String(findingId))}/items?${stringifiedParams}`
+    : `/api/v1/sync/findings/${encodeURIComponent(String(findingId))}/items`;
 };
 
-export const findingItems = async (
-  id: string,
-  params?: FindingItemsParams,
+export const listFindingItems = async (
+  findingId: string,
+  params?: ListFindingItemsParams,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<FindingItemPage> => {
-  return generatedFetch<FindingItemPage>(getFindingItemsUrl(id, params), {
+  return generatedFetch<FindingItemPage>(getListFindingItemsUrl(findingId, params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getPoliciesUrl = () => {
+export const getListPoliciesUrl = () => {
   return `/api/v1/sync/policies`;
 };
 
-export const policies = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Policy[]> => {
-  return generatedFetch<Policy[]>(getPoliciesUrl(), {
+export const listPolicies = async (options?: Parameters<typeof generatedFetch>[1]): Promise<Policy[]> => {
+  return generatedFetch<Policy[]>(getListPoliciesUrl(), {
     ...options,
     method: "GET",
   });
@@ -3506,76 +3515,73 @@ export const createPolicy = async (
   });
 };
 
-export const getUpdatePolicyUrl = (id: string) => {
-  return `/api/v1/sync/policies/${encodeURIComponent(String(id))}`;
+export const getUpdatePolicyUrl = (policyId: string) => {
+  return `/api/v1/sync/policies/${encodeURIComponent(String(policyId))}`;
 };
 
 export const updatePolicy = async (
-  id: string,
-  updatePolicyBody: UpdatePolicy,
+  policyId: string,
+  updatePolicyRequest: UpdatePolicyRequest,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<Policy> => {
-  return generatedFetch<Policy>(getUpdatePolicyUrl(id), {
+  return generatedFetch<Policy>(getUpdatePolicyUrl(policyId), {
     ...options,
-    ...jsonRequestOptions("PUT", updatePolicyBody, options?.headers),
+    ...jsonRequestOptions("PUT", updatePolicyRequest, options?.headers),
   });
 };
 
-export const getRemovePolicyUrl = (id: string) => {
-  return `/api/v1/sync/policies/${encodeURIComponent(String(id))}`;
+export const getDeletePolicyUrl = (policyId: string) => {
+  return `/api/v1/sync/policies/${encodeURIComponent(String(policyId))}`;
 };
 
-export const removePolicy = (id: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getRemovePolicyUrl(id), {
+export const deletePolicy = (policyId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getDeletePolicyUrl(policyId), {
     ...options,
     method: "DELETE",
   });
 };
 
-export const getStartUrl = (id: string) => {
-  return `/api/v1/sync/policies/${encodeURIComponent(String(id))}/runs`;
+export const getStartRunUrl = (policyId: string) => {
+  return `/api/v1/sync/policies/${encodeURIComponent(String(policyId))}/runs`;
 };
 
-export const start = async (
-  id: string,
-  startBody: Start,
+export const startRun = async (
+  policyId: string,
+  startRunRequest: StartRunRequest,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<RunDetail> => {
-  return generatedFetch<RunDetail>(getStartUrl(id), {
+  return generatedFetch<RunDetail>(getStartRunUrl(policyId), {
     ...options,
-    ...jsonRequestOptions("POST", startBody, options?.headers),
+    ...jsonRequestOptions("POST", startRunRequest, options?.headers),
   });
 };
 
-export const getPreviewUrl = () => {
+export const getPreviewSyncUrl = () => {
   return `/api/v1/sync/preview`;
 };
 
-export const preview = async (
-  previewRequest: PreviewRequest,
-  options?: Parameters<typeof generatedFetch>[1],
-): Promise<Preview> => {
-  return generatedFetch<Preview>(getPreviewUrl(), {
+export const previewSync = async (route: Route, options?: Parameters<typeof generatedFetch>[1]): Promise<Plan> => {
+  return generatedFetch<Plan>(getPreviewSyncUrl(), {
     ...options,
-    ...jsonRequestOptions("POST", previewRequest, options?.headers),
+    ...jsonRequestOptions("POST", route, options?.headers),
   });
 };
 
-export const getRecoverUrl = () => {
+export const getStartRecoveryUrl = () => {
   return `/api/v1/sync/recoveries`;
 };
 
-export const recover = async (
+export const startRecovery = async (
   recoveryRequest: RecoveryRequest,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<RunDetail> => {
-  return generatedFetch<RunDetail>(getRecoverUrl(), {
+  return generatedFetch<RunDetail>(getStartRecoveryUrl(), {
     ...options,
     ...jsonRequestOptions("POST", recoveryRequest, options?.headers),
   });
 };
 
-export const getRunsUrl = (params?: RunsParams) => {
+export const getListRunsUrl = (params?: ListRunsParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -3589,66 +3595,69 @@ export const getRunsUrl = (params?: RunsParams) => {
   return stringifiedParams.length > 0 ? `/api/v1/sync/runs?${stringifiedParams}` : `/api/v1/sync/runs`;
 };
 
-export const runs = async (params?: RunsParams, options?: Parameters<typeof generatedFetch>[1]): Promise<RunPage> => {
-  return generatedFetch<RunPage>(getRunsUrl(params), {
+export const listRuns = async (
+  params?: ListRunsParams,
+  options?: Parameters<typeof generatedFetch>[1],
+): Promise<RunPage> => {
+  return generatedFetch<RunPage>(getListRunsUrl(params), {
     ...options,
     method: "GET",
   });
 };
 
-export const getRunUrl = (id: string) => {
-  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}`;
+export const getGetRunUrl = (runId: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(runId))}`;
 };
 
-export const run = async (id: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunDetail> => {
-  return generatedFetch<RunDetail>(getRunUrl(id), {
+export const getRun = async (runId: string, options?: Parameters<typeof generatedFetch>[1]): Promise<RunDetail> => {
+  return generatedFetch<RunDetail>(getGetRunUrl(runId), {
     ...options,
     method: "GET",
   });
 };
 
-export const getCancelUrl = (id: string) => {
-  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/cancel`;
+export const getCancelRunUrl = (runId: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(runId))}/cancel`;
 };
 
-export const cancel = (id: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getCancelUrl(id), {
+export const cancelRun = (runId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getCancelRunUrl(runId), {
     ...options,
     method: "POST",
   });
 };
 
-export const getResolveAttemptUrl = (id: string) => {
-  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/resolve`;
+export const getResolveWriteUrl = (runId: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(runId))}/resolve`;
 };
 
-export const resolveAttempt = async (
-  id: string,
-  resolveAttemptBody: ResolveAttempt,
+export const resolveWrite = async (
+  runId: string,
+  resolveWriteRequest: ResolveWriteRequest,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<RunDetail> => {
-  return generatedFetch<RunDetail>(getResolveAttemptUrl(id), {
+  return generatedFetch<RunDetail>(getResolveWriteUrl(runId), {
     ...options,
-    ...jsonRequestOptions("POST", resolveAttemptBody, options?.headers),
+    ...jsonRequestOptions("POST", resolveWriteRequest, options?.headers),
   });
 };
 
-export const getReviewUrl = (id: string) => {
-  return `/api/v1/sync/runs/${encodeURIComponent(String(id))}/review`;
+export const getReviewRunUrl = (runId: string) => {
+  return `/api/v1/sync/runs/${encodeURIComponent(String(runId))}/review`;
 };
 
-export const review = async (
-  id: string,
-  reviewBody: Review,
+export const reviewRun = async (
+  runId: string,
+  reviewRunRequest: ReviewRunRequest,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<RunDetail> => {
-  return generatedFetch<RunDetail>(getReviewUrl(id), {
+  return generatedFetch<RunDetail>(getReviewRunUrl(runId), {
     ...options,
-    ...jsonRequestOptions("POST", reviewBody, options?.headers),
+    ...jsonRequestOptions("POST", reviewRunRequest, options?.headers),
   });
 };
 
-export const getRunWritesUrl = (id: string, params?: RunWritesParams) => {
+export const getListRunWritesUrl = (runId: string, params?: ListRunWritesParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -3660,16 +3669,16 @@ export const getRunWritesUrl = (id: string, params?: RunWritesParams) => {
   const stringifiedParams = normalizedParams.toString();
 
   return stringifiedParams.length > 0
-    ? `/api/v1/sync/runs/${encodeURIComponent(String(id))}/writes?${stringifiedParams}`
-    : `/api/v1/sync/runs/${encodeURIComponent(String(id))}/writes`;
+    ? `/api/v1/sync/runs/${encodeURIComponent(String(runId))}/writes?${stringifiedParams}`
+    : `/api/v1/sync/runs/${encodeURIComponent(String(runId))}/writes`;
 };
 
-export const runWrites = async (
-  id: string,
-  params?: RunWritesParams,
+export const listRunWrites = async (
+  runId: string,
+  params?: ListRunWritesParams,
   options?: Parameters<typeof generatedFetch>[1],
 ): Promise<WritePage> => {
-  return generatedFetch<WritePage>(getRunWritesUrl(id, params), {
+  return generatedFetch<WritePage>(getListRunWritesUrl(runId, params), {
     ...options,
     method: "GET",
   });
@@ -3697,53 +3706,53 @@ export const createUser = (credentials: Credentials, options?: Parameters<typeof
   });
 };
 
-export const getDeleteUserUrl = (id: string) => {
-  return `/api/v1/users/${encodeURIComponent(String(id))}`;
+export const getDeleteUserUrl = (userId: string) => {
+  return `/api/v1/users/${encodeURIComponent(String(userId))}`;
 };
 
-export const deleteUser = (id: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getDeleteUserUrl(id), {
+export const deleteUser = (userId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getDeleteUserUrl(userId), {
     ...options,
     method: "DELETE",
   });
 };
 
-export const getSetUserAccessUrl = (id: string) => {
-  return `/api/v1/users/${encodeURIComponent(String(id))}/access`;
+export const getUpdateUserAccessUrl = (userId: string) => {
+  return `/api/v1/users/${encodeURIComponent(String(userId))}/access`;
 };
 
-export const setUserAccess = (
-  id: string,
+export const updateUserAccess = (
+  userId: string,
   accountAccess: AccountAccess,
   options?: Parameters<typeof generatedEmptyFetch>[1],
 ) => {
-  return generatedEmptyFetch<void>(getSetUserAccessUrl(id), {
+  return generatedEmptyFetch<void>(getUpdateUserAccessUrl(userId), {
     ...options,
     ...jsonRequestOptions("PUT", accountAccess, options?.headers),
   });
 };
 
-export const getResetPasswordUrl = (id: string) => {
-  return `/api/v1/users/${encodeURIComponent(String(id))}/password`;
+export const getResetPasswordUrl = (userId: string) => {
+  return `/api/v1/users/${encodeURIComponent(String(userId))}/password`;
 };
 
 export const resetPassword = (
-  id: string,
+  userId: string,
   resetPasswordBody: ResetPassword,
   options?: Parameters<typeof generatedEmptyFetch>[1],
 ) => {
-  return generatedEmptyFetch<void>(getResetPasswordUrl(id), {
+  return generatedEmptyFetch<void>(getResetPasswordUrl(userId), {
     ...options,
     ...jsonRequestOptions("PUT", resetPasswordBody, options?.headers),
   });
 };
 
-export const getRevokeSessionsUrl = (id: string) => {
-  return `/api/v1/users/${encodeURIComponent(String(id))}/sessions`;
+export const getRevokeSessionsUrl = (userId: string) => {
+  return `/api/v1/users/${encodeURIComponent(String(userId))}/sessions`;
 };
 
-export const revokeSessions = (id: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
-  return generatedEmptyFetch<void>(getRevokeSessionsUrl(id), {
+export const revokeSessions = (userId: string, options?: Parameters<typeof generatedEmptyFetch>[1]) => {
+  return generatedEmptyFetch<void>(getRevokeSessionsUrl(userId), {
     ...options,
     method: "DELETE",
   });

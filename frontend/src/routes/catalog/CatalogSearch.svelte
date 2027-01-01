@@ -8,12 +8,11 @@ import { decodeFilters, encodeFilters, filterEditor } from "@trakkin/svelte/filt
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type { ConnectionSource } from "#/lib/api/connections.ts";
-import { catalogFilters, type CatalogFilter } from "#/lib/api/generated/client.ts";
+import { listItemFilters, type CatalogFilter, type ConnectionLibrary } from "#/lib/api/generated/client.ts";
 import { limits, parseValue } from "#/routes/catalog/filters.ts";
 
 type Props = {
-  source: ConnectionSource;
+  library: ConnectionLibrary;
   text: string;
   filter: string;
   oninput: (text: string) => void;
@@ -21,7 +20,7 @@ type Props = {
   onfilter: (filter: string) => void;
 };
 
-let { source, text, filter, oninput, onsubmit, onfilter }: Props = $props();
+let { library, text, filter, oninput, onsubmit, onfilter }: Props = $props();
 
 const icons = { catalog: BookOpen, identifiers: Hash, tracking: CircleCheck, metadata: Tags };
 const editor = filterEditor<CatalogFilter>({
@@ -40,14 +39,14 @@ const match = $derived(applied?.match ?? "all");
 $effect(() => {
   if (!needed) return;
   void revision;
-  void loadFields(source.id, getAbortSignal());
+  void loadFields(library.id, getAbortSignal());
 });
 
-async function loadFields(sourceId: string, signal: AbortSignal) {
+async function loadFields(libraryId: string, signal: AbortSignal) {
   fields = undefined;
   error = "";
   try {
-    const result = await catalogFilters(sourceId, { signal });
+    const result = await listItemFilters(libraryId, { signal });
     if (!signal.aborted) fields = result;
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't load filter hints.");

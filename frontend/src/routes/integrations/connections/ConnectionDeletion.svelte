@@ -2,8 +2,12 @@
 import { AlertDialog, CheckboxField, LoadingState } from "@trakkin/svelte";
 import { getAbortSignal, onDestroy } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type { Connection, ConnectionDeletionImpact } from "#/lib/api/connections.ts";
-import { deleteConnection, getConnectionDeletionImpact } from "#/lib/api/generated/client.ts";
+import {
+  deleteConnection,
+  getConnectionDeletionImpact,
+  type Connection,
+  type ConnectionDeletionImpact,
+} from "#/lib/api/generated/client.ts";
 
 type Props = {
   connection: Connection | null;
@@ -21,9 +25,9 @@ let forget = $state(false);
 let loading = $state(false);
 let busy = $state(false);
 let error = $state("");
-/** Aborted when the dialog closes. Disconnecting goes on without it. */
+// Closing the dialog cancels the impact check, but a confirmed disconnect must finish.
 let visit: AbortSignal;
-const blocked = $derived(!impact || impact.activeDiscoveryCount !== "0");
+const blocked = $derived(!impact || impact.activeDiscoveryCount > 0);
 
 $effect(() => {
   open = !!connection;
@@ -59,7 +63,7 @@ async function confirm() {
   busy = true;
   error = "";
   try {
-    await deleteConnection(id, { confirmed: true, forget }, { signal });
+    await deleteConnection(id, { forget }, { signal });
     if (signal.aborted) return;
     ondeleted(id, permanent);
     if (!current.aborted) onclose();

@@ -10,7 +10,7 @@ test("a series opens its episodes, and a scan from there shows new ones", async 
   const text = (value: string) => ({ kind: "text" as const, value });
   episode.item.metadata = {
     summary: { label: "Description", values: [text("Episode two is missing.")] },
-    url: { label: "Source", values: [text("https://catalog.example/episode/3"), text("javascript:alert(1)")] },
+    url: { label: "Library", values: [text("https://catalog.example/episode/3"), text("javascript:alert(1)")] },
   };
   episode.item.state = {
     tracked: true,
@@ -24,17 +24,17 @@ test("a series opens its episodes, and a scan from there shows new ones", async 
   let reads = 0;
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": ({ query }) => {
+    "GET /libraries/*/items": ({ query }) => {
       if (!query.has("parent")) return catalogPage([series]);
       reads += 1;
       return catalogPage([episode]);
     },
-    "GET /sources/*/items/*": episode.item,
-    "GET /sources/*/items/*/events": ({ query }) =>
-      query.has("before")
+    "GET /libraries/*/items/*": episode.item,
+    "GET /libraries/*/items/*/events": ({ query }) =>
+      query.has("cursor")
         ? { events: [watched("earlier", "started", "2026-04-04")] }
         : { events: [watched("latest", "completed", "2026-04-05")], nextCursor: "earlier" },
-    "POST /sources/*/scans": () => {
+    "POST /libraries/*/scans": () => {
       scans += 1;
       return scan();
     },
@@ -63,19 +63,19 @@ test("a series opens its episodes, and a scan from there shows new ones", async 
 
 test("an item falls back to another picture and then to an icon", async ({ page }) => {
   const artwork = {
-    portrait: "/api/v1/sources/library/items/61/artwork/portrait",
-    landscape: "/api/v1/sources/library/items/61/artwork/landscape",
-    square: "/api/v1/sources/library/items/61/artwork/square",
+    portrait: "/api/v1/libraries/library/items/61/artwork/portrait",
+    landscape: "/api/v1/libraries/library/items/61/artwork/landscape",
+    square: "/api/v1/libraries/library/items/61/artwork/square",
   };
-  const missing = "/api/v1/sources/library/items/62/artwork/portrait";
+  const missing = "/api/v1/libraries/library/items/62/artwork/portrait";
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage([
+    "GET /libraries/*/items": catalogPage([
       catalogEntry("Complete", "a", false, artwork),
       catalogEntry("Broken", "b", false, { ...artwork, portrait: missing }),
       catalogEntry("Bare", "c"),
     ]),
-    "GET /sources/library/items/61/artwork/*": reply({
+    "GET /libraries/library/items/61/artwork/*": reply({
       contentType: "image/svg+xml",
       body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle r="8" cx="10" cy="10"/></svg>',
     }),
@@ -93,8 +93,8 @@ test("keyboard focus follows from a library to its item and back", { tag: "@fire
   const { item, ...entry } = catalogEntry("Northstar", "movie/1");
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage([{ item, ...entry }]),
-    "GET /sources/*/items/*": item,
+    "GET /libraries/*/items": catalogPage([{ item, ...entry }]),
+    "GET /libraries/*/items/*": item,
   });
   await page.goto("/catalog");
   await page.getByRole("tab", { name: "List view" }).click();
@@ -128,14 +128,14 @@ test("another library opens without the previous search and shows its progress",
   };
   const series = library({ id: "shows", displayName: "Series" });
   await mockApi(page, {
-    "GET /connections": [connection(), connection({ id: "second", displayName: "Home", sources: [series] })],
-    "GET /sources/shows/items": catalogPage([entry]),
-    "GET /sources/*/items": catalogPage([]),
+    "GET /connections": [connection(), connection({ id: "second", displayName: "Home", libraries: [series] })],
+    "GET /libraries/shows/items": catalogPage([entry]),
+    "GET /libraries/*/items": catalogPage([]),
   });
   await page.goto(`${libraryPage}&q=absent&scope=descendants`);
   await page.getByRole("button", { name: "Switch library" }).click();
   await page.getByRole("menuitem", { name: /Series.*Home/ }).click();
-  await expect(page).toHaveURL(/\/catalog\?connection=second&source=shows$/);
+  await expect(page).toHaveURL(/\/catalog\?connection=second&library=shows$/);
   const item = page.getByRole("button", { name: "Inspect Northstar" });
   await expect(item).toContainText("Episode 4 of 12");
   await page.getByRole("tab", { name: "List view" }).click();
@@ -148,8 +148,8 @@ test("a scan started elsewhere is followed until its items appear", async ({ pag
   let items = catalogPage([]);
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/scans/latest": () => latest(),
-    "GET /sources/*/items": () => items,
+    "GET /libraries/*/scans/latest": () => latest(),
+    "GET /libraries/*/items": () => items,
   });
   await page.goto(libraryPage);
   const details = page.getByRole("button", { name: "Scan details" });
@@ -171,7 +171,7 @@ test("a scan started elsewhere is followed until its items appear", async ({ pag
 test("the chosen view applies to other tabs and survives a reload", async ({ page, context }) => {
   await mockApi(context, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage([catalogEntry("Northstar", utf8Hex("north"))]),
+    "GET /libraries/*/items": catalogPage([catalogEntry("Northstar", utf8Hex("north"))]),
   });
   const other = await context.newPage();
   await page.goto(libraryPage);

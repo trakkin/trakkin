@@ -1,12 +1,12 @@
 <script lang="ts">
 import { Button, CopyButton, Field, Notice, TextInput } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import type { LoginRedirect, OidcClient } from "#/lib/api/generated/client.ts";
+import type { OidcClient, SignInRedirect } from "#/lib/api/generated/client.ts";
 import { oidcCallbackUrl } from "#/lib/api/paths.ts";
 
 type Props = {
   managed?: boolean;
-  onconnect: (client: OidcClient) => Promise<LoginRedirect>;
+  onconnect: (client: OidcClient) => Promise<SignInRedirect>;
   onback: () => void;
 };
 

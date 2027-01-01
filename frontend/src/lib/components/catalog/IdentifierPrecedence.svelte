@@ -5,11 +5,11 @@ import { Button, Dialog, IconButton, LoadingState, Notice, SectionHeading, Switc
 import { countLabel } from "@trakkin/svelte/format";
 import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { identifierSettings, setIdentifierSettings } from "#/lib/api/generated/client.ts";
+import { getIdentifierSettings, updateIdentifierSettings } from "#/lib/api/generated/client.ts";
 
-type Props = { sourceId: string; sourceName: string; onsaved?: () => void; onclose: () => void };
+type Props = { libraryId: string; libraryName: string; onsaved?: () => void; onclose: () => void };
 
-let { sourceId, sourceName, onsaved, onclose }: Props = $props();
+let { libraryId, libraryName, onsaved, onclose }: Props = $props();
 
 const lifetime = new AbortController();
 let counts = $state<Map<string, number>>();
@@ -23,7 +23,7 @@ const others = $derived(
 
 onMount(async () => {
   try {
-    const settings = await identifierSettings(sourceId, { signal: lifetime.signal });
+    const settings = await getIdentifierSettings(libraryId, { signal: lifetime.signal });
     counts = new Map(settings.namespaces.map(({ namespace, items }) => [namespace, items]));
     preferred = settings.preferred;
     ignored = settings.ignored;
@@ -49,7 +49,7 @@ async function save() {
   busy = true;
   error = "";
   try {
-    await setIdentifierSettings(sourceId, { preferred, ignored }, { signal: lifetime.signal });
+    await updateIdentifierSettings(libraryId, { preferred, ignored }, { signal: lifetime.signal });
     onsaved?.();
     onclose();
   } catch (cause) {
@@ -130,10 +130,10 @@ async function save() {
       disabled={busy}
       {onclose}
     />
-    <Dialog.Description class="sr-only">Choose which identifiers {sourceName} matches through.</Dialog.Description>
+    <Dialog.Description class="sr-only">Choose which identifiers {libraryName} matches through.</Dialog.Description>
     <Dialog.Body class="space-y-(--dialog-padding)">
       <p class="text-label leading-5 text-text-muted">
-        Items in {sourceName} match through their own identifiers first. For each library those don't reach, Trakkin uses
+        Items in {libraryName} match through their own identifiers first. For each library those don't reach, Trakkin uses
         the first other identifier, in this order, that does. Turned-off namespaces never decide a match.
       </p>
       {#if error}<Notice>{error}</Notice>{/if}

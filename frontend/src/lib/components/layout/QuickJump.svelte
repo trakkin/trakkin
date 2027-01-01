@@ -31,8 +31,8 @@ import {
 import { joined } from "@trakkin/svelte/format";
 import { Command } from "bits-ui";
 import { getAbortSignal, tick } from "svelte";
-import { getCatalog } from "#/lib/api/generated/client.ts";
-import { loadSourceDirectory, type SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import { listItems } from "#/lib/api/generated/client.ts";
+import { loadLibraryDirectory, type LibraryDirectoryEntry } from "#/lib/api/library-directory.ts";
 import { accessIssue, administration, navigation } from "#/lib/components/layout/navigation.ts";
 import { artworkImages, iconImages } from "#/lib/presentation/artwork.ts";
 import { catalogHref, mappingHref } from "#/lib/presentation/links.ts";
@@ -88,7 +88,7 @@ const views: Destination[] = [
   { label: "Findings", href: resolve("synchronization?tab=findings"), icon: ListChecks, keywords: "synchronization" },
 ];
 let query = $state("");
-let sources = $state.raw<SourceDirectoryEntry[]>([]);
+let libraries = $state.raw<LibraryDirectoryEntry[]>([]);
 let results = $state.raw<Destination[]>([]);
 let revision = $state(0);
 let loading = $state(false);
@@ -98,10 +98,10 @@ let searchFailed = $state(false);
 let input = $state<HTMLInputElement | null>(null);
 let opener: HTMLElement | undefined;
 const search = $derived(query.trim());
-const libraries = $derived.by(() => {
+const libraryLinks = $derived.by(() => {
   const items: Destination[] = [];
   const seen = new Set<string>();
-  for (const { connection, source, providerName } of sources) {
+  for (const { connection, library, providerName } of libraries) {
     if (!seen.has(connection.id)) {
       seen.add(connection.id);
       items.push({
@@ -113,11 +113,11 @@ const libraries = $derived.by(() => {
       });
     }
     items.push({
-      label: source.displayName,
-      detail: joined(connection.displayName, source.accountDisplayName),
-      images: iconImages(source.icon),
+      label: library.displayName,
+      detail: joined(connection.displayName, library.accountDisplayName),
+      images: iconImages(library.icon),
       icon: Folder,
-      href: catalogHref(connection.id, source.id),
+      href: catalogHref(connection.id, library.id),
     });
   }
   return items;
@@ -133,7 +133,7 @@ const groups = $derived.by<{ label: string; items: Destination[] }[]>(() => {
     { label: "Pages", items: navigation.filter(matches) },
     { label: "Actions", items: actions.filter(matches) },
     { label: "Views", items: views.filter(matches) },
-    { label: "Libraries", items: libraries.filter(matches) },
+    { label: "Libraries", items: libraryLinks.filter(matches) },
     { label: "Catalog", items: results },
   ].filter((group) => group.items.length);
 });
@@ -156,7 +156,7 @@ $effect(() => {
   searchFailed = false;
   if (!open || search.length < 2) return;
   const text = search;
-  const queue = sources.filter(({ source }) => source.availability === "available");
+  const queue = libraries.filter(({ library }) => library.availability === "available");
   if (!queue.length) return;
   const signal = getAbortSignal();
   searching = true;
@@ -166,8 +166,8 @@ $effect(() => {
       while (!signal.aborted && queue.length && hits.size < 12) {
         const entry = queue.shift();
         if (!entry) break;
-        const { source, connection } = entry;
-        const page = await getCatalog(source.id, { search: text, descendants: true, limit: 5 }, { signal }).catch(
+        const { library, connection } = entry;
+        const page = await listItems(library.id, { search: text, descendants: true, limit: 5 }, { signal }).catch(
           () => {
             if (!signal.aborted) searchFailed = true;
             return null;
@@ -175,12 +175,16 @@ $effect(() => {
         );
         if (signal.aborted) return;
         for (const { item, ancestors } of page?.entries ?? []) {
-          const href = catalogHref(connection.id, source.id, item.key);
+          const href = catalogHref(connection.id, library.id, item.key);
           hits.set(href, {
             label: item.title || item.key,
             icon: File,
             images: artworkImages(item.artwork, "square"),
-            detail: joined(ancestors.map(({ title }) => title).join(" / "), source.displayName, connection.displayName),
+            detail: joined(
+              ancestors.map(({ title }) => title).join(" / "),
+              library.displayName,
+              connection.displayName,
+            ),
             href,
           });
         }
@@ -195,11 +199,11 @@ $effect(() => {
 
 async function loadLibraries(signal: AbortSignal) {
   loading = true;
-  sources = [];
+  libraries = [];
   directoryFailed = false;
   try {
-    const directory = await loadSourceDirectory(signal);
-    if (!signal.aborted) sources = directory.sources;
+    const directory = await loadLibraryDirectory(signal);
+    if (!signal.aborted) libraries = directory.libraries;
   } catch {
     if (!signal.aborted) directoryFailed = true;
   } finally {

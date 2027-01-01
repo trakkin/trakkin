@@ -3,7 +3,7 @@ import CircleCheck from "@lucide/svelte/icons/circle-check";
 import ExternalLink from "@lucide/svelte/icons/external-link";
 import KeyRound from "@lucide/svelte/icons/key-round";
 import { Button, CopyButton, SectionHeading, Select, Spinner } from "@trakkin/svelte";
-import type { ConnectionInspection } from "#/lib/api/connections.ts";
+import type { ConnectionInspection } from "#/lib/api/generated/client.ts";
 import type { ConnectionSettingsState } from "#/routes/integrations/connections/connection-settings.svelte.ts";
 import SchemaFields from "#/routes/integrations/connections/SchemaFields.svelte";
 

@@ -10,7 +10,7 @@ let { event, evidence }: Props = $props();
 let open = $state(false);
 const fields = $derived([
   ["Activity ID", event.id],
-  ["Source ID", event.sourceId],
+  ["Library ID", event.libraryId],
   ["Native item key", event.itemKey],
   ["Run ID", event.runId],
   ["Write ID", event.writeId],

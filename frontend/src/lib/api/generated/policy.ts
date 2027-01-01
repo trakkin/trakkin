@@ -1,4 +1,10 @@
 export const policy = {
+  channels: [
+    {
+      channel: "progress",
+      resolver: "union",
+    },
+  ],
   onCreate: {
     completions: ["status", "completions"],
     dates: ["status", "dates"],
@@ -32,52 +38,52 @@ export const policy = {
   },
   routes: [
     {
-      data: "notes",
+      channel: "notes",
       read: "note",
       write: "note",
     },
     {
-      data: "membership",
+      channel: "membership",
       read: "membership",
       write: "membership",
     },
     {
-      data: "progress",
+      channel: "progress",
       read: "completed",
       write: "completed",
     },
     {
-      data: "progress",
+      channel: "progress",
       read: "completed",
       write: "progress",
     },
     {
-      data: "progress",
+      channel: "progress",
       read: "progress",
       write: "progress",
     },
     {
-      data: "rating",
+      channel: "rating",
       read: "rating",
       write: "rating",
     },
     {
-      data: "status",
+      channel: "status",
       read: "status",
       write: "status",
     },
     {
-      data: "dates",
+      channel: "dates",
       read: "started",
       write: "started",
     },
     {
-      data: "dates",
+      channel: "dates",
       read: "finished",
       write: "finished",
     },
     {
-      data: "completions",
+      channel: "completions",
       read: "completions",
       write: "completions",
     },
@@ -93,10 +99,4 @@ export const policy = {
     reviewRemovals: false,
     startRepeats: false,
   },
-  selections: [
-    {
-      data: "progress",
-      resolver: "union",
-    },
-  ],
 } as const;

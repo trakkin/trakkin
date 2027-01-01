@@ -3,15 +3,15 @@ import { apiError, mockApi } from "#tests/support/api.ts";
 import { expect, inspector, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, libraryPage } from "#tests/support/catalog.ts";
 import { connection, profile } from "#tests/support/connections.ts";
-import { claim, fingerprint, mappingPage, original } from "#tests/support/mappings.ts";
+import { mappingResult, fingerprint, mappingPage, original } from "#tests/support/mappings.ts";
 import { runDetail, runId } from "#tests/support/synchronization.ts";
 
 test("items can be stepped through without breaking the tabs", { tag: "@mobile" }, async ({ page }) => {
   const entries = [catalogEntry("Sunrise", "first"), catalogEntry("Sunset", "second")];
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage(entries),
-    "GET /sources/*/items/*": ({ params }) => entries.find(({ item }) => utf8Hex(item.key) === params[1])!.item,
+    "GET /libraries/*/items": catalogPage(entries),
+    "GET /libraries/*/items/*": ({ params }) => entries.find(({ item }) => utf8Hex(item.key) === params[1])!.item,
   });
   await page.goto(libraryPage);
   await page.getByRole("button", { name: "Inspect Sunrise" }).click();
@@ -37,17 +37,17 @@ test("an item's mappings load when they are opened and never mix two revisions",
   const identifier = (address: string, mapped: boolean) => ({ address, root: address, mapped });
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage([{ item, ...entry }]),
-    "GET /sources/*/items/*": item,
-    "GET /sources/*/items/*/identifiers": {
+    "GET /libraries/*/items": catalogPage([{ item, ...entry }]),
+    "GET /libraries/*/items/*": item,
+    "GET /libraries/*/items/*/identifiers": {
       own: [identifier("dev.trakkin.fixture://movie/1", true)],
       alternates: [identifier("other.example://42", false)],
     },
     "GET /mappings": ({ query }) => {
       queries.push(query);
-      if (query.has("cursor")) return mappingPage([claim("two", "a://new <=> b://rule")], "changed");
+      if (query.has("cursor")) return mappingPage([mappingResult("two", "a://new <=> b://rule")], "changed");
       const nextCursor = query.get("endpoint") === "other.example://42" ? "next" : null;
-      return { ...mappingPage([claim("one", original)]), nextCursor };
+      return { ...mappingPage([mappingResult("one", original)]), nextCursor };
     },
   });
   await page.goto(libraryPage);
@@ -79,11 +79,11 @@ test("the match order saves preferred and ignored namespaces", async ({ page }) 
   ];
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage([{ item, ...entry }]),
-    "GET /sources/*/items/*": item,
-    "GET /sources/*/items/*/identifiers": { own: [], alternates: [] },
-    "GET /sources/*/identifiers": { preferred: [], ignored: [], namespaces },
-    "PUT /sources/*/identifiers": ({ body }) => {
+    "GET /libraries/*/items": catalogPage([{ item, ...entry }]),
+    "GET /libraries/*/items/*": item,
+    "GET /libraries/*/items/*/identifiers": { own: [], alternates: [] },
+    "GET /libraries/*/identifiers": { preferred: [], ignored: [], namespaces },
+    "PUT /libraries/*/identifiers": ({ body }) => {
       expect(body).toEqual({ preferred: ["org.themoviedb"], ignored: ["com.imdb"] });
       return { ...body, namespaces };
     },
@@ -109,11 +109,11 @@ test("an edit waits for its locks and links to the run that has to be reviewed",
   let available = false;
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage([{ item, ...entry }]),
-    "GET /sources/*/items/*": item,
-    "GET /sources/*/profile": profile([{ field: rating, writable: true, clearable: false }]),
-    "GET /sources/*/items/*/locks": () => (available ? [] : apiError(503, "unavailable", "Locks unavailable")),
-    "POST /sources/*/items/*/edits": ({ body }) => {
+    "GET /libraries/*/items": catalogPage([{ item, ...entry }]),
+    "GET /libraries/*/items/*": item,
+    "GET /libraries/*/profile": profile([{ field: rating, writable: true, clearable: false }]),
+    "GET /libraries/*/items/*/locks": () => (available ? [] : apiError(503, "unavailable", "Locks unavailable")),
+    "POST /libraries/*/items/*/edits": ({ body }) => {
       expect(body.fields).toEqual([{ field: rating, value: { kind: "rating", value: "8.5" } }]);
       return runDetail();
     },

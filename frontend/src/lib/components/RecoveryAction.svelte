@@ -3,7 +3,7 @@ import { goto } from "$app/navigation";
 import History from "@lucide/svelte/icons/history";
 import { Button, CheckboxField, Notice, Panel, Select } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import { recover, type Protection, type RecoveryTarget } from "#/lib/api/generated/client.ts";
+import { startRecovery, type Protection, type RecoveryTarget } from "#/lib/api/generated/client.ts";
 import { runHref } from "#/lib/presentation/links.ts";
 import { lockOptions } from "#/lib/presentation/synchronization.ts";
 
@@ -21,7 +21,7 @@ async function preview() {
   busy = true;
   error = "";
   try {
-    const { run } = await recover({ target, protection, includeRemovals });
+    const { run } = await startRecovery({ target, protection, includeRemovals });
     await goto(runHref(run.id));
   } catch (cause) {
     error = getErrorMessage(cause, "Couldn't start the comparison.");

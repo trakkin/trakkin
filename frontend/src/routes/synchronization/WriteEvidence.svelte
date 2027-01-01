@@ -2,12 +2,12 @@
 import { Disclosure } from "@trakkin/svelte";
 import { formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
 import type { WriteDetail } from "#/lib/api/generated/client.ts";
-import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
+import type { LibraryDirectoryEntry } from "#/lib/api/library-directory.ts";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
 import { libraryName } from "#/lib/presentation/connections.ts";
 import { fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
 
-type Props = { write: WriteDetail; libraries: Map<string, SourceDirectoryEntry> };
+type Props = { write: WriteDetail; libraries: Map<string, LibraryDirectoryEntry> };
 
 let { write, libraries }: Props = $props();
 

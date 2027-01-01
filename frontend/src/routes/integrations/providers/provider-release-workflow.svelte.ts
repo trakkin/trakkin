@@ -1,18 +1,18 @@
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
-  changeProviderRelease,
   inspectProviderRelease,
   installProvider,
-  type ProviderReleaseInspectionResponse,
-  type ProviderResponse,
-  type ProviderSourceResponse,
+  updateProviderRelease,
+  type Provider,
+  type ProviderReleaseInspection,
+  type ProviderSource,
   type ProviderUpdatePolicy,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 
 export function providerReleaseWorkflow(
-  getSources: () => ProviderSourceResponse[],
-  getProviders: () => ProviderResponse[],
+  getSources: () => ProviderSource[],
+  getProviders: () => Provider[],
   lifetime: AbortSignal,
 ) {
   const inspectionRequest = latestRequest();
@@ -20,7 +20,7 @@ export function providerReleaseWorkflow(
   let providerId = $state("");
   let version = $state("");
   let policy = $state<ProviderUpdatePolicy>("manual");
-  let inspection = $state<ProviderReleaseInspectionResponse>();
+  let inspection = $state<ProviderReleaseInspection>();
   let loading = $state(false);
   let error = $state("");
   const open = $derived(!!sourceId && !!providerId);
@@ -108,9 +108,9 @@ export function providerReleaseWorkflow(
     const selected = { sourceId, providerId, version, indexDigest: digest, updatePolicy: policy };
     const replacing = !!installed;
     return async (signal: AbortSignal) => {
-      let added: ProviderResponse | undefined;
+      let added: Provider | undefined;
       if (replacing)
-        await changeProviderRelease(
+        await updateProviderRelease(
           selected.providerId,
           { version: selected.version, indexDigest: digest },
           { signal },

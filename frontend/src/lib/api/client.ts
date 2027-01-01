@@ -1,29 +1,29 @@
-import type { ErrorResponse, FieldProblemResponse } from "#/lib/api/generated/client.ts";
+import type { FieldProblem, Problem } from "#/lib/api/generated/client.ts";
 import { serverHref } from "#/lib/api/paths.ts";
 import { clearSession, consumeActivity, sessionRequest } from "#/lib/state/session.ts";
 
 export class ApiRequestError extends Error {
   readonly status: number;
   readonly code: string;
-  readonly fieldProblems: FieldProblemResponse[];
+  readonly fieldProblems: FieldProblem[];
 
-  constructor(status: number, body: ErrorResponse) {
-    super(body.message);
+  constructor(status: number, problem: Problem) {
+    super(problem.message);
     this.name = "ApiRequestError";
     this.status = status;
-    this.code = body.code;
-    this.fieldProblems = body.fieldProblems;
+    this.code = problem.code;
+    this.fieldProblems = problem.fieldProblems;
   }
 }
 
-export function getErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiRequestError && error.fieldProblems[0]) {
-    return `${error.message}: ${error.fieldProblems[0].message}`;
+export function getErrorMessage(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiRequestError && cause.fieldProblems[0]) {
+    return `${cause.message} ${cause.fieldProblems[0].message}`;
   }
-  return error instanceof Error && error.message ? error.message : fallback;
+  return cause instanceof Error && cause.message ? cause.message : fallback;
 }
 
-function isErrorBody(value: unknown): value is ErrorResponse {
+function isProblem(value: unknown): value is Problem {
   if (
     !value ||
     typeof value !== "object" ||
@@ -70,26 +70,26 @@ async function request(path: string, options: RequestInit = {}) {
     signal.throwIfAborted();
     throw new ApiRequestError(
       response.status,
-      isErrorBody(payload) ? payload : unexpectedBody(`Request failed with status ${response.status}`),
+      isProblem(payload) ? payload : unexpectedBody(`The request failed with status ${response.status}.`),
     );
   }
   return { response, signal, mediaType, isJson };
 }
 
-function unexpectedBody(message: string): ErrorResponse {
+function unexpectedBody(message: string): Problem {
   return { code: "unexpected_response", message, fieldProblems: [] };
 }
 
 export async function generatedFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const { response, signal, isJson } = await request(path, options);
-  if (!isJson) throw new ApiRequestError(response.status, unexpectedBody("Expected a JSON response"));
+  if (!isJson) throw new ApiRequestError(response.status, unexpectedBody("The server did not return JSON."));
   try {
     const payload: unknown = await response.json();
     signal.throwIfAborted();
     return payload as T;
   } catch {
     signal.throwIfAborted();
-    throw new ApiRequestError(response.status, unexpectedBody("Received an invalid JSON response"));
+    throw new ApiRequestError(response.status, unexpectedBody("The server returned invalid JSON."));
   }
 }
 
@@ -97,13 +97,14 @@ export async function generatedEmptyFetch<_T>(path: string, options?: RequestIni
   const { response, signal } = await request(path, options);
   const expectedEmpty = !(await response.arrayBuffer()).byteLength;
   signal.throwIfAborted();
-  if (!expectedEmpty) throw new ApiRequestError(response.status, unexpectedBody("Expected an empty response"));
+  if (!expectedEmpty)
+    throw new ApiRequestError(response.status, unexpectedBody("The server returned an unexpected response body."));
 }
 
 async function streamResponse(path: string, options?: RequestInit, expectedMediaType?: string): Promise<Response> {
   const { response, mediaType } = await request(path, options);
   if (!response.body || !mediaType || (expectedMediaType && mediaType !== expectedMediaType)) {
-    throw new ApiRequestError(response.status, unexpectedBody("Expected a streaming response"));
+    throw new ApiRequestError(response.status, unexpectedBody("The server did not return the requested stream."));
   }
   return response;
 }

@@ -4,22 +4,22 @@ import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import History from "@lucide/svelte/icons/history";
 import { SectionHeading } from "@trakkin/svelte";
 import { formatTimestamp, sentenceLabel } from "@trakkin/svelte/format";
-import { itemEvents, type CatalogEvent, type Item } from "#/lib/api/generated/client.ts";
+import { listItemEvents, type CatalogEvent, type Item } from "#/lib/api/generated/client.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 
-type Props = { sourceId: string; item: Item };
+type Props = { libraryId: string; item: Item };
 
-let { sourceId, item }: Props = $props();
+let { libraryId, item }: Props = $props();
 
 const history = new PagedResults<CatalogEvent, string>("Couldn't load history.");
 
 $effect(() => {
-  const source = sourceId;
+  const library = libraryId;
   const key = utf8Hex(item.key);
-  history.start(async (before, signal) => {
-    const { events, nextCursor } = await itemEvents(source, key, { before }, { signal });
+  history.start(async (cursor, signal) => {
+    const { events, nextCursor } = await listItemEvents(library, key, { cursor }, { signal });
     return { items: events, nextCursor };
   });
 });

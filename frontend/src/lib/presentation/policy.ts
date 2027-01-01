@@ -1,31 +1,31 @@
 import { joined } from "@trakkin/svelte/format";
 import type {
+  Channel,
   Field,
   FieldProfile,
   ListProfile,
   Profile,
   Resolver,
   Rules,
-  Selection,
 } from "#/lib/api/generated/client.ts";
 import { policy } from "#/lib/api/generated/policy.ts";
 
 export type Safeguard = { rule: keyof Rules; label: string; inverted?: boolean; description?: string };
 
-export type DataSafeguards = Partial<Record<Selection, Safeguard[]>>;
+export type ChannelSafeguards = Partial<Record<Channel, Safeguard[]>>;
 
 export type ProfileResults = Record<string, Profile | "unavailable" | undefined>;
 
 export type Support = { total: number; capable: number; loading: number; unavailable: number };
 
-export type DataSupport = {
+export type ChannelSupport = {
   sources: Support;
   destinations: Support;
   availability: "no_route" | "available" | "unsupported" | "loading" | "unknown";
   reason?: string;
 };
 
-export const selections: { kind: Selection; title: string; description?: string }[] = [
+export const channels: { kind: Channel; title: string; description?: string }[] = [
   {
     kind: "progress",
     title: "Progress",
@@ -44,7 +44,7 @@ export const selections: { kind: Selection; title: string; description?: string 
   { kind: "history", title: "History", description: "Add completed plays with their original dates." },
 ];
 
-export const resolvers: Record<Selection, readonly Resolver[]> = policy.resolvers;
+export const resolvers: Record<Channel, readonly Resolver[]> = policy.resolvers;
 
 export const strategies: Record<Resolver, { label: string; description?: string }> = {
   union: {
@@ -64,14 +64,17 @@ export const strategies: Record<Resolver, { label: string; description?: string 
   merge: { label: "Merge events" },
 };
 
-export function dataSafeguards(data: readonly Selection[], writableFields: readonly FieldProfile[]): DataSafeguards {
-  const result: DataSafeguards = {};
-  function add(card: Selection, safeguard: Safeguard) {
+export function channelSafeguards(
+  selected: readonly Channel[],
+  writableFields: readonly FieldProfile[],
+): ChannelSafeguards {
+  const result: ChannelSafeguards = {};
+  function add(card: Channel, safeguard: Safeguard) {
     (result[card] ??= []).push(safeguard);
   }
   const writes = (kind: Field["kind"]) => writableFields.some(({ field }) => field.kind === kind);
-  const progress = data.includes("progress");
-  const completions = data.includes("completions");
+  const progress = selected.includes("progress");
+  const completions = selected.includes("completions");
   const derivedStatus = progress && writes("status");
   if (completions) {
     add("completions", {
@@ -83,14 +86,14 @@ export function dataSafeguards(data: readonly Selection[], writableFields: reado
   if (progress && writes("completed"))
     add("progress", { rule: "removeCompletion", label: "Keep completed items complete", inverted: true });
   if (derivedStatus) add("progress", { rule: "deriveStatus", label: "Fill in status from progress" });
-  if (data.includes("status") || derivedStatus) {
-    add(data.includes("status") ? "status" : "progress", {
+  if (selected.includes("status") || derivedStatus) {
+    add(selected.includes("status") ? "status" : "progress", {
       rule: "regressStatus",
       label: "Keep titles marked Completed",
       inverted: true,
     });
   }
-  if (progress && data.includes("status") && writes("status") && writes("progress")) {
+  if (progress && selected.includes("status") && writes("status") && writes("progress")) {
     add("status", {
       rule: "startRepeats",
       label: "Review starting a repeat",
@@ -98,14 +101,14 @@ export function dataSafeguards(data: readonly Selection[], writableFields: reado
         "Allow a new pass to reset progress and change Completed to Repeating when both sources confirm the same number of completions. Each reset needs approval.",
     });
   }
-  if (data.includes("rating")) add("rating", { rule: "overwriteRatings", label: "Replace existing ratings" });
+  if (selected.includes("rating")) add("rating", { rule: "overwriteRatings", label: "Replace existing ratings" });
 
   const clearable = (["rating", "status", "dates", "notes"] as const).filter(
     (card) =>
-      data.includes(card) &&
+      selected.includes(card) &&
       writableFields.some(
         ({ field, clearable }) =>
-          clearable && policy.routes.some((route) => route.data === card && route.write === field.kind),
+          clearable && policy.routes.some((route) => route.channel === card && route.write === field.kind),
       ),
   );
   const [first, ...others] = clearable;
@@ -138,30 +141,30 @@ export function summarize(ids: string[], profiles: ProfileResults, capable: (pro
   return result;
 }
 
-export function dataSupport(
-  data: Selection,
+export function channelSupport(
+  channel: Channel,
   sourceIds: string[],
   destinationIds: string[],
   profiles: ProfileResults,
-): DataSupport {
+): ChannelSupport {
   function read(profile: Profile, field?: Field["kind"]) {
-    if (data === "history") return profile.listEvents;
+    if (channel === "history") return profile.listEvents;
     return supportsField(profile, "read", (value) =>
       field ? value.kind === field : routes.some((route) => route.read === value.kind),
     );
   }
   function write(profile: Profile, field?: Field["kind"]) {
     if (profile.maximumWrites <= 0) return false;
-    if (data === "history")
+    if (channel === "history")
       return profile.writeEvents && profile.capabilityProfiles.some((capabilities) => capabilities.appendHistory);
     return supportsField(profile, "write", (value) =>
       field ? value.kind === field : routes.some((route) => route.write === value.kind),
     );
   }
-  const routes = policy.routes.filter((route) => route.data === data);
+  const routes = policy.routes.filter((route) => route.channel === channel);
   let sources = summarize(sourceIds, profiles, read);
   let destinations = summarize(destinationIds, profiles, write);
-  const format = (availability: DataSupport["availability"], reason?: string) => ({
+  const format = (availability: ChannelSupport["availability"], reason?: string) => ({
     sources,
     destinations,
     availability,
@@ -179,7 +182,7 @@ export function dataSupport(
   if (noWrite) return format("unsupported", "No selected destination can accept this data.");
   if (destinations.total > destinations.capable + missingTargets)
     return format("unsupported", "Not every destination can accept this data.");
-  if (data !== "history") {
+  if (channel !== "history") {
     const possible = routes.filter(
       ({ read: input, write: output }) =>
         summarize(sourceIds, profiles, (source) => read(source, input)).capable &&
@@ -192,7 +195,7 @@ export function dataSupport(
     if (!missingSources && destinations.total > destinations.capable + missingTargets)
       return format(
         "unsupported",
-        data === "progress"
+        channel === "progress"
           ? "A total count doesn't say which items you completed."
           : "Source and destination fields don't match.",
       );
@@ -204,21 +207,21 @@ export function dataSupport(
     const profile = profiles[id];
     return profile && profile !== "unavailable" && profile.firstWatchOnly;
   }
-  if (data === "progress" && destinationIds.some(firstWatchOnly))
+  if (channel === "progress" && destinationIds.some(firstWatchOnly))
     return format("available", "Keep the original dates when the source provides them.");
-  if (data === "history" && [...sourceIds, ...destinationIds].some(firstWatchOnly))
+  if (channel === "history" && [...sourceIds, ...destinationIds].some(firstWatchOnly))
     return format("available", "Sync the first time you finished each item, with its original date. Skip repeats.");
   return format("available");
 }
 
-export function indirectEffects(selected: Selection[], rules: Rules, profile: Profile) {
+export function indirectEffects(selected: Channel[], rules: Rules, profile: Profile) {
   const operations = new Set(selected);
-  for (const data of selected) {
+  for (const channel of selected) {
     if (rules.createEntries && profile.capabilityProfiles.some((capabilities) => capabilities.creatable)) {
-      for (const operation of policy.onCreate[data]) operations.add(operation);
+      for (const operation of policy.onCreate[channel]) operations.add(operation);
     }
     if (rules.deriveStatus && supportsField(profile, "write", (field) => field.kind === "status")) {
-      for (const operation of policy.onDerive[data]) operations.add(operation);
+      for (const operation of policy.onDerive[channel]) operations.add(operation);
     }
   }
   const affected = new Set(operations);
@@ -230,7 +233,7 @@ export function indirectEffects(selected: Selection[], rules: Rules, profile: Pr
     const description = effect.description.trim();
     if (description && effect.affects.some((field) => !selected.includes(field))) descriptions.add(description);
   }
-  const fields = selections
+  const fields = channels
     .filter(({ kind }) => !selected.includes(kind) && affected.has(kind))
     .map(({ title }) => title);
   return { fields, descriptions: [...descriptions] };

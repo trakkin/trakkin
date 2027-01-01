@@ -37,7 +37,7 @@ test("a failed library search is not shown as empty and can be retried", async (
       await loaded.promise;
       return available ? [connection()] : apiError(503, "unavailable", "Unavailable");
     },
-    "GET /sources/*/items": catalogPage([catalogEntry("Northstar", "movie/1")]),
+    "GET /libraries/*/items": catalogPage([catalogEntry("Northstar", "movie/1")]),
   });
   await page.goto("/mappings");
   await page.getByRole("button", { name: "Quick jump" }).click();
@@ -61,16 +61,16 @@ test("a found item opens with its series while other libraries are still searche
   const entry = catalogEntry("First light", "ep1");
   entry.ancestors = [{ key: "series", title: "Northstar" }];
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [library(), library({ id: "slow" })] })],
-    "GET /sources/slow/items": async () => {
+    "GET /connections": [connection({ libraries: [library(), library({ id: "slow" })] })],
+    "GET /libraries/slow/items": async () => {
       await released.promise;
       return catalogPage([]);
     },
-    "GET /sources/*/items": ({ query }) => {
+    "GET /libraries/*/items": ({ query }) => {
       expect(query.get("descendants")).toBe("true");
       return catalogPage([entry]);
     },
-    "GET /sources/*/items/*": entry.item,
+    "GET /libraries/*/items/*": entry.item,
   });
   await page.goto("/activity");
   await page.getByRole("button", { name: "Quick jump" }).click();

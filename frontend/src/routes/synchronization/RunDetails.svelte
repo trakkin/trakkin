@@ -7,9 +7,18 @@ import { countLabel, joined, sentenceLabel } from "@trakkin/svelte/format";
 import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { getAbortSignal, onDestroy } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import * as Api from "#/lib/api/generated/client.ts";
+import {
+  cancelRun,
+  getRun,
+  resolveWrite,
+  reviewRun,
+  type Policy,
+  type ReviewDecision,
+  type RunDetail,
+  type WriteDetail,
+} from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
 import { libraryName } from "#/lib/presentation/connections.ts";
 import { strategies } from "#/lib/presentation/policy.ts";
@@ -19,11 +28,11 @@ import RunChange from "#/routes/synchronization/RunChange.svelte";
 import RunChanges from "#/routes/synchronization/RunChanges.svelte";
 
 type Props = {
-  detail: Api.RunDetail;
-  directory: SourceDirectory;
-  policies: Api.Policy[];
-  onedit: (policy: Api.Policy) => void;
-  onupdated: (detail: Api.RunDetail) => void;
+  detail: RunDetail;
+  directory: LibraryDirectory;
+  policies: Policy[];
+  onedit: (policy: Policy) => void;
+  onupdated: (detail: RunDetail) => void;
 };
 
 let { detail, directory, policies, onedit, onupdated }: Props = $props();
@@ -40,8 +49,8 @@ const active = $derived(isActive(detail.run.status));
 const reviewable = $derived(detail.run.writeCount > 0 && isReviewable(detail.run.status));
 const activeSection = $derived(section ?? (!detail.run.writeCount && detail.run.findingCount ? "findings" : "changes"));
 const route = $derived(
-  detail.request?.sources.length === 1 && detail.request.destinations.length === 1
-    ? [detail.request.sources[0], detail.request.destinations[0]].map((id) => libraryName(directory.byId.get(id)))
+  detail.route?.sources.length === 1 && detail.route.destinations.length === 1
+    ? [detail.route.sources[0], detail.route.destinations[0]].map((id) => libraryName(directory.byId.get(id)))
     : undefined,
 );
 const impact = $derived(detail.impact);
@@ -68,7 +77,7 @@ $effect(() => {
     getAbortSignal(),
     () => 700,
     async (signal) => {
-      const current = await Api.run(id, { signal });
+      const current = await getRun(id, { signal });
       if (signal.aborted) return;
       refreshError = "";
       if (current.run.status !== detail.run.status) revision++;
@@ -85,7 +94,7 @@ function changeSection(value: string) {
   if (viewport) viewport.scrollTop = 0;
 }
 
-async function perform(action: (signal: AbortSignal) => Promise<Api.RunDetail>) {
+async function perform(action: (signal: AbortSignal) => Promise<RunDetail>) {
   if (busy) return;
   const signal = commands.start();
   busy = true;
@@ -104,15 +113,13 @@ async function perform(action: (signal: AbortSignal) => Promise<Api.RunDetail>) 
   }
 }
 
-function review(decision: Api.ReviewDecision, write?: string) {
+function review(decision: ReviewDecision, write?: string) {
   const { id, reviewToken } = detail.run;
-  return perform((signal) =>
-    Api.review(id, { decision, reviewToken, writes: write ? [write] : undefined }, { signal }),
-  );
+  return perform((signal) => reviewRun(id, { decision, reviewToken, writes: write ? [write] : undefined }, { signal }));
 }
 </script>
 
-{#snippet change(write: Api.WriteDetail, paging: boolean, nested: boolean)}
+{#snippet change(write: WriteDetail, paging: boolean, nested: boolean)}
   <RunChange
     {write}
     libraries={directory.byId}
@@ -121,7 +128,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
     showRoute={!route && !nested}
     onresolve={(action) =>
       void perform((signal) =>
-        Api.resolveAttempt(detail.run.id, { action, write: write.id, attempt: write.attempts }, { signal }),
+        resolveWrite(detail.run.id, { action, write: write.id, attempt: write.attempts }, { signal }),
       )}
     onreview={(decision) => void review(decision, write.id)}
   />
@@ -178,7 +185,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
               {detail.run.findingCount.toLocaleString()}
             </Chip>{/if}
         </Tabs.Trigger>
-        {#if detail.mappingRevision && detail.request}
+        {#if detail.mappingRevision && detail.route}
           <Tabs.Trigger value="rules">Rules</Tabs.Trigger>
         {/if}
       </Tabs.List>
@@ -257,7 +264,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
           {onedit}
         />
       </Tabs.Content>
-      {#if detail.mappingRevision && detail.request}
+      {#if detail.mappingRevision && detail.route}
         <Tabs.Content
           flush
           value="rules"
@@ -270,13 +277,13 @@ function review(decision: Api.ReviewDecision, write?: string) {
             </p>
           {/if}
           <div class="space-y-2 text-label text-text-secondary">
-            {#each detail.request.memberships ?? [] as route (JSON.stringify( [route.destination, route.destinationList] ))}
+            {#each detail.route.memberships ?? [] as route (JSON.stringify([route.destination, route.destinationList]))}
               <p>{route.sourceList} &rarr; {route.destinationList} &middot; {route.mirror ? "Mirror" : "Additions"}</p>
             {/each}
-            {#each detail.request.selections ?? [] as selected (selected.data)}
+            {#each detail.route.channels ?? [] as selected (selected.channel)}
               <p>
-                {sentenceLabel(selected.data)}: {strategies[selected.resolver].label}{selected.data === "progress"
-                  ? " \u00b7 " + sentenceLabel(detail.request.progressCounting ?? "contiguous")
+                {sentenceLabel(selected.channel)}: {strategies[selected.resolver].label}{selected.channel === "progress"
+                  ? " \u00b7 " + sentenceLabel(detail.route.progressCounting ?? "contiguous")
                   : ""}
               </p>
             {/each}
@@ -293,7 +300,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
         <Button
           size="sm"
           disabled={busy}
-          onclick={() => perform((signal) => Api.run(detail.run.id, { signal }))}
+          onclick={() => perform((signal) => getRun(detail.run.id, { signal }))}
         >
           Retry
         </Button>
@@ -327,8 +334,8 @@ function review(decision: Api.ReviewDecision, write?: string) {
         disabled={busy}
         onclick={() =>
           void perform(async (signal) => {
-            await Api.cancel(detail.run.id, { signal });
-            return Api.run(detail.run.id, { signal });
+            await cancelRun(detail.run.id, { signal });
+            return getRun(detail.run.id, { signal });
           })}
       >
         Cancel run

@@ -1,5 +1,5 @@
 import { utf8Hex } from "#/lib/api/scalars.ts";
-import { adapterField, inspection, savedConfiguration } from "#tests/e2e/connections/fixtures.ts";
+import { configurationField, inspection, savedConfiguration } from "#tests/e2e/connections/fixtures.ts";
 import { apiError, mockApi, reply } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
 import { connection, discovery, library, openConnection, scan } from "#tests/support/connections.ts";
@@ -11,7 +11,7 @@ test("a field with fixed options is locked unless there is a choice", async ({ p
     ["9", "Shared member"],
   ].map(([value, displayName]) => ({ displayName, value: { kind: "integer" as const, value } }));
   const field = (key: string, name: string, count: number) =>
-    adapterField(key, name, {
+    configurationField(key, name, {
       valueKind: "integer",
       required: false,
       optionsOnly: true,
@@ -21,15 +21,15 @@ test("a field with fixed options is locked unless there is a choice", async ({ p
     });
   let saved: unknown;
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [] })],
-    "GET /connections/*/inspection": inspection({
+    "GET /connections": [connection({ libraries: [] })],
+    "GET /connections/*/inspect": inspection({
       fields: [field("before", "User before sign-in", 0), field("only", "Only user", 1), field("any", "Any user", 3)],
     }),
     "PUT /connections/*/configuration": ({ body }) => {
       saved = body.settings;
       return connection();
     },
-    "POST /connections/*/discovery": discovery(),
+    "POST /connections/*/discoveries": discovery(),
   });
   await openConnection(page);
   const user = (name: string) => page.getByRole("combobox", { name, exact: true });
@@ -49,25 +49,27 @@ test("saving keeps newer edits, protects stored secrets and lets the library sca
   let ready = true;
   let scans = 0;
   await mockApi(page, {
-    "GET /connections": () => [connection({ status: ready ? "ready" : "pending", sources: ready ? [library()] : [] })],
-    "GET /connections/*/inspection": savedConfiguration("v2"),
+    "GET /connections": () => [
+      connection({ status: ready ? "ready" : "pending", libraries: ready ? [library()] : [] }),
+    ],
+    "GET /connections/*/inspect": savedConfiguration("v2"),
     "PUT /connections/*/configuration": async ({ body }) => {
       saves.push(body);
       ready = false;
       await saving.promise;
       return connection({ status: "pending" });
     },
-    "POST /connections/*/discovery": () => {
+    "POST /connections/*/discoveries": () => {
       ready = true;
       return discovery();
     },
-    "GET /connections/*/sources": [library()],
-    "PUT /connections/*/sources": ({ body }) => {
+    "GET /connections/*/libraries": [library()],
+    "PUT /connections/*/libraries": ({ body }) => {
       if (!ready) return apiError(409, "task_resource_unavailable", "Connection is not ready");
       if (body.scan) scans += 1;
       return [library()];
     },
-    "GET /sources/*/scans/latest": scan(),
+    "GET /libraries/*/scans/latest": scan(),
   });
   await openConnection(page, "Settings and account");
   const revision = page.getByLabel("Catalog revision");
@@ -108,7 +110,7 @@ test("a connection is scanned on a timer and followed in between", async ({ page
   let saved: unknown;
   await mockApi(page, {
     "GET /connections": [connection()],
-    "GET /sources/*/profile": { follow: "asks for new plays every 45 seconds", callbacks: false },
+    "GET /libraries/*/profile": { follow: "asks for new plays every 45 seconds", callbacks: false },
     "PUT /connections/*/checks": ({ body }) => {
       if (body.timer === "0 0 30 2 *") {
         const fieldProblems = [{ path: "timer", code: "invalid_cron", message: "No matching date." }];
@@ -160,9 +162,9 @@ test("a connection is scanned on a timer and followed in between", async ({ page
 
 test("a service that can't be followed only offers the timer", async ({ page }) => {
   await mockApi(page, {
-    "GET /connections": [connection({ sources: [library(), library({ id: "other" })] })],
-    "GET /sources/other/profile": { follow: null, callbacks: false },
-    "GET /sources/*/profile": apiError(503, "provider_unavailable", "Offline"),
+    "GET /connections": [connection({ libraries: [library(), library({ id: "other" })] })],
+    "GET /libraries/other/profile": { follow: null, callbacks: false },
+    "GET /libraries/*/profile": apiError(503, "provider_unavailable", "Offline"),
   });
   await openConnection(page, "Settings and account");
   const form = page.getByRole("form", { name: "Check for changes" });
@@ -177,7 +179,7 @@ test("connection settings show the callback URL of a library that supports callb
   await mockApi(page, {
     "GET /connections": [connection()],
     "GET /connections/*/callback-endpoint": { path },
-    "GET /sources/*/profile": { callbacks: true },
+    "GET /libraries/*/profile": { callbacks: true },
   });
   await openConnection(page, "Settings and account");
   await expect(page.getByRole("textbox", { name: "Provider callback URL" })).toHaveValue(
