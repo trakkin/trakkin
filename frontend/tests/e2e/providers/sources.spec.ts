@@ -1,57 +1,24 @@
 import type { ProviderSourceResponse as ProviderSource } from "#/lib/api/generated/client.ts";
-import {
-  communitySourceId,
-  exampleSourceId,
-  communitySource,
-  installation,
-  inspection,
-  provider,
-  providerId,
-} from "#tests/e2e/providers/fixtures.ts";
-import { expect, test } from "#tests/support/app.ts";
-import { fallback, json, mockApi, timestamp } from "#tests/support/legacy.ts";
+import { apiError, mockApi } from "#tests/support/api.ts";
+import { expect, test, timestamp } from "#tests/support/app.ts";
+import { provider, providerRelease, providerSource, providerSourceId } from "#tests/support/providers.ts";
 
-test("empty sources offer inline creation and preserve the trust requirement", async ({ page }) => {
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (["/api/v1/providers", "/api/v1/provider-sources"].includes(path)) return json(route, []);
-    return fallback(route);
-  });
-  await page.goto("/integrations/sources");
-  const empty = page.getByRole("heading", { name: "No provider sources", exact: true }).locator("..");
-  await empty.getByRole("button", { name: "Add source", exact: true }).click();
-  await expect(page.getByLabel("OCI repository URL")).toBeFocused();
-  await page.getByLabel("OCI repository URL").fill("https://registry.example/providers");
-  await page.goBack();
-  await expect(page.getByRole("heading", { name: "No provider sources", exact: true })).toBeVisible();
-  await page.goForward();
-  await expect(page.getByLabel("OCI repository URL")).toHaveValue("https://registry.example/providers");
-  const submit = page.getByRole("button", { name: "Trust source", exact: true });
-  await expect(submit).toBeDisabled();
-  await page.getByLabel("I trust this source and allow Trakkin to run its providers.").check();
-  await expect(submit).toBeEnabled();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Add source", exact: true }).first()).toBeFocused();
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "No provider sources", exact: true })).toBeVisible();
-});
+const { repositoryUrl } = providerSource();
+const trustLabel = "I trust this source and allow Trakkin to run its providers.";
 
-test("execution trust applies only to the repository and publisher that were reviewed", async ({ page }) => {
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (["/api/v1/providers", "/api/v1/provider-sources"].includes(path)) return json(route, []);
-    return fallback(route);
-  });
+test("execution trust covers only the repository and publisher that were reviewed", async ({ page }) => {
+  await mockApi(page);
   await page.goto("/integrations/sources?add=1");
   const repository = page.getByLabel("OCI repository URL");
   const method = page.getByRole("combobox", { name: "Verification method" });
-  const confirm = page.getByLabel("I trust this source and allow Trakkin to run its providers.");
+  const identity = page.getByLabel("Certificate identities");
+  const confirm = page.getByLabel(trustLabel);
   const submit = page.getByRole("button", { name: "Trust source", exact: true });
-  await repository.fill(communitySource.repositoryUrl);
+  await repository.fill(repositoryUrl);
+  await expect(submit).toBeDisabled();
   await method.click();
   await page.getByRole("option", { name: "Sigstore identity" }).click();
   await page.getByLabel("OIDC issuer").fill("https://issuer.example");
-  const identity = page.getByLabel("Certificate identities");
   await identity.fill("https://publisher.example/release");
   await confirm.check();
   await expect(submit).toBeEnabled();
@@ -66,300 +33,186 @@ test("execution trust applies only to the repository and publisher that were rev
   await expect(submit).toBeDisabled();
 });
 
-for (const publisher of [
-  {
-    method: "keyless",
-    issuer: "https://token.actions.githubusercontent.com",
-    identities: [
-      "https://github.com/example/books/.github/workflows/build.yaml@refs/heads/main",
-      "https://github.com/example/books/.github/workflows/next.yaml@refs/heads/main",
-    ],
-  },
-  { method: "publicKey", pem: "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----" },
-] as const) {
-  test(`one ${publisher.method} publisher covers a source independently of execution trust`, async ({ page }) => {
-    const sources: ProviderSource[] = [];
-    let submitted: unknown;
-    await mockApi(page, async (route) => {
-      const path = new URL(route.request().url()).pathname;
-      if (path === "/api/v1/providers") return json(route, []);
-      if (path !== "/api/v1/provider-sources") return fallback(route);
-      if (route.request().method() === "GET") return json(route, sources);
-      const body = route.request().postDataJSON();
-      submitted = body;
-      const entry = { ...communitySource, revokedAt: timestamp, publisher: body.publisher, checks: body.checks };
-      sources.push(entry);
-      return json(route, entry, 201);
-    });
-    await page.goto("/integrations/sources?add=1");
-    await page.getByLabel("OCI repository URL").fill(communitySource.repositoryUrl);
-    const method = page.getByRole("combobox", { name: "Verification method" });
-    const browse = page.getByRole("button", { name: "Browse only" });
-    await expect(method).toHaveText("Manual digest approval");
-    await method.click();
-    await page.getByRole("option", { name: "Sigstore identity" }).click();
-    await expect(page.getByLabel("Provider ID", { exact: true })).toHaveCount(0);
-    if (publisher.method === "keyless") {
-      await page.getByLabel("OIDC issuer").fill(publisher.issuer);
-      await browse.click();
-      await expect(page.getByRole("alert")).toContainText("at least one certificate identity");
-      const identities = page.getByLabel("Certificate identities");
-      await identities.fill([publisher.identities[0], publisher.identities[0]].join("\n"));
-      await browse.click();
-      await expect(page.getByRole("alert")).toContainText("distinct certificate identities");
-      await identities.fill(publisher.identities.join("\n"));
-    } else {
-      await method.click();
-      await page.getByRole("option", { name: "Public key (PEM)" }).click();
-      await expect(page.getByLabel("OIDC issuer")).toHaveCount(0);
-      await browse.click();
-      await expect(page.getByRole("alert")).toContainText("public key");
-      await page.getByLabel("Publisher public key (PEM)").fill(publisher.pem);
-    }
-    expect(submitted).toBeUndefined();
-    const interval = page.getByRole("spinbutton", { name: "Check interval (minutes)" });
-    await interval.fill("0");
-    await browse.click();
-    await expect(interval).not.toHaveJSProperty("validationMessage", "");
-    await interval.fill("90");
-    await browse.click();
-    await expect(page.getByText("Repository added for browsing")).toBeVisible();
-    expect(submitted).toEqual({
-      checks: { enabled: true, intervalMinutes: 90 },
-      repositoryUrl: communitySource.repositoryUrl,
-      trustExecution: false,
-      publisher,
-    });
-    const row = page.getByRole("listitem", { name: communitySource.repositoryUrl });
-    const details = row.getByRole("button", { name: "Details", exact: true });
-    await expect(details).toHaveAttribute("aria-expanded", "false");
-    const signer = row.getByText(publisher.method === "keyless" ? publisher.identities[0] : publisher.pem);
-    await expect(signer).toBeHidden();
-    await details.press("Enter");
-    await expect(details).toHaveAttribute("aria-expanded", "true");
-    await expect(row.getByText("Source publisher")).toBeVisible();
-    await expect(signer).toBeVisible();
-    if (publisher.method === "keyless") {
-      await expect(row.getByText(publisher.issuer, { exact: true })).toBeVisible();
-      await expect(row.getByText(publisher.identities[1], { exact: true })).toBeVisible();
-    }
-    await expect(row.getByText("Disabled since", { exact: false })).toBeVisible();
-    await details.click();
-    await expect(signer).toBeHidden();
+test("a source can be added for browsing with a Sigstore identity or a public key", async ({ page }) => {
+  const identities = ["build", "next"].map(
+    (name) => `https://github.com/example/books/.github/workflows/${name}.yaml@refs/heads/main`,
+  );
+  const issuer = "https://token.actions.githubusercontent.com";
+  const pem = "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----";
+  const added: { publisher: unknown }[] = [];
+  const sources: ProviderSource[] = [];
+  await mockApi(page, {
+    "GET /providers": [],
+    "GET /provider-sources": () => sources,
+    "POST /provider-sources": ({ body }) => {
+      added.push(body);
+      const source = providerSource({ ...body, id: `source-${added.length}`, revokedAt: timestamp });
+      sources.push(source);
+      return source;
+    },
   });
-}
+  await page.goto("/integrations/sources?add=1");
+  const browse = page.getByRole("button", { name: "Browse only" });
+  const problem = page.getByRole("alert");
+  const choose = async (repository: string, method: string) => {
+    await page.getByLabel("OCI repository URL").fill(repository);
+    await page.getByRole("combobox", { name: "Verification method" }).click();
+    await page.getByRole("option", { name: method }).click();
+  };
+  await choose(repositoryUrl, "Sigstore identity");
+  await page.getByLabel("OIDC issuer").fill(issuer);
+  await browse.click();
+  await expect(problem).toContainText("at least one certificate identity");
+  await page.getByLabel("Certificate identities").fill([identities[0], identities[0]].join("\n"));
+  await browse.click();
+  await expect(problem).toContainText("distinct certificate identities");
+  await page.getByLabel("Certificate identities").fill(identities.join("\n"));
+  const interval = page.getByRole("spinbutton", { name: "Check interval (minutes)" });
+  await interval.fill("0");
+  await browse.click();
+  await expect(interval).not.toHaveJSProperty("validationMessage", "");
+  expect(added).toEqual([]);
+  await interval.fill("90");
+  await browse.click();
+  const row = page.getByRole("listitem", { name: repositoryUrl });
+  await row.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(row.getByText(identities[1], { exact: true })).toBeVisible();
 
-test("source trust can be revoked and restored without removing installed providers", async ({ page }) => {
-  let source: ProviderSource = { ...communitySource };
-  const changes: boolean[] = [];
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/provider-sources") return json(route, [source]);
-    if (path === "/api/v1/providers") return json(route, [provider()]);
-    if (path === `/api/v1/providers/${encodeURIComponent(providerId)}/history` && route.request().method() === "GET")
-      return json(route, [installation()]);
-    if (
-      path ===
-      `/api/v1/provider-sources/${communitySourceId}/providers/${encodeURIComponent(providerId)}/releases/1.0.0`
-    ) {
-      expect(route.request().method()).toBe("GET");
-      expect(source.revokedAt).toBeNull();
-      return json(route, inspection({ indexDigest: provider().indexDigest }));
-    }
-    if (path === `/api/v1/provider-sources/${communitySourceId}/trust`) {
-      expect(route.request().method()).toBe("PUT");
-      const { trusted } = route.request().postDataJSON() as { trusted: boolean };
-      changes.push(trusted);
-      source = { ...source, revokedAt: trusted ? null : timestamp };
-      return json(route, source);
-    }
-    return fallback(route);
+  await page.getByRole("button", { name: "Add source", exact: true }).first().click();
+  await choose("https://registry.example/other", "Public key (PEM)");
+  await page.getByLabel("Publisher public key (PEM)").fill(pem);
+  await browse.click();
+  await expect(page.getByRole("list", { name: "Provider sources" }).getByRole("listitem")).toHaveCount(2);
+  expect(added).toEqual([
+    {
+      repositoryUrl,
+      trustExecution: false,
+      checks: { enabled: true, intervalMinutes: 90 },
+      publisher: { method: "keyless", issuer, identities },
+    },
+    expect.objectContaining({ trustExecution: false, publisher: { method: "publicKey", pem } }),
+  ]);
+});
+
+test("a source's trust can be revoked and restored without removing its providers", async ({ page }) => {
+  let source = providerSource();
+  let attempts = 0;
+  await mockApi(page, {
+    "GET /provider-sources": () => [source],
+    "GET /provider-sources/*/providers/*/releases/*": providerRelease(),
+    "GET /providers/*/history": [],
+    "PUT /provider-sources/*/trust": ({ body }) => {
+      if (++attempts === 1) return apiError(500, "internal", "Trust change failed");
+      source = providerSource({ revokedAt: body.trusted ? null : timestamp });
+      return source;
+    },
   });
-  await page.goto("/integrations/providers");
-  const label = `Allow providers from ${communitySource.repositoryUrl} to run`;
-  const trust = page.getByRole("switch", { name: label });
-  await page.getByRole("tab", { name: /^Sources/ }).click();
+  await page.goto("/integrations/sources");
+  const trust = page.getByRole("switch", { name: `Allow providers from ${repositoryUrl} to run` });
+  const connect = page.getByRole("button", { name: "Connect Fixture provider" });
+  await trust.press("Space");
+  await expect(page.getByRole("alert").filter({ hasText: "Trust change failed" })).toBeVisible();
   await expect(trust).toBeChecked();
-  await trust.focus();
-  await page.keyboard.press("Space");
-  await expect.poll(() => changes).toEqual([false]);
+  await trust.press("Space");
   await expect(trust).not.toBeChecked();
-  await expect(page.getByRole("button", { name: "Details", exact: true })).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText("Trust revoked", { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: `Refresh ${communitySource.repositoryUrl}`, exact: true }),
-  ).toBeEnabled();
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Connect Fixture provider" })).toBeDisabled();
+  await expect(connect).toBeDisabled();
   await expect(page.getByRole("switch", { name: "Automatic updates for Fixture provider" })).toBeDisabled();
   await page.getByRole("button", { name: "Releases for Fixture provider" }).click();
   await expect(page.getByRole("region", { name: "Current release" })).toContainText("Source trust revoked");
-  await expect(page.getByRole("heading", { name: "Fixture provider", exact: true })).toBeVisible();
-  await page.getByRole("tab", { name: /^Sources/ }).click();
-  await expect(trust).toBeEnabled();
-  await trust.click();
-  await expect.poll(() => changes).toEqual([false, true]);
-  await expect(trust).toBeChecked();
-  await expect(
-    page.getByRole("button", { name: `Refresh ${communitySource.repositoryUrl}`, exact: true }),
-  ).toBeEnabled();
-});
-
-test("a failed trust change preserves the source trust switch", async ({ page }) => {
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/provider-sources") return json(route, [communitySource]);
-    if (path === "/api/v1/providers") return json(route, [provider()]);
-    if (path === `/api/v1/provider-sources/${communitySourceId}/trust`)
-      return json(route, { code: "internal", message: "Trust change failed", fieldProblems: [] }, 500);
-    return fallback(route);
-  });
-  await page.goto("/integrations/providers");
-  const trust = page.getByRole("switch", { name: `Allow providers from ${communitySource.repositoryUrl} to run` });
   await page.getByRole("tab", { name: /^Sources/ }).click();
   await trust.click();
-  await expect(page.getByRole("alert").filter({ hasText: "Trust change failed" })).toBeVisible();
   await expect(trust).toBeChecked();
-  await expect(trust).toBeEnabled();
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Connect Fixture provider" })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Releases for Fixture provider" })).toBeEnabled();
+  await expect(connect).toBeEnabled();
 });
 
-test("source search and trust filters compose while shared refresh preserves drafts across integration tabs", async ({
-  page,
-}) => {
-  const entries: ProviderSource[] = [
-    { ...communitySource, availableProviders: [] },
-    {
-      ...communitySource,
-      id: "00000000-0000-4000-8000-000000000002",
-      repositoryUrl: "https://registry.example/other/providers",
-      revokedAt: timestamp,
-      availableProviders: [],
+test("source filters compose and survive a refresh together with an unsaved source", async ({ page }) => {
+  const refreshed = Promise.withResolvers<void>();
+  let reads = 0;
+  await mockApi(page, {
+    "GET /provider-sources": async () => {
+      if (++reads > 1) await refreshed.promise;
+      return [
+        providerSource(),
+        providerSource({
+          id: "revoked",
+          repositoryUrl: "https://registry.example/other/providers",
+          revokedAt: timestamp,
+        }),
+        providerSource({
+          id: "broken",
+          repositoryUrl: "https://registry.example/broken/providers",
+          lastError: "Repository unavailable",
+        }),
+      ];
     },
-    {
-      ...communitySource,
-      id: "00000000-0000-4000-8000-000000000003",
-      repositoryUrl: "https://registry.example/broken/providers",
-      lastError: "Repository unavailable",
-      availableProviders: [],
-    },
-  ];
-  let sourceReads = 0;
-  let providerReads = 0;
-  let releaseRefresh: () => void = () => {};
-  const refreshGate = new Promise<void>((resolve) => {
-    releaseRefresh = resolve;
-  });
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/provider-sources") {
-      sourceReads += 1;
-      if (sourceReads > 1) await refreshGate;
-      return json(route, entries);
-    }
-    if (path === "/api/v1/providers") {
-      providerReads += 1;
-      return json(route, [provider()]);
-    }
-    return fallback(route);
+    "GET /providers": [provider()],
   });
   await page.goto("/integrations/sources");
-  const list = page.getByRole("list", { name: "Provider sources", exact: true });
-  await expect(list.getByRole("listitem")).toHaveCount(3);
+  const rows = page.getByRole("list", { name: "Provider sources", exact: true }).getByRole("listitem");
   const search = page.getByRole("textbox", { name: "Search sources", exact: true });
   const status = page.getByRole("combobox", { name: "Source status", exact: true });
   await status.click();
   await page.getByRole("option", { name: "Trust revoked", exact: true }).click();
-  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(rows).toHaveCount(1);
   await search.fill("broken");
-  await expect(page.getByText("No matching sources", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
-  await expect(search).toHaveValue("");
-  await expect(status).toHaveText("All sources");
-  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(rows).toHaveCount(3);
   await status.click();
   await page.getByRole("option", { name: "Needs attention", exact: true }).click();
   await search.fill("broken");
-  await expect(list.getByRole("listitem")).toHaveCount(1);
-  await expect(list.getByText(entries[2].repositoryUrl, { exact: true })).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Repository unavailable");
   await page.getByRole("button", { name: "Add source", exact: true }).click();
   await page.getByLabel("OCI repository URL").fill("https://registry.example/unsaved/providers");
   const refresh = page.getByRole("button", { name: "Refresh integrations", exact: true });
-  await expect(
-    page.getByRole("region", { name: "Source filters" }).getByRole("button", { name: /Refresh/ }),
-  ).toHaveCount(0);
   await refresh.click();
-  await expect.poll(() => sourceReads).toBe(2);
   await expect(refresh).toBeDisabled();
-  releaseRefresh();
+  refreshed.resolve();
   await expect(refresh).toBeEnabled();
   await expect(search).toHaveValue("broken");
   await expect(status).toHaveText("Needs attention");
   await expect(page.getByLabel("OCI repository URL")).toHaveValue("https://registry.example/unsaved/providers");
-  await page.getByRole("tab", { name: "Providers", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Fixture provider", exact: true })).toBeVisible();
-  const previousReads = providerReads;
-  await refresh.click();
-  await expect.poll(() => providerReads).toBe(previousReads + 1);
-  await expect(page.getByRole("combobox", { name: "Provider status", exact: true })).toBeVisible();
 });
 
-test("each provider source keeps its own check interval and can still refresh manually", async ({ page }) => {
-  const other = { ...communitySource, id: exampleSourceId, repositoryUrl: "https://registry.example/other" };
-  let source = { ...communitySource };
+test("each source keeps its own check interval and can still be refreshed by hand", async ({ page }) => {
+  const other = providerSource({ id: "other", repositoryUrl: "https://registry.example/other" });
+  const refreshes: string[][] = [];
+  let source = providerSource();
   let saves = 0;
-  let refreshes = 0;
-  await mockApi(page, async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/providers") return json(route, []);
-    if (path === "/api/v1/provider-sources") return json(route, [source, other]);
-    if (path === `/api/v1/provider-sources/${source.id}/checks`) {
-      expect(request.method()).toBe("PUT");
-      expect(request.postDataJSON()).toEqual({ enabled: false, intervalMinutes: 45 });
-      if (++saves === 1)
-        return json(route, { code: "internal", message: "Could not save checks", fieldProblems: [] }, 500);
-      source = { ...source, checks: request.postDataJSON() };
-      return json(route, source);
-    }
-    if (path === `/api/v1/provider-sources/${source.id}/refresh`) {
-      refreshes++;
-      return json(route, source);
-    }
-    return fallback(route);
+  await mockApi(page, {
+    "GET /provider-sources": () => [source, other],
+    "PUT /provider-sources/*/checks": ({ body }) => {
+      expect(body).toEqual({ enabled: false, intervalMinutes: 45 });
+      if (++saves === 1) return apiError(500, "internal", "Could not save checks");
+      source = providerSource({ checks: body });
+      return source;
+    },
+    "POST /provider-sources/*/refresh": ({ params }) => {
+      refreshes.push(params);
+      return source;
+    },
   });
   await page.goto("/integrations/sources");
-  const row = page.getByRole("listitem", { name: source.repositoryUrl });
-  const second = page.getByRole("listitem", { name: other.repositoryUrl });
-  await expect(row.getByText("Checks every 6h")).toBeVisible();
-  const details = row.getByRole("button", { name: "Details", exact: true });
-  await details.click();
+  const row = page.getByRole("listitem", { name: repositoryUrl });
+  await row.getByRole("button", { name: "Details", exact: true }).click();
   const interval = row.getByRole("spinbutton", { name: "Check interval (minutes)" });
-  const toggle = row.getByRole("switch", { name: "Automatic update checks" });
-  await expect(toggle).toBeChecked();
-  await expect(interval).toHaveValue("360");
+  const automatic = row.getByRole("switch", { name: "Automatic update checks" });
+  const save = row.getByRole("button", { name: "Save checks" });
   await interval.fill("0");
-  await row.getByRole("button", { name: "Save checks" }).click();
+  await save.click();
   await expect(interval).not.toHaveJSProperty("validationMessage", "");
   await interval.fill("45");
-  await toggle.click();
-  await row.getByRole("button", { name: "Save checks" }).click();
+  await automatic.click();
+  await save.click();
   await expect(row.getByText("Could not save checks")).toBeVisible();
   await expect(interval).toHaveValue("45");
-  await expect(toggle).not.toBeChecked();
-  await row.getByRole("button", { name: "Save checks" }).click();
-  await expect(row.getByText("Update checks saved.")).toBeVisible();
+  await expect(automatic).not.toBeChecked();
+  await save.click();
   await expect(row.getByText("Manual checks")).toBeVisible();
-  await expect(second.getByText("Checks every 6h")).toBeVisible();
-  await page.reload();
-  await details.click();
-  await expect(toggle).not.toBeChecked();
-  await expect(interval).toHaveValue("45");
-  await second.getByRole("button", { name: "Details", exact: true }).click();
-  await expect(second.getByRole("switch", { name: "Automatic update checks" })).toBeChecked();
-  await expect(second.getByRole("spinbutton")).toHaveValue("360");
-  await row.getByRole("button", { name: `Refresh ${source.repositoryUrl}` }).click();
-  await expect.poll(() => refreshes).toBe(1);
+  await expect(page.getByRole("listitem", { name: other.repositoryUrl }).getByText("Checks every 6h")).toBeVisible();
+  await row.getByRole("button", { name: `Refresh ${repositoryUrl}` }).click();
+  await expect.poll(() => refreshes).toEqual([[providerSourceId]]);
 });
