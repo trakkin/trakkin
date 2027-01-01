@@ -7,7 +7,7 @@ use crate::{
 };
 
 #[test]
-fn patch_rebases_by_token_after_relocation_and_preserves_other_records() {
+fn patch_rebases_by_revision_after_relocation_and_preserves_other_records() {
     let repo = Repository::example();
     repo.write(SHARD, A);
     repo.commit();
@@ -47,8 +47,8 @@ fn patch_rebases_by_token_after_relocation_and_preserves_other_records() {
         change.after.as_ref().unwrap().meaning
     );
     assert_ne!(
-        change.before.as_ref().unwrap().token,
-        change.after.as_ref().unwrap().token
+        change.before.as_ref().unwrap().revision,
+        change.after.as_ref().unwrap().revision
     );
     repo.apply(plan.files);
     repo.commit();

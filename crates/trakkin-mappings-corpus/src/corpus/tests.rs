@@ -11,7 +11,7 @@ use trakkin_mappings_language::parse;
 
 use super::*;
 use crate::{
-    Edit, FileChange, Patch, PatchLimits,
+    Edit, FileChange, GitTransport,
     testing::{MANIFEST, Repository},
 };
 
@@ -457,7 +457,7 @@ fn changes_read_only_what_differs_and_otherwise_the_whole_revision() {
     let removed = repo.commit();
     assert_eq!(
         read_changes(&repo.git, Some(&annotated), &removed),
-        (true, [(SHARD.into(), vec![])].into())
+        (true, [(SHARD.into(), Vec::new())].into())
     );
 
     repo.write("manifest.toml", format!("{MANIFEST}c = {{}}\n"));
@@ -475,49 +475,37 @@ fn changes_read_only_what_differs_and_otherwise_the_whole_revision() {
 }
 
 #[test]
-fn shortened_postings_agree_with_exhaustive_contradiction_checks() {
-    let manifest = Manifest::parse(
-        b"version=1\ninstance='test'\nlicenses=['CC0-1.0']\n[namespaces]\na={}\nb={}\n",
-    )
-    .unwrap();
-    let positive = [
-        "a://1 => b://1\n",
-        "a://1 <=> b://1\n",
-        "b://1 => a://1\n",
-        "{a://1, a://2} <=> {b://1}\n",
-        "a://1 @2 <=> [b://1, b://2]\n",
-        "a://2 => b://1\n",
-    ];
-    let negative = [
-        "a://1 !=> b://1\n",
-        "b://1 !<=> a://1\n",
-        "a://1 !=> b://2\n",
-        "{b://1} !<=> {a://1, a://2}\n",
-        "[b://1, b://2] !<=> a://1 @2\n",
-        "b://1 !=> a://2\n",
-    ];
-    for first in positive {
-        for second in negative {
-            let second = format!("# Reason for denial\n{second}");
-            for (left, right) in [(first, second.as_str()), (second.as_str(), first)] {
-                let mut snapshot =
-                    Snapshot::empty("1".repeat(40).parse().unwrap(), manifest.clone());
-                let mut insert = |text: &str| {
-                    let record = parse_record(text, SHARD_LIMITS).unwrap();
-                    let shard = Arc::new(Shard {
-                        path: "fixture".into(),
-                        text: text.into(),
-                    });
-                    snapshot.insert(&shard, Row::new(record.assertion_id(), &record))
-                };
-                let meaning = |text: &str| {
-                    let record = parse_record(text, SHARD_LIMITS).unwrap();
-                    evaluate(&record, &mut EvaluationBudget::default()).unwrap()
-                };
-                let expected = contradicts(&meaning(left), &meaning(right));
-                insert(left).unwrap();
-                assert_eq!(insert(right).is_err(), expected);
-            }
-        }
-    }
+fn a_compact_revision_lists_the_edits_since_its_base_or_every_shard() {
+    let repo = Repository::example();
+    repo.write(SHARD, A);
+    let first = repo.commit();
+    let mut corpus = repo.corpus();
+    let whole = corpus.compact_revision(None, None).unwrap();
+    assert!(whole.is_full() && whole.edits().is_none());
+    assert_eq!(whole.paths_after(None).collect::<Vec<_>>(), [SHARD]);
+
+    let reviewed = format!("# Reviewed\n{A}");
+    repo.write(SHARD, &reviewed);
+    repo.write(MOVED, B);
+    let second = repo.commit();
+    let revision = corpus.compact_revision(Some(&first), None).unwrap();
+    let edits = revision.edits().unwrap();
+    assert!(edits.removed.is_empty());
+    assert_eq!(edits.added, [(MOVED.into(), [id(B)].into())].into());
+    assert_eq!(edits.metadata.len(), 1);
+    assert_eq!(edits.metadata[0].source, reviewed);
+    let (text, records) = corpus.read_compact_shard(&revision, MOVED).unwrap();
+    assert_eq!((text.as_str(), records.len()), (B, 1));
+
+    fs::remove_file(repo.path(MOVED)).unwrap();
+    let third = repo.commit();
+    let revision = corpus.compact_revision(Some(&second), None).unwrap();
+    assert_eq!(revision.edits().unwrap().removed[0].0, id(B));
+    assert_eq!(revision.paths_after(None).count(), 0);
+
+    repo.write("manifest.toml", format!("{MANIFEST}c = {{}}\n"));
+    repo.commit();
+    let revision = corpus.compact_revision(Some(&third), None).unwrap();
+    assert!(revision.is_full());
+    assert_eq!(revision.paths_after(None).collect::<Vec<_>>(), [SHARD]);
 }

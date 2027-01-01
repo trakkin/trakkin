@@ -1,11 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use trakkin_mappings_language::{Digest, Limits, Metadata, parse_with_limits};
+use trakkin_mappings_language::{Digest, Metadata, Record, parse_record};
 
-use crate::{Assertion, Error, Result, Snapshot, corpus::evaluate_record, layout::MAX_SHARD};
+use crate::{
+    Assertion, Error, Result, SHARD_LIMITS, Snapshot, corpus::evaluate_record,
+    layout::MAX_SHARD_BYTES,
+};
 
-const TARGET_SHARD: usize = 128 * 1024;
 const MAX_PATCH_BYTES: usize = 64 * 1024 * 1024;
+const MAX_RADIX_DIGITS: usize = 64;
+const TARGET_SHARD_BYTES: usize = 128 * 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct PatchLimits {
@@ -43,7 +47,7 @@ pub struct FileChange {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordVersion {
     pub path: String,
-    pub token: Digest,
+    pub revision: Digest,
     pub meaning: Digest,
 }
 
@@ -75,7 +79,7 @@ impl Patch {
         let version = |snapshot: &Snapshot, id| {
             snapshot.get(id).map(|current| RecordVersion {
                 path: current.path.clone(),
-                token: current.record.revision().clone(),
+                revision: current.record.revision().clone(),
                 meaning: current.evaluated().fingerprint(),
             })
         };
@@ -116,7 +120,7 @@ impl Patch {
         for edit in &self.edits {
             let (id, path, text) = match edit {
                 Edit::Add { text } => {
-                    let record = record(text)?;
+                    let record = patch_record(text)?;
                     let id = record.assertion_id();
                     if let Some(current) = base.get(&id) {
                         if current.record.canonical_statement() != record.canonical_statement() {
@@ -135,28 +139,7 @@ impl Patch {
                             "{id} already exists with different content"
                         )));
                     }
-                    let hex = id.hex();
-                    let prefix = base.manifest().layout().placement(&record);
-                    let path = match (0..=64).rev().find_map(|n| {
-                        let path = format!("{prefix}{}.trk", &hex[..n]);
-                        (base.shards.contains_key(&path) || shards.contains_key(&path))
-                            .then_some(path)
-                    }) {
-                        Some(path) => path,
-                        None => {
-                            let n = (0..=64)
-                                .find(|n| {
-                                    let subtree = format!("{prefix}{}", &hex[..*n]);
-                                    !base
-                                        .shards
-                                        .range(subtree.clone()..)
-                                        .next()
-                                        .is_some_and(|(path, _)| path.starts_with(&subtree))
-                                })
-                                .unwrap_or(64);
-                            format!("{prefix}{}.trk", &hex[..n])
-                        }
-                    };
+                    let path = target_path(base, &shards, &record, &id);
                     (id, path, Some(record.format()))
                 }
                 Edit::Remove { id, expected } => {
@@ -165,10 +148,10 @@ impl Patch {
                 }
                 Edit::Replace { id, expected, text } => {
                     let current = expected_record(base, id, expected)?;
-                    let record = record(text)?;
+                    let record = patch_record(text)?;
                     if record.assertion_id() != *id {
                         return Err(Error::Conflict(format!(
-                            "replacement changes proposition {id}; remove and add instead"
+                            "replacement changes the statement of {id}, remove it and add the new one"
                         )));
                     }
                     if current.record.canonical_statement() != record.canonical_statement() {
@@ -189,7 +172,7 @@ impl Patch {
                     .into_iter()
                     .flat_map(|shard| {
                         shard.records().map(|record| {
-                            let text = shard.text[record.span()].to_owned();
+                            let text = String::from(&shard.text[record.span()]);
                             (record.assertion_id(), text)
                         })
                     })
@@ -263,23 +246,36 @@ fn expected_record(base: &Snapshot, id: &Digest, expected: &Digest) -> Result<As
     Ok(current)
 }
 
-fn record(text: &str) -> Result<trakkin_mappings_language::Record> {
-    let parsed = parse_with_limits(
-        text,
-        Limits {
-            bytes: MAX_SHARD,
-            records: 1,
-            selections_per_record: 256,
-        },
+fn patch_record(text: &str) -> Result<Record> {
+    parse_record(text, SHARD_LIMITS).map_err(Error::in_file("patch"))
+}
+
+/// Picks the shard that already covers an assertion, or a new one that overlaps no other.
+fn target_path(
+    base: &Snapshot,
+    shards: &BTreeMap<String, BTreeMap<Digest, String>>,
+    record: &Record,
+    id: &Digest,
+) -> String {
+    let hex = id.hex();
+    let prefix = base.manifest().layout().placement(record);
+    let path = |digits: usize| format!("{prefix}{}.trk", &hex[..digits]);
+    let covers = |path: &String| base.shards.contains_key(path) || shards.contains_key(path);
+    if let Some(path) = (0..=MAX_RADIX_DIGITS).rev().map(path).find(covers) {
+        return path;
+    }
+    let is_free = |digits: &usize| {
+        let subtree = format!("{prefix}{}", &hex[..*digits]);
+        base.shards
+            .range(subtree.clone()..)
+            .next()
+            .is_none_or(|(path, _)| !path.starts_with(&subtree))
+    };
+    path(
+        (0..MAX_RADIX_DIGITS)
+            .find(is_free)
+            .unwrap_or(MAX_RADIX_DIGITS),
     )
-    .map_err(|diagnostic| Error::Language {
-        path: "patch".into(),
-        diagnostic,
-    })?;
-    parsed
-        .into_records()
-        .pop()
-        .ok_or_else(|| Error::Invalid("empty patch record".into()))
 }
 
 fn partition(
@@ -291,8 +287,8 @@ fn partition(
         return Ok(());
     }
     let bytes: usize = records.values().map(String::len).sum::<usize>() + records.len() - 1;
-    if bytes <= TARGET_SHARD || records.len() == 1 {
-        if bytes > MAX_SHARD {
+    if bytes <= TARGET_SHARD_BYTES || records.len() == 1 {
+        if bytes > MAX_SHARD_BYTES {
             return Err(Error::Limit("patch shard size"));
         }
         let count = records.len();
@@ -308,12 +304,12 @@ fn partition(
                 blob.push(b'\n');
             }
         }
-        output.insert(path.to_owned(), blob);
+        output.insert(path.into(), blob);
         return Ok(());
     }
     let prefix = path.strip_suffix(".trk").expect("shard");
     let depth = prefix.rsplit_once('/').expect("shard leaf").1.len() - 1;
-    if depth >= 64 {
+    if depth >= MAX_RADIX_DIGITS {
         return Err(Error::Limit("shard subdivision depth"));
     }
     let mut children = BTreeMap::<_, BTreeMap<_, _>>::new();

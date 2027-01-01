@@ -1,13 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use regex::{Regex, RegexBuilder};
-use serde::{Deserialize, Deserializer};
-use trakkin_mappings_language::{Identifier, Namespace, Selection, Selector};
+use serde::{Deserialize, Deserializer, de};
+use trakkin_mappings_language::{Identifier, Namespace, Selection, Selector, Value};
+use url::Url;
 
-use crate::{Error, Result};
+use crate::{
+    Error, Result,
+    layout::{MANIFEST_PATH, safe_component},
+};
 
-const MAX_PATTERN: usize = 1024;
-const MAX_COMPILED_PATTERN: usize = 1024 * 1024;
+const MAX_SHARDS_PATH_BYTES: usize = 256;
+const MAX_PATTERN_BYTES: usize = 1024;
+const MAX_COMPILED_PATTERN_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
 pub struct Manifest {
@@ -50,10 +55,6 @@ pub struct Pattern {
     regex: Regex,
 }
 
-fn default_shards() -> String {
-    "mappings".into()
-}
-
 impl Manifest {
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self> {
         let mut unknown = Vec::new();
@@ -68,7 +69,7 @@ impl Manifest {
     }
 
     pub(crate) fn parse_lenient(bytes: &[u8]) -> Result<Self> {
-        Self::read(bytes, |_| ())
+        Self::read(bytes, |_| {})
     }
 
     fn read(bytes: &[u8], mut unknown: impl FnMut(String)) -> Result<Self> {
@@ -105,9 +106,9 @@ impl Manifest {
             return Err("licenses must name at least one license".into());
         }
         if self.shards != "."
-            && (self.shards.len() > 256
-                || self.shards.split('/').next() == Some("manifest.toml")
-                || !self.shards.split('/').all(crate::layout::safe_component))
+            && (self.shards.len() > MAX_SHARDS_PATH_BYTES
+                || self.shards.split('/').next() == Some(MANIFEST_PATH)
+                || !self.shards.split('/').all(safe_component))
         {
             return Err(format!(
                 "shards must be \".\" or a relative folder, not {:?}",
@@ -194,7 +195,7 @@ impl ReferenceRule {
             let concrete = selector
                 .predicates
                 .values()
-                .all(|p| matches!(p.value, trakkin_mappings_language::Value::Scalar(_)));
+                .all(|p| matches!(p.value, Value::Scalar(_)));
             (!concrete || fields.len() == selector.predicates.len())
                 && selector
                     .predicates
@@ -206,15 +207,15 @@ impl ReferenceRule {
 
 impl Pattern {
     pub fn new(source: &str) -> Result<Self> {
-        if source.is_empty() || source.len() > MAX_PATTERN {
+        if source.is_empty() || source.len() > MAX_PATTERN_BYTES {
             return Err(Error::Invalid(format!(
-                "reference patterns must be 1 to {MAX_PATTERN} bytes"
+                "reference patterns must be 1 to {MAX_PATTERN_BYTES} bytes"
             )));
         }
         let compile = |pattern: &str| {
             RegexBuilder::new(pattern)
-                .size_limit(MAX_COMPILED_PATTERN)
-                .dfa_size_limit(MAX_COMPILED_PATTERN)
+                .size_limit(MAX_COMPILED_PATTERN_BYTES)
+                .dfa_size_limit(MAX_COMPILED_PATTERN_BYTES)
                 .build()
                 .map_err(|error| Error::Invalid(format!("reference pattern {source:?}: {error}")))
         };
@@ -242,6 +243,10 @@ impl PartialEq for Pattern {
 
 impl Eq for Pattern {}
 
+fn default_shards() -> String {
+    "mappings".into()
+}
+
 fn references<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Vec<ReferenceRule>, D::Error> {
@@ -249,7 +254,7 @@ fn references<'de, D: Deserializer<'de>>(
         .into_iter()
         .map(|(source, selectors)| {
             Ok(ReferenceRule {
-                pattern: Pattern::new(&source).map_err(serde::de::Error::custom)?,
+                pattern: Pattern::new(&source).map_err(de::Error::custom)?,
                 selectors,
             })
         })
@@ -264,7 +269,7 @@ fn valid_agreement_url(value: &str) -> bool {
         && !rest.starts_with('/')
         && !rest.contains(['\\', '<', '>'])
         && !rest.chars().any(|c| c.is_whitespace() || c.is_control())
-        && url::Url::parse(value).is_ok_and(|url| {
+        && Url::parse(value).is_ok_and(|url| {
             url.has_host() && url.username().is_empty() && url.password().is_none()
         })
 }
@@ -365,7 +370,7 @@ mod tests {
         ] {
             assert!(manifest(definition).is_err(), "{definition}");
         }
-        let pattern = "a".repeat(MAX_PATTERN + 1);
+        let pattern = "a".repeat(MAX_PATTERN_BYTES + 1);
         let definition = format!("a = {{ references = {{ '{pattern}' = {{}} }} }}");
         assert!(manifest(&definition).is_err());
     }

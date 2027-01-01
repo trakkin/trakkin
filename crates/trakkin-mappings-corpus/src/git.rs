@@ -1,23 +1,36 @@
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
-    fmt, fs,
-    io::{Read, Write},
+    env, fmt, fs,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
-    str::FromStr,
+    str::{self, FromStr},
+    thread,
     time::Duration,
 };
 
 use fs2::FileExt;
+use serde::Deserialize;
+use trakkin_mappings_language::Digest;
+use url::{Host, Url};
 use wait_timeout::ChildExt;
 
-use crate::{Error, Result, layout::check_path, location::short_branch};
+use crate::{
+    Error, FileChange, Result,
+    layout::{check_path, lower_hex},
+};
 
-const MAX_LIST: usize = 256 * 1024 * 1024;
-const MAX_DIFF: usize = 16 * 1024 * 1024;
+pub(crate) const BRANCH_PREFIX: &str = "refs/heads/";
+const MAX_BRANCH_BYTES: usize = 128;
+const MAX_DIFF_BYTES: usize = 16 * 1024 * 1024;
+const MAX_LIST_BYTES: usize = 256 * 1024 * 1024;
+/// Enough for the few words or object IDs that most commands print.
+const MAX_REPLY_BYTES: usize = 4096;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Commit(String);
 
@@ -29,7 +42,7 @@ pub enum GitTransport {
 
 #[derive(Clone, Debug)]
 pub struct RemoteBranch {
-    url: url::Url,
+    url: Url,
     branch_ref: String,
 }
 
@@ -61,6 +74,18 @@ impl fmt::Display for Commit {
     }
 }
 
+impl FromStr for Commit {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        if is_object_id(value) {
+            Ok(Self(value.into()))
+        } else {
+            Err(Error::Git("expected full object ID".into()))
+        }
+    }
+}
+
 impl TryFrom<String> for Commit {
     type Error = Error;
 
@@ -69,42 +94,29 @@ impl TryFrom<String> for Commit {
     }
 }
 
-impl FromStr for Commit {
-    type Err = Error;
-
-    fn from_str(value: &str) -> Result<Self> {
-        if valid_oid(value) {
-            Ok(Self(value.to_owned()))
-        } else {
-            Err(Error::Git("expected full object ID".into()))
-        }
-    }
-}
-
-fn valid_oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64)
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 impl RemoteBranch {
     pub fn new(url: &str, branch_ref: &str, transport: GitTransport) -> Result<Self> {
         check_branch(branch_ref)?;
-        if branch_ref.len() > "refs/heads/".len() + 128 {
-            return Err(Error::Git("remote branch name exceeds 128 bytes".into()));
+        if branch_ref.len() > BRANCH_PREFIX.len() + MAX_BRANCH_BYTES {
+            return Err(Error::Git(format!(
+                "remote branch name exceeds {MAX_BRANCH_BYTES} bytes"
+            )));
         }
         let invalid = || {
-            Error::Git("remote must be an explicit HTTPS URL or permitted loopback HTTP URL, without credentials, query or fragment".into())
+            Error::Git(
+                "remote must be an explicit HTTPS URL or permitted loopback HTTP URL, \
+                 without credentials, query or fragment"
+                    .into(),
+            )
         };
-        let remote = url::Url::parse(url).map_err(|_| invalid())?;
+        let remote = Url::parse(url).map_err(|_| invalid())?;
         let permitted = match remote.scheme() {
             "https" => url.starts_with("https://"),
             "http" if transport == GitTransport::HttpsOrLoopbackHttp => {
                 url.starts_with("http://")
                     && match remote.host() {
-                        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-                        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+                        Some(Host::Ipv6(ip)) => ip.is_loopback(),
                         _ => false,
                     }
             }
@@ -142,12 +154,8 @@ impl GitRepository {
         let repository = Self {
             path: fs::canonicalize(path)?,
         };
-        repository.run(&["rev-parse", "--git-dir"], 4096)?;
+        repository.run(&["rev-parse", "--git-dir"], MAX_REPLY_BYTES)?;
         Ok(repository)
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
     }
 
     pub fn cache(path: impl AsRef<Path>) -> Result<Self> {
@@ -159,7 +167,7 @@ impl GitRepository {
             fs::create_dir_all(parent)?;
         }
         match Self::init_cache(path) {
-            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(Error::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
                 Self::open(path)
             }
             result => result,
@@ -174,17 +182,13 @@ impl GitRepository {
         // Git 3.0 creates SHA-256 repositories by default, which cannot fetch from SHA-1 remotes.
         repository.run(
             &["init", "--bare", "--object-format=sha1", "--template="],
-            4096,
+            MAX_REPLY_BYTES,
         )?;
         Ok(repository)
     }
 
-    pub fn fetch(&self, remote: &str, branch_ref: &str) -> Result<Commit> {
-        self.fetch_branch(&RemoteBranch::new(
-            remote,
-            branch_ref,
-            GitTransport::HttpsOnly,
-        )?)
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn fetch_branch(&self, remote: &RemoteBranch) -> Result<Commit> {
@@ -196,7 +200,7 @@ impl GitRepository {
     }
 
     fn fetch_remote(&self, remote: &RemoteBranch, snapshot: bool) -> Result<Commit> {
-        if self.run(&["rev-parse", "--is-bare-repository"], 64)? != b"true\n" {
+        if self.run(&["rev-parse", "--is-bare-repository"], MAX_REPLY_BYTES)? != b"true\n" {
             return Err(Error::Git("fetch requires a dedicated bare cache".into()));
         }
         let lock = fs::OpenOptions::new()
@@ -207,10 +211,7 @@ impl GitRepository {
         FileExt::lock_exclusive(&lock)?;
         let destination = format!(
             "refs/trakkin/corpus/{}",
-            trakkin_mappings_language::Digest::of_bytes(
-                format!("{}\0{}", remote.url(), remote.branch_ref()).as_bytes()
-            )
-            .hex()
+            Digest::of_bytes(format!("{}\0{}", remote.url(), remote.branch_ref()).as_bytes()).hex()
         );
         let refspec = format!("+{}:{destination}", remote.branch_ref());
         let fetch = |shallow| {
@@ -225,7 +226,14 @@ impl GitRepository {
                 args.push("--depth=1");
             }
             args.extend(["--", remote.url(), &refspec]);
-            self.command_configured(&args, 4096, &[], remote.url.scheme(), None, FETCH_TIMEOUT)
+            self.command_configured(
+                &args,
+                MAX_REPLY_BYTES,
+                &[],
+                remote.url.scheme(),
+                None,
+                FETCH_TIMEOUT,
+            )
         };
         let (mut status, _) = fetch(snapshot)?;
         if snapshot && !status.success() {
@@ -234,7 +242,7 @@ impl GitRepository {
         }
         if !status.success() {
             return Err(Error::Fetch {
-                branch: short_branch(remote.branch_ref()).to_owned(),
+                branch: short_branch(remote.branch_ref()).into(),
                 status,
             });
         }
@@ -248,9 +256,12 @@ impl GitRepository {
 
     pub(crate) fn tree_id(&self, commit: &Commit) -> Result<String> {
         let object = format!("{commit}^{{tree}}");
-        let bytes = self.run(&["rev-parse", "--verify", "--end-of-options", &object], 256)?;
+        let bytes = self.run(
+            &["rev-parse", "--verify", "--end-of-options", &object],
+            MAX_REPLY_BYTES,
+        )?;
         let oid = utf8(&bytes)?.trim_end();
-        if !valid_oid(oid) {
+        if !is_object_id(oid) {
             return Err(Error::Git("expected a full tree object ID".into()));
         }
         Ok(oid.into())
@@ -258,7 +269,10 @@ impl GitRepository {
 
     fn resolve(&self, reference: &str) -> Result<Commit> {
         let object = format!("{reference}^{{commit}}");
-        let bytes = self.run(&["rev-parse", "--verify", "--end-of-options", &object], 256)?;
+        let bytes = self.run(
+            &["rev-parse", "--verify", "--end-of-options", &object],
+            MAX_REPLY_BYTES,
+        )?;
         utf8(&bytes)?.trim_end().parse()
     }
 
@@ -273,9 +287,12 @@ impl GitRepository {
         let reference = format!("refs/trakkin/rebuild/{}", target.as_str());
         if retain {
             self.verify_commit(target)?;
-            self.run(&["update-ref", &reference, target.as_str()], 1024)?;
+            self.run(
+                &["update-ref", &reference, target.as_str()],
+                MAX_REPLY_BYTES,
+            )?;
         } else {
-            self.run(&["update-ref", "-d", &reference], 1024)?;
+            self.run(&["update-ref", "-d", &reference], MAX_REPLY_BYTES)?;
         }
         Ok(())
     }
@@ -313,7 +330,7 @@ impl GitRepository {
             "--",
         ];
         args.extend(paths.iter().map(String::as_str));
-        let bytes = self.run(&args, MAX_LIST)?;
+        let bytes = self.run(&args, MAX_LIST_BYTES)?;
         nul(&bytes)
             .map(|item| {
                 let (info, path) = utf8(item)?
@@ -324,16 +341,16 @@ impl GitRepository {
                 let [mode, "blob", oid, size] = fields.as_slice() else {
                     return Err(Error::Invalid(format!("nonregular Git entry: {path}")));
                 };
-                if !matches!(*mode, "100644" | "100755") || !valid_oid(oid) {
+                if !matches!(*mode, "100644" | "100755") || !is_object_id(oid) {
                     return Err(Error::Invalid(format!("nonregular Git entry: {path}")));
                 }
                 let size = size
                     .parse()
                     .map_err(|_| Error::Git("malformed blob size".into()))?;
                 Ok((
-                    path.to_owned(),
+                    path.into(),
                     Blob {
-                        oid: (*oid).to_owned(),
+                        oid: (*oid).into(),
                         size,
                     },
                 ))
@@ -356,13 +373,13 @@ impl GitRepository {
                 next.as_str(),
                 "--",
             ],
-            MAX_DIFF,
+            MAX_DIFF_BYTES,
         )?;
         nul(&bytes)
             .map(|path| {
                 let path = utf8(path)?;
                 check_path(path)?;
-                Ok(path.to_owned())
+                Ok(path.into())
             })
             .collect()
     }
@@ -401,7 +418,7 @@ impl GitRepository {
         &self,
         branch: &str,
         base: &Commit,
-        files: &[crate::FileChange],
+        files: &[FileChange],
         message: &str,
     ) -> Result<Option<Commit>> {
         check_branch(branch)?;
@@ -416,7 +433,7 @@ impl GitRepository {
         let index = directory.path().join("index");
         let run =
             |args: &[&str], cap, input: &[u8]| self.run_with_index(args, cap, input, Some(&index));
-        run(&["read-tree", base.as_str()], 2048, &[])?;
+        run(&["read-tree", base.as_str()], MAX_REPLY_BYTES, &[])?;
         let mut paths = Vec::new();
         for (i, file) in files.iter().enumerate() {
             check_path(&file.path)?;
@@ -450,7 +467,7 @@ impl GitRepository {
             if file.content.is_some() {
                 let oid = hashes
                     .next()
-                    .filter(|oid| valid_oid(oid))
+                    .filter(|oid| is_object_id(oid))
                     .ok_or_else(|| Error::Git("missing written blob".into()))?;
                 write!(entries, "100644 {oid}\t{}\0", file.path)?;
             } else {
@@ -460,12 +477,16 @@ impl GitRepository {
         if hashes.next().is_some() {
             return Err(Error::Git("unexpected written blob".into()));
         }
-        run(&["update-index", "-z", "--index-info"], 2048, &entries)?;
-        let tree = run(&["write-tree"], 2048, &[])?;
+        run(
+            &["update-index", "-z", "--index-info"],
+            MAX_REPLY_BYTES,
+            &entries,
+        )?;
+        let tree = run(&["write-tree"], MAX_REPLY_BYTES, &[])?;
         let tree = utf8(&tree)?.trim_end();
         let commit = run(
             &identity.args(&["commit-tree", tree, "-p", base.as_str(), "-F", "-"]),
-            2048,
+            MAX_REPLY_BYTES,
             message.as_bytes(),
         )?;
         let commit: Commit = utf8(&commit)?.trim_end().parse()?;
@@ -481,12 +502,12 @@ impl GitRepository {
             let checkout = Self { path: worktree };
             let (status, _) = checkout.command(
                 &identity.args(&["merge", "--ff-only", "--quiet", commit.as_str()]),
-                4096,
+                MAX_REPLY_BYTES,
                 &[],
             )?;
             if !status.success() {
                 return Err(Error::Conflict(format!(
-                    "could not fast-forward {}; commit or stash local changes to assertions first",
+                    "could not fast-forward {}, commit or stash local changes to assertions first",
                     checkout.path.display()
                 )));
             }
@@ -500,7 +521,7 @@ impl GitRepository {
                 commit.as_str(),
                 base.as_str(),
             ],
-            1024,
+            MAX_REPLY_BYTES,
             &[],
         )?;
         if !status.success() {
@@ -512,7 +533,7 @@ impl GitRepository {
     }
 
     fn worktree_of(&self, branch: &str) -> Result<Option<PathBuf>> {
-        let listing = self.run(&["worktree", "list", "--porcelain", "-z"], 1024 * 1024)?;
+        let listing = self.run(&["worktree", "list", "--porcelain", "-z"], MAX_LIST_BYTES)?;
         let checked_out = format!("branch {branch}");
         let mut current = None;
         for field in nul(&listing) {
@@ -587,11 +608,8 @@ impl GitRepository {
     ) -> Result<(ExitStatus, Vec<u8>)> {
         let mut command = Command::new("git");
         #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
-        for (key, _) in std::env::vars_os() {
+        command.process_group(0);
+        for (key, _) in env::vars_os() {
             let name = key.to_string_lossy();
             if name.starts_with("GIT_")
                 || (protocol == "http" && name.to_ascii_lowercase().ends_with("_proxy"))
@@ -633,11 +651,11 @@ impl GitRepository {
             .spawn()?;
         let pipe = child.stdout.take().expect("piped stdout");
         let mut stdin = child.stdin.take().expect("piped stdin");
-        std::thread::scope(|scope| {
+        thread::scope(|scope| {
             let reader = scope.spawn(move || {
                 let mut bytes = Vec::new();
                 pipe.take(cap as u64 + 1).read_to_end(&mut bytes)?;
-                Ok::<_, std::io::Error>(bytes)
+                Ok::<_, io::Error>(bytes)
             });
             let writer = scope.spawn(move || stdin.write_all(input));
             let status = child.wait_timeout(timeout);
@@ -674,20 +692,13 @@ impl Identity {
     }
 }
 
-fn subcommand<'a>(args: &[&'a str]) -> &'a str {
-    let mut args = args.iter();
-    while let Some(&arg) = args.next() {
-        if arg != "-c" {
-            return arg;
-        }
-        args.next();
-    }
-    "git"
+pub(crate) fn short_branch(branch_ref: &str) -> &str {
+    branch_ref.strip_prefix(BRANCH_PREFIX).unwrap_or(branch_ref)
 }
 
 pub(crate) fn check_branch(reference: &str) -> Result<()> {
     if reference
-        .strip_prefix("refs/heads/")
+        .strip_prefix(BRANCH_PREFIX)
         .is_none_or(str::is_empty)
         || reference.contains("..")
         || reference
@@ -704,8 +715,23 @@ pub(crate) fn check_branch(reference: &str) -> Result<()> {
     Ok(())
 }
 
+fn is_object_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && lower_hex(value)
+}
+
+fn subcommand<'a>(args: &[&'a str]) -> &'a str {
+    let mut args = args.iter();
+    while let Some(&arg) = args.next() {
+        if arg != "-c" {
+            return arg;
+        }
+        args.next();
+    }
+    "git"
+}
+
 fn utf8(bytes: &[u8]) -> Result<&str> {
-    std::str::from_utf8(bytes).map_err(|_| Error::Git("non-UTF-8 tree metadata".into()))
+    str::from_utf8(bytes).map_err(|_| Error::Git("non-UTF-8 tree metadata".into()))
 }
 
 fn nul(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {

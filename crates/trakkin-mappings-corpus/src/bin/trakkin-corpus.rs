@@ -1,10 +1,11 @@
 use std::{env, path::Path};
 
 use trakkin_mappings_corpus::{Corpus, GitRepository, SHARD_LIMITS};
+use trakkin_mappings_language::parse_record;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
-    let usage = "usage: trakkin-corpus <check|path> CHECKOUT BRANCH [CANDIDATE_COMMIT|ASSERTION]";
+    let usage = "Usage: trakkin-corpus <check|path> CHECKOUT BRANCH [CANDIDATE_COMMIT|ASSERTION]";
     let operation = args.next().ok_or(usage)?;
     let directory = args.next().ok_or(usage)?;
     let branch = args.next().ok_or(usage)?;
@@ -29,9 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         "path" => {
-            let record =
-                trakkin_mappings_language::parse_record(&value.ok_or(usage)?, SHARD_LIMITS)
-                    .map_err(|error| format!("{error}"))?;
+            let record = parse_record(&value.ok_or(usage)?, SHARD_LIMITS)?;
             println!("{}", base.manifest().shard_path(&record));
         }
         _ => return Err(usage.into()),

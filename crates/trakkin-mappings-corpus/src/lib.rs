@@ -8,8 +8,10 @@ mod patch;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use corpus::{Assertion, Candidate, Changes, Corpus, Evaluated, ShardChange, Snapshot};
-pub use corpus::{CompactEdits, CompactRevision, MetadataEdit, indexed_references};
+pub use corpus::{
+    Assertion, Candidate, Changes, CompactEdits, CompactRevision, Corpus, Evaluated, MetadataEdit,
+    ShardChange, Snapshot, indexed_references,
+};
 pub use error::{Error, Result};
 pub use git::{Commit, GitRepository, GitTransport, RemoteBranch};
 pub use layout::SHARD_LIMITS;

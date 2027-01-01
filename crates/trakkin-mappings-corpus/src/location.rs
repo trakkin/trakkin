@@ -1,10 +1,14 @@
 use std::{
+    env,
     ffi::OsString,
-    fmt,
+    fmt, fs,
     path::{Path, PathBuf},
 };
 
-use crate::{Corpus, Error, GitRepository, GitTransport, RemoteBranch, Result, git::check_branch};
+use crate::{
+    Corpus, Error, GitRepository, GitTransport, RemoteBranch, Result,
+    git::{BRANCH_PREFIX, check_branch, short_branch},
+};
 
 const CACHE_VARIABLE: &str = "TRAKKIN_MAPPINGS_CORPUS_CACHE";
 
@@ -24,9 +28,9 @@ impl Location {
         let repository = if is_url(repository) {
             RemoteBranch::new(repository, &branch_ref, GitTransport::HttpsOnly)?
                 .url()
-                .to_owned()
+                .into()
         } else {
-            std::fs::canonicalize(repository)?
+            fs::canonicalize(repository)?
                 .into_os_string()
                 .into_string()
                 .map_err(|_| Error::Git("local corpus paths must be UTF-8".into()))?
@@ -84,20 +88,8 @@ impl fmt::Display for Location {
     }
 }
 
-fn is_url(repository: &str) -> bool {
-    repository.contains("://")
-}
-
-fn branch_ref(branch: &str) -> String {
-    format!("refs/heads/{branch}")
-}
-
-pub(crate) fn short_branch(branch_ref: &str) -> &str {
-    branch_ref.strip_prefix("refs/heads/").unwrap_or(branch_ref)
-}
-
 pub fn cache_directory() -> Result<PathBuf> {
-    resolve_cache(|name| std::env::var_os(name))
+    resolve_cache(|name| env::var_os(name))
 }
 
 fn resolve_cache(var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
@@ -113,6 +105,14 @@ fn resolve_cache(var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
         .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
         .map(|base| base.join("trakkin-mappings").join("corpus"))
         .ok_or_else(|| Error::Config(format!("{CACHE_VARIABLE} is required when HOME is not set")))
+}
+
+fn is_url(repository: &str) -> bool {
+    repository.contains("://")
+}
+
+fn branch_ref(branch: &str) -> String {
+    format!("{BRANCH_PREFIX}{branch}")
 }
 
 #[cfg(test)]
@@ -158,7 +158,7 @@ mod tests {
         let local = Location::new(spelled.to_str().unwrap(), "main").unwrap();
         assert_eq!(
             Path::new(local.repository()),
-            std::fs::canonicalize(directory.path()).unwrap()
+            fs::canonicalize(directory.path()).unwrap()
         );
         assert!(!local.is_remote());
     }

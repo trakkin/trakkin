@@ -4,13 +4,15 @@ use trakkin_mappings_language::{Digest, Limits, Namespace, Record};
 
 use crate::{Error, Manifest, NamespaceDefinition, Result};
 
-pub(crate) const MAX_ANCILLARY: usize = 8 * 1024 * 1024;
-pub(crate) const MAX_SHARD: usize = 768 * 1024;
 pub const SHARD_LIMITS: Limits = Limits {
-    bytes: MAX_SHARD,
+    bytes: MAX_SHARD_BYTES,
     records: 16_384,
     selections_per_record: 256,
 };
+pub(crate) const MANIFEST_PATH: &str = "manifest.toml";
+pub(crate) const MAX_ANCILLARY_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_SHARD_BYTES: usize = 768 * 1024;
+const MAX_PATH_BYTES: usize = 1024;
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum PathKind {
@@ -23,21 +25,6 @@ pub(crate) enum PathKind {
 pub(crate) struct Layout<'m> {
     root: &'m str,
     namespaces: &'m BTreeMap<Namespace, NamespaceDefinition>,
-}
-
-pub(crate) fn check_path(path: &str) -> Result<()> {
-    if path.len() > 1024 || path.split('/').any(|part| !safe_component(part)) {
-        return Err(Error::Invalid(format!("invalid corpus path {path:?}")));
-    }
-    Ok(())
-}
-
-pub(crate) fn safe_component(part: &str) -> bool {
-    !(part.is_empty()
-        || matches!(part, "." | "..")
-        || part.eq_ignore_ascii_case(".git")
-        || part.contains('\\')
-        || part.chars().any(char::is_control))
 }
 
 impl Manifest {
@@ -56,7 +43,7 @@ impl Manifest {
 impl Layout<'_> {
     pub(crate) fn classify(&self, path: &str) -> Result<PathKind> {
         check_path(path)?;
-        if path == "manifest.toml" {
+        if path == MANIFEST_PATH {
             return Ok(PathKind::Manifest);
         }
         let outside = || {
@@ -180,26 +167,46 @@ impl Layout<'_> {
             .filter(|path| matches!(self.classify(path), Ok(PathKind::Shard)))
             .collect();
         for path in &shards {
-            let (directory, leaf) = path.rsplit_once('/').expect("classified shard path");
-            let leaf = leaf
-                .strip_suffix(".trk")
-                .expect("classified shard extension");
-            if (1..leaf.len()).any(|length| {
-                shards.contains(format!("{directory}/{}.trk", &leaf[..length]).as_str())
-            }) {
-                return Err(Error::Invalid(format!(
-                    "overlapping radix leaves at {path}"
-                )));
+            if shorter_leaves(path).any(|path| shards.contains(path.as_str())) {
+                return Err(overlapping_leaves(path));
             }
         }
         Ok(())
     }
 }
 
-fn lower_hex(s: &str) -> bool {
+pub(crate) fn check_path(path: &str) -> Result<()> {
+    if path.len() > MAX_PATH_BYTES || path.split('/').any(|part| !safe_component(part)) {
+        return Err(Error::Invalid(format!("invalid corpus path {path:?}")));
+    }
+    Ok(())
+}
+
+pub(crate) fn safe_component(part: &str) -> bool {
+    !(part.is_empty()
+        || matches!(part, "." | "..")
+        || part.eq_ignore_ascii_case(".git")
+        || part.contains('\\')
+        || part.chars().any(char::is_control))
+}
+
+pub(crate) fn lower_hex(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The paths of the shards that would also cover the assertions of this one.
+pub(crate) fn shorter_leaves(path: &str) -> impl Iterator<Item = String> {
+    let (directory, leaf) = path.rsplit_once('/').expect("classified shard path");
+    let leaf = leaf
+        .strip_suffix(".trk")
+        .expect("classified shard extension");
+    (1..leaf.len()).map(move |length| format!("{directory}/{}.trk", &leaf[..length]))
+}
+
+pub(crate) fn overlapping_leaves(path: &str) -> Error {
+    Error::Invalid(format!("overlapping radix leaves at {path}"))
 }
 
 fn directory(record: &Record) -> String {
