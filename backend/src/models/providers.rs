@@ -74,21 +74,16 @@ pub enum ProviderPublisher {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProviderSourceChecks {
-    pub enabled: bool,
-    pub interval_minutes: i32,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderSource {
     pub id: Uuid,
-    pub checks: ProviderSourceChecks,
+    pub interval_minutes: Option<i32>,
     pub repository_url: String,
     pub publisher: Option<ProviderPublisher>,
     pub available_providers: Vec<AvailableProvider>,
     pub trusted_at: OffsetDateTime,
     pub revoked_at: Option<OffsetDateTime>,
     pub last_checked_at: Option<OffsetDateTime>,
+    pub next_check_at: Option<OffsetDateTime>,
     pub last_error: Option<String>,
 }
 
@@ -181,7 +176,7 @@ pub struct ProviderReleaseInspection {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrustProviderSource {
-    pub checks: ProviderSourceChecks,
+    pub interval_minutes: Option<i32>,
     pub trust_execution: bool,
     pub publisher: Option<ProviderPublisher>,
     pub source_id: Uuid,
@@ -199,7 +194,7 @@ pub struct ChangeProviderSourceTrust {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChangeProviderSourceChecks {
     pub source_id: Uuid,
-    pub checks: ProviderSourceChecks,
+    pub interval_minutes: Option<i32>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -347,15 +342,6 @@ impl ProviderIdentity {
             source_id,
             published_id: published_id.into(),
         })
-    }
-}
-
-impl Default for ProviderSourceChecks {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            interval_minutes: 360,
-        }
     }
 }
 

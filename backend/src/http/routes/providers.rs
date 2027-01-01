@@ -193,7 +193,7 @@ pub(super) async fn list_provider_sources(
             description = "The registered source. Check `lastError` if the release list is empty.",
             body = ProviderSource
         ),
-        (status = 400, description = "The repository URL or publisher is invalid.", body = ProviderProblem),
+        (status = 400, description = "The repository URL, publisher or check interval is invalid.", body = ProviderProblem),
         (status = 409, description = "This repository is already registered.", body = ProviderProblem),
         (status = 500, description = "Trakkin could not complete the registry operation.", body = ProviderProblem)
     )
@@ -207,7 +207,7 @@ pub(super) async fn create_provider_source(
         .providers
         .trust_provider_source(TrustProviderSource {
             source_id: crate::random_uuid()?,
-            checks: payload.checks.map(Into::into).unwrap_or_default(),
+            interval_minutes: payload.interval_minutes,
             trust_execution: payload.trust_execution,
             publisher: payload.publisher.map(Into::into),
             repository_url: payload.repository_url,
@@ -277,7 +277,7 @@ pub(super) async fn update_provider_source_checks(
         .providers
         .change_provider_source_checks(ChangeProviderSourceChecks {
             source_id: parse_source_id(&path.source_id)?,
-            checks: checks.into(),
+            interval_minutes: checks.interval_minutes,
         })
         .await?;
     Ok(Json(ProviderSource::from(source)))

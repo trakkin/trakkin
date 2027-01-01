@@ -76,23 +76,26 @@ pub struct UpdateProviderSourceTrustRequest {
     pub trusted: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(
     description = "Automatic release checks for one provider source. Only trusted sources outside restore quarantine are scheduled."
 )]
 pub struct ProviderSourceChecks {
-    pub enabled: bool,
-    #[schema(minimum = 1)]
-    pub interval_minutes: i32,
+    /// Use `null` to check only on request.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(minimum = 1, maximum = 10080, required = true)]
+    pub interval_minutes: Option<i32>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "An OCI repository to add to the instance.")]
 pub struct CreateProviderSourceRequest {
-    /// Defaults to automatic checks every six hours.
-    pub checks: Option<ProviderSourceChecks>,
+    /// Defaults to six hours. Use `null` to check only on request.
+    #[serde(default = "default_interval_minutes")]
+    #[schema(minimum = 1, maximum = 10080, default = 360)]
+    pub interval_minutes: Option<i32>,
     #[serde(default)]
     /// Grant permission to execute programs from this repository. Defaults to false.
     pub trust_execution: bool,
@@ -142,7 +145,8 @@ pub struct UpdateProviderPolicyRequest {
 #[schema(description = "An OCI repository and the release list from its last check.")]
 pub struct ProviderSource {
     pub id: Uuid,
-    pub checks: ProviderSourceChecks,
+    /// `null` for a source that is only checked on request.
+    pub interval_minutes: Option<i32>,
     pub repository_url: String,
     pub publisher: Option<ProviderPublisher>,
     pub available_providers: Vec<AvailableProvider>,
@@ -150,6 +154,8 @@ pub struct ProviderSource {
     /// When permission to run code from this source was revoked. Null while execution is trusted.
     pub revoked_at: Option<i64>,
     pub last_checked_at: Option<i64>,
+    /// Untrusted and quarantined sources have no scheduled check.
+    pub next_check_at: Option<i64>,
     /// The last registry check error. Cached versions may still be listed.
     pub last_error: Option<String>,
 }
@@ -331,23 +337,11 @@ impl From<providers::ProviderMaintainer> for ProviderMaintainer {
     }
 }
 
-impl From<ProviderSourceChecks> for providers::ProviderSourceChecks {
-    fn from(value: ProviderSourceChecks) -> Self {
-        Self {
-            enabled: value.enabled,
-            interval_minutes: value.interval_minutes,
-        }
-    }
-}
-
 impl From<providers::ProviderSource> for ProviderSource {
     fn from(snapshot: providers::ProviderSource) -> Self {
         Self {
             id: snapshot.id,
-            checks: ProviderSourceChecks {
-                enabled: snapshot.checks.enabled,
-                interval_minutes: snapshot.checks.interval_minutes,
-            },
+            interval_minutes: snapshot.interval_minutes,
             repository_url: snapshot.repository_url,
             publisher: snapshot.publisher.map(Into::into),
             available_providers: snapshot
@@ -358,6 +352,7 @@ impl From<providers::ProviderSource> for ProviderSource {
             trusted_at: timestamp(snapshot.trusted_at),
             revoked_at: snapshot.revoked_at.map(timestamp),
             last_checked_at: snapshot.last_checked_at.map(timestamp),
+            next_check_at: snapshot.next_check_at.map(timestamp),
             last_error: snapshot.last_error,
         }
     }
@@ -439,4 +434,8 @@ impl From<providers::ProviderInstallation> for ProviderInstallation {
             installed_at: timestamp(snapshot.installed_at),
         }
     }
+}
+
+fn default_interval_minutes() -> Option<i32> {
+    Some(360)
 }

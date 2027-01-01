@@ -167,7 +167,7 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
             source_id: Uuid::new_v4(),
             repository_url: format!("https://{repository}"),
             publisher: Some(publisher),
-            checks: Default::default(),
+            interval_minutes: None,
             trust_execution: true,
             trusted_at: OffsetDateTime::now_utc(),
         };

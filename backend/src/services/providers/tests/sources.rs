@@ -3,10 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use super::fixtures::{self, Harness};
 use crate::{
     adapters::{provider_oci::ProviderReleasesFuture, sessions::ProcessSessionRegistry},
-    models::{
-        auth::ADMIN_ID,
-        providers::{ChangeProviderSourceTrust, ProviderSourceChecks},
-    },
+    models::{auth::ADMIN_ID, providers::ChangeProviderSourceTrust},
     services::providers::*,
     testing::{TestDatabase, connections, providers},
 };
@@ -39,7 +36,8 @@ async fn each_trusted_source_is_checked_on_its_own_schedule() {
     let now = OffsetDateTime::now_utc();
     let after = |minutes| now + time::Duration::minutes(minutes);
     let default = registry.sources().await.unwrap().pop().unwrap();
-    assert_eq!(default.checks, Default::default());
+    assert_eq!(default.interval_minutes, Some(360));
+    assert!(default.next_check_at.unwrap() <= now);
     assert!(manager.refresh_due_source(now).await.unwrap());
     let create = |trusted| TrustProviderSource {
         source_id: Uuid::new_v4(),
@@ -47,34 +45,37 @@ async fn each_trusted_source_is_checked_on_its_own_schedule() {
         trusted_at: now,
         trust_execution: trusted,
         publisher: None,
-        checks: ProviderSourceChecks {
-            enabled: true,
-            interval_minutes: 15,
-        },
+        interval_minutes: Some(15),
     };
     let short = manager.trust_provider_source(create(true)).await.unwrap();
     let revoked = manager.trust_provider_source(create(false)).await.unwrap();
+    assert_eq!(revoked.next_check_at, None);
+    assert_eq!(
+        short.next_check_at,
+        short
+            .last_checked_at
+            .map(|at| at + time::Duration::minutes(15))
+    );
     assert!(!manager.refresh_due_source(after(14)).await.unwrap());
     let (first, second) = tokio::join!(
         manager.refresh_due_source(after(15)),
         manager.refresh_due_source(after(15))
     );
     assert_ne!(first.unwrap(), second.unwrap());
-    let configure = |enabled, interval_minutes| ChangeProviderSourceChecks {
+    let configure = |interval_minutes| ChangeProviderSourceChecks {
         source_id: short.id,
-        checks: ProviderSourceChecks {
-            enabled,
-            interval_minutes,
-        },
+        interval_minutes,
     };
-    assert!(
-        manager
-            .change_provider_source_checks(configure(true, 0))
-            .await
-            .is_err()
-    );
+    for minutes in [0, 10_081] {
+        assert!(
+            manager
+                .change_provider_source_checks(configure(Some(minutes)))
+                .await
+                .is_err()
+        );
+    }
     manager
-        .change_provider_source_checks(configure(false, 20))
+        .change_provider_source_checks(configure(None))
         .await
         .unwrap();
     assert!(!manager.refresh_due_source(after(359)).await.unwrap());
@@ -96,10 +97,10 @@ async fn each_trusted_source_is_checked_on_its_own_schedule() {
         })
         .await
         .unwrap();
-    assert!(!manual.checks.enabled);
-    assert_eq!(manual.checks.interval_minutes, 20);
+    assert_eq!(manual.interval_minutes, None);
+    assert_eq!(manual.next_check_at, None);
     manager
-        .change_provider_source_checks(configure(true, 20))
+        .change_provider_source_checks(configure(Some(20)))
         .await
         .unwrap();
     assert!(!manager.refresh_due_source(after(380)).await.unwrap());
@@ -168,6 +169,7 @@ INSERT INTO provider_sources (
     releases.fail.store(false, Ordering::SeqCst);
     let recovered = management.refresh_provider_source(command).await.unwrap();
     assert!(recovered.last_error.is_none());
+    assert!(recovered.next_check_at.is_some());
     assert_eq!(
         registry.claim_due_source(due).await.unwrap(),
         Some(source_id)
@@ -205,7 +207,9 @@ async fn a_revoked_source_stops_its_providers_but_keeps_them_installed() {
                 trusted,
                 changed_at: OffsetDateTime::now_utc(),
             });
-        assert_eq!(change.await.unwrap().revoked_at.is_none(), trusted);
+        let source = change.await.unwrap();
+        assert_eq!(source.revoked_at.is_none(), trusted);
+        assert_eq!(source.next_check_at.is_some(), trusted);
     };
     assert_usable(true).await;
     trust(false).await;

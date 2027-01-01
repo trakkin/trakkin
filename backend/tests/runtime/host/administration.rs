@@ -167,19 +167,20 @@ async fn administrators_manage_users_and_policies_and_the_audit_keeps_no_secrets
         .send()
         .await;
     let source = added.unwrap().json::<Value>().await.unwrap();
-    assert_eq!(
-        source["checks"],
-        json!({ "enabled": true, "intervalMinutes": 360 })
-    );
+    assert_eq!(source["intervalMinutes"], 360);
+    assert_eq!(source["nextCheckAt"], Value::Null);
     let checks = format!("{sources}/{}/checks", source["id"].as_str().unwrap());
-    let invalid = json!({ "enabled": true, "intervalMinutes": 0 });
-    let invalid = admin(client.put(&checks)).json(&invalid);
-    assert_eq!(status_code(invalid).await, 400);
-    let schedule = json!({ "enabled": false, "intervalMinutes": 45 });
+    for invalid in [json!({}), json!({ "intervalMinutes": 0 })] {
+        assert_eq!(
+            status_code(admin(client.put(&checks)).json(&invalid)).await,
+            400
+        );
+    }
+    let schedule = json!({ "intervalMinutes": null });
     let changed = json_response(admin(client.put(&checks)).json(&schedule)).await;
-    assert_eq!(changed["checks"], schedule);
+    assert_eq!(changed["intervalMinutes"], Value::Null);
     let listed = json_response(admin(client.get(&sources))).await;
-    assert_eq!(listed[0]["checks"], schedule);
+    assert_eq!(listed[0]["intervalMinutes"], Value::Null);
     let unavailable = json!({
         "providerId": "dev.trakkin.fixture",
         "displayName": "Unavailable fixture",

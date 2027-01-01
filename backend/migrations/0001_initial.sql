@@ -88,11 +88,25 @@ CREATE TABLE provider_sources (
     trusted_at TIMESTAMPTZ NOT NULL,
     revoked_at TIMESTAMPTZ,
     restore_quarantined BOOLEAN NOT NULL DEFAULT FALSE,
-    automatic_checks BOOLEAN NOT NULL DEFAULT TRUE,
-    check_interval_minutes INTEGER NOT NULL DEFAULT 360 CHECK (
-        check_interval_minutes >= 1
+    check_interval_minutes INTEGER DEFAULT 360 CHECK (
+        check_interval_minutes BETWEEN 1 AND 10080
     ),
     last_checked_at TIMESTAMPTZ,
+    -- Use UTC so a change of session time zone cannot change the schedule.
+    next_check_at TIMESTAMPTZ GENERATED ALWAYS AS (
+        CASE
+            WHEN
+                check_interval_minutes IS NOT NULL AND revoked_at IS NULL
+                AND NOT restore_quarantined
+                THEN coalesce(
+                    (
+                        (last_checked_at AT TIME ZONE 'UTC')
+                        + make_interval(mins => check_interval_minutes)
+                    ) AT TIME ZONE 'UTC',
+                    trusted_at
+                )
+        END
+    ) STORED,
     last_error TEXT
 );
 

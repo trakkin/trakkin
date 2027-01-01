@@ -256,9 +256,9 @@ WHERE $1::TEXT IS NULL OR provider.provider_id = $1
     source.trusted_at,
     source.revoked_at,
     source.restore_quarantined,
-    source.automatic_checks,
     source.check_interval_minutes,
     source.last_checked_at,
+    source.next_check_at,
     source.last_error
 FROM providers provider
 JOIN

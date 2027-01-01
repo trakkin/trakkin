@@ -14,8 +14,8 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{
         AvailableProvider, ChangeProviderRelease, ChangeProviderSourceChecks,
-        ChangeProviderSourceTrust, ProviderPublisher, ProviderSource, ProviderSourceChecks,
-        ProviderUpdatePolicy, RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
+        ChangeProviderSourceTrust, ProviderPublisher, ProviderSource, ProviderUpdatePolicy,
+        RefreshProviderSource, RemoveProviderSource, TrustProviderSource,
     },
 };
 
@@ -28,9 +28,9 @@ pub(super) struct SourceRow {
     trusted_at: OffsetDateTime,
     revoked_at: Option<OffsetDateTime>,
     restore_quarantined: bool,
-    automatic_checks: bool,
-    check_interval_minutes: i32,
+    check_interval_minutes: Option<i32>,
     last_checked_at: Option<OffsetDateTime>,
+    next_check_at: Option<OffsetDateTime>,
     last_error: Option<String>,
 }
 
@@ -47,16 +47,14 @@ impl SourceRow {
     pub(super) fn snapshot(self) -> ProviderSource {
         ProviderSource {
             id: self.id,
-            checks: ProviderSourceChecks {
-                enabled: self.automatic_checks,
-                interval_minutes: self.check_interval_minutes,
-            },
+            interval_minutes: self.check_interval_minutes,
             repository_url: self.repository_url,
             publisher: super::publisher::official(self.id).or_else(|| self.publisher.map(|p| p.0)),
             available_providers: self.available_providers.0,
             trusted_at: self.trusted_at,
             revoked_at: self.revoked_at,
             last_checked_at: self.last_checked_at,
+            next_check_at: self.next_check_at,
             last_error: self.last_error,
         }
     }
@@ -72,11 +70,10 @@ impl SourceRow {
     }
 }
 
-fn validate_checks(checks: &ProviderSourceChecks) -> Result<(), ApplicationError> {
-    if checks.interval_minutes < 1 {
-        return Err(ApplicationError::new(
-            ApplicationErrorCode::InvalidRequest,
-            "Provider update checks must be at least a minute apart",
+fn validate_interval(interval_minutes: Option<i32>) -> Result<(), ApplicationError> {
+    if interval_minutes.is_some_and(|minutes| !(1..=10_080).contains(&minutes)) {
+        return Err(ApplicationError::invalid(
+            "Check interval must be between 1 minute and 7 days.",
         ));
     }
     Ok(())
@@ -104,14 +101,8 @@ impl ProviderStore {
         sqlx::query_scalar(
             "WITH due AS (
     SELECT id FROM provider_sources
-    WHERE
-        automatic_checks AND revoked_at IS NULL AND NOT restore_quarantined
-        AND (
-            last_checked_at IS NULL
-            OR last_checked_at + make_interval(mins => check_interval_minutes)
-            <= $1
-        )
-    ORDER BY last_checked_at NULLS FIRST, id
+    WHERE next_check_at <= $1
+    ORDER BY next_check_at, id
     LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 
@@ -128,7 +119,7 @@ WHERE id = (SELECT id FROM due) RETURNING id",
         let rows = sqlx::query_as::<_, SourceRow>(
             "SELECT
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-    automatic_checks, check_interval_minutes, last_checked_at,
+    check_interval_minutes, last_checked_at, next_check_at,
     last_error, restore_quarantined
 FROM provider_sources
 ",
@@ -150,7 +141,7 @@ FROM provider_sources
         sqlx::query_as::<_, SourceRow>(
             "SELECT
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-    automatic_checks, check_interval_minutes, last_checked_at,
+    check_interval_minutes, last_checked_at, next_check_at,
     last_error, restore_quarantined
 FROM provider_sources
 WHERE id = $1
@@ -175,7 +166,7 @@ WHERE id = $1
 WHERE id = $1
 RETURNING
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-    automatic_checks, check_interval_minutes, last_checked_at,
+    check_interval_minutes, last_checked_at, next_check_at,
     last_error, restore_quarantined
 ",
         )
@@ -193,18 +184,17 @@ RETURNING
         &self,
         command: ChangeProviderSourceChecks,
     ) -> Result<ProviderSource, ApplicationError> {
-        validate_checks(&command.checks)?;
+        validate_interval(command.interval_minutes)?;
         sqlx::query_as::<_, SourceRow>(
-            "UPDATE provider_sources SET automatic_checks = $2, check_interval_minutes = $3
+            "UPDATE provider_sources SET check_interval_minutes = $2
 WHERE id = $1
 RETURNING
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-    automatic_checks, check_interval_minutes, last_checked_at,
+    check_interval_minutes, last_checked_at, next_check_at,
     last_error, restore_quarantined",
         )
         .bind(command.source_id)
-        .bind(command.checks.enabled)
-        .bind(command.checks.interval_minutes)
+        .bind(command.interval_minutes)
         .fetch_optional(&self.pool)
         .await
         .map_err(internal_error)?
@@ -217,12 +207,12 @@ RETURNING
         command: TrustProviderSource,
     ) -> Result<ProviderSource, ApplicationError> {
         validate_source(&command)?;
-        validate_checks(&command.checks)?;
+        validate_interval(command.interval_minutes)?;
         let row = sqlx::query_as::<_, SourceRow>(
             "INSERT INTO provider_sources (
     id, repository_url, publisher, trusted_at, last_checked_at, revoked_at,
-    automatic_checks, check_interval_minutes
-) VALUES ($1, $2, $3, $4, $4, $5, $6, $7)
+    check_interval_minutes
+) VALUES ($1, $2, $3, $4, $4, $5, $6)
 RETURNING
     id,
     repository_url,
@@ -231,9 +221,9 @@ RETURNING
     trusted_at,
     revoked_at,
     restore_quarantined,
-    automatic_checks,
     check_interval_minutes,
     last_checked_at,
+    next_check_at,
     last_error
 ",
         )
@@ -242,8 +232,7 @@ RETURNING
         .bind(command.publisher.map(Json))
         .bind(command.trusted_at)
         .bind((!command.trust_execution).then_some(command.trusted_at))
-        .bind(command.checks.enabled)
-        .bind(command.checks.interval_minutes)
+        .bind(command.interval_minutes)
         .fetch_one(&self.pool)
         .await
         .map_err(|error| {
@@ -324,7 +313,7 @@ RETURNING id
         if source.restore_quarantined && (!recover_restore || source.revoked_at.is_some()) {
             return Err(provider_source_restore_required());
         }
-        if !recover_restore && (source.revoked_at.is_some() || !source.automatic_checks) {
+        if !recover_restore && source.next_check_at.is_none() {
             return Ok((source.snapshot(), Vec::new()));
         }
         let source = source.snapshot();
@@ -354,7 +343,7 @@ WHERE id = $1
 WHERE id = $1 AND revoked_at IS NOT NULL AND NOT restore_quarantined
 RETURNING
     id, repository_url, publisher, available_providers, trusted_at, revoked_at,
-    automatic_checks, check_interval_minutes, last_checked_at,
+    check_interval_minutes, last_checked_at, next_check_at,
     last_error, restore_quarantined
 ",
             )
