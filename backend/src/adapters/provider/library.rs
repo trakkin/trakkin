@@ -8,7 +8,11 @@ use super::ProviderProcess;
 use crate::{
     adapters::sessions::{ConnectionRead, ProcessSessionRegistry, SessionAdmissionError},
     models::{
-        catalog::{ItemValue as Value, *},
+        catalog::{
+            Artwork, CapabilityProfile, Channel, ContentAddress, Event, EventKind, Extent, Field,
+            FieldProfile, FieldValue, Item, ItemValue as Value, ListProfile, MetadataField, Moment,
+            Profile, Progress, ProgressCounter, RatingScale, State, Status, WriteEffect,
+        },
         sync::Operation,
     },
 };
@@ -98,22 +102,20 @@ pub trait Gateway: Send + Sync {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<ItemPage, GatewayError>;
+
     async fn get_items(
         &self,
         target: &LibraryTarget,
         keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, GatewayError>;
+
     async fn describe(&self, target: &LibraryTarget) -> Result<Profile, GatewayError>;
+
     async fn lookup(
         &self,
         target: &LibraryTarget,
         references: Vec<String>,
     ) -> Result<Vec<Lookup>, GatewayError>;
-    async fn write_batch(
-        &self,
-        target: &LibraryTarget,
-        writes: Vec<Write>,
-    ) -> Result<BTreeMap<String, WriteOutcome>, GatewayError>;
 
     async fn list_events(
         &self,
@@ -141,6 +143,12 @@ pub trait Gateway: Send + Sync {
     ) -> Result<(u16, Vec<ChangeSignal>), GatewayError> {
         Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
+
+    async fn write_batch(
+        &self,
+        target: &LibraryTarget,
+        writes: Vec<Write>,
+    ) -> Result<BTreeMap<String, WriteOutcome>, GatewayError>;
 }
 
 pub struct ProcessGateway(ProcessSessionRegistry<ProviderProcess>);

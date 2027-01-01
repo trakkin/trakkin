@@ -1,4 +1,3 @@
-use trakkin_provider_sdk::control::SecretValue;
 mod services;
 
 use std::{
@@ -9,7 +8,6 @@ use std::{
 
 use serde_json::json;
 use tokio::{io::AsyncWriteExt, net::UnixListener};
-use trakkin::models::connections::CreateConnection;
 use trakkin::{
     adapters::{
         provider::{
@@ -21,6 +19,7 @@ use trakkin::{
     models::{
         auth::ADMIN_ID,
         catalog::{Field, ItemValue},
+        connections::CreateConnection,
         providers::{ProviderFuture, ProviderLaunchResolver, ProviderLaunchTarget},
         sync::{ProposedWrite, ReviewDecision, Route},
     },
@@ -34,6 +33,7 @@ use trakkin::{
         sync::WriteStatus,
     },
 };
+use trakkin_provider_sdk::control::SecretValue;
 use uuid::Uuid;
 
 use self::services::{EPISODES, Service, anilist, myanimelist, plex, simkl};
@@ -43,7 +43,6 @@ use crate::support::{
     mappings, providers, sync,
 };
 
-/// The app with programs of the official providers that talk to mocked services.
 struct Transfer {
     database: TestDatabase,
     sessions: ProcessSessionRegistry<ProviderProcess>,

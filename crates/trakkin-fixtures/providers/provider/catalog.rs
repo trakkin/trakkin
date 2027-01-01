@@ -1,7 +1,16 @@
 use std::num::NonZeroU32;
 
 use trakkin_fixtures::{Change, ChangeKind, Entry, Service};
-use trakkin_provider_sdk::{Timestamp, common::ScalarValue, library::*};
+use trakkin_provider_sdk::{
+    Timestamp,
+    common::ScalarValue,
+    library::{
+        Artwork, CapabilityProfile, ContentAddress, Event, EventKind, EventPage, Extent, Failure,
+        Field, FieldProfile, Item, ListProfile, MetadataField, Moment, MutationContract,
+        Observation, Operation, Profile, RatingScale, Result, State, Status, Write, field, moment,
+        value,
+    },
+};
 
 pub fn profile(service: Service) -> Profile {
     let writable = service != Service::MediaServer;

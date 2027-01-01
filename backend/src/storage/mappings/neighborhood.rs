@@ -27,12 +27,6 @@ pub(super) struct Group {
     pub key: [u8; 32],
 }
 
-impl Group {
-    pub fn oversized(&self) -> bool {
-        self.bytes > MAX_DOCUMENT_BYTES
-    }
-}
-
 #[derive(sqlx::FromRow)]
 struct Neighbor {
     digest: Vec<u8>,
@@ -43,6 +37,12 @@ struct Neighbor {
     start_byte: i32,
     version: String,
     blocked: bool,
+}
+
+impl Group {
+    pub fn oversized(&self) -> bool {
+        self.bytes > MAX_DOCUMENT_BYTES
+    }
 }
 
 pub(super) async fn discover(

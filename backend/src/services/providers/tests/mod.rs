@@ -1,3 +1,11 @@
+mod artifacts;
+pub(super) mod fixtures;
+mod history;
+mod installation;
+mod reconciliation;
+mod releases;
+mod sources;
+
 use std::sync::Arc;
 
 use semver::Version;
@@ -22,11 +30,3 @@ use crate::{
         PROVIDER_EXECUTABLE, ProviderStore, RESTORE_REFRESH_REQUIRED, artifact_matches,
     },
 };
-
-mod artifacts;
-pub(super) mod fixtures;
-mod history;
-mod installation;
-mod reconciliation;
-mod releases;
-mod sources;

@@ -7,7 +7,11 @@ use trakkin_fixtures::{Entry, MAINTAINER, Page, Service, art};
 use trakkin_provider_sdk::{
     Timestamp, async_trait,
     control::{self, ControlProvider},
-    library::*,
+    library::{
+        CallbackRequest, CallbackResponse, EventPage, Failure, FailureKind, ItemPage, ItemResult,
+        Items, Key, LibraryProvider, Match, Matches, Profile, Result, Signal, SignalStream, Write,
+        WriteResult, Writes,
+    },
     read_launch_request, serve_provider,
 };
 
@@ -321,19 +325,6 @@ impl LibraryProvider for Adapter {
         })
     }
 
-    async fn write(&self, library: Key, writes: Vec<Write>) -> Result<Writes> {
-        self.check(&library)?;
-        let mut results = Vec::new();
-        for write in writes {
-            results.push(
-                self.write_one(&write)
-                    .await
-                    .unwrap_or_else(|failure| WriteResult::rejected(write.item, failure)),
-            );
-        }
-        Ok(Writes { results })
-    }
-
     async fn list_events(
         &self,
         library: Key,
@@ -347,6 +338,19 @@ impl LibraryProvider for Adapter {
             return Err(Failure::unsupported());
         }
         catalog::history(SERVICE, cursor.as_deref(), limit, since)
+    }
+
+    async fn write(&self, library: Key, writes: Vec<Write>) -> Result<Writes> {
+        self.check(&library)?;
+        let mut results = Vec::new();
+        for write in writes {
+            results.push(
+                self.write_one(&write)
+                    .await
+                    .unwrap_or_else(|failure| WriteResult::rejected(write.item, failure)),
+            );
+        }
+        Ok(Writes { results })
     }
 
     async fn follow(&self, library: Key, _: Option<String>) -> Result<SignalStream> {
