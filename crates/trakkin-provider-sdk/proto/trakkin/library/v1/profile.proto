@@ -53,6 +53,7 @@ enum Channel {
 message WriteEffect {
   Channel write = 1;
   repeated Channel affects = 2;
+  // Continues a sentence that starts with the connection's name, such as "may record plays".
   string description = 3;
 }
 
