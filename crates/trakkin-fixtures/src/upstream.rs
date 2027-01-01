@@ -3,7 +3,7 @@ use std::{fs, path::PathBuf};
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Request, State},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -64,7 +64,7 @@ impl Library {
             .route("/services/{service}/read", post(items))
             .route("/services/{service}/write", post(write))
             .route_layer(middleware::from_fn(
-                move |headers: HeaderMap, request: axum::extract::Request, next: Next| {
+                move |headers: HeaderMap, request: Request, next: Next| {
                     let authorized = headers
                         .get("authorization")
                         .is_some_and(|h| h == token.as_str());
@@ -80,13 +80,36 @@ impl Library {
             .with_state(self.clone())
     }
 
-    fn file(&self, service: Service, id: u32) -> PathBuf {
-        self.directory.join(format!("{}-{id}.json", service.slug()))
-    }
-
     pub fn fault(&self, service: Service, value: Option<Fault>) -> Result<()> {
         let _lock = self.lock()?;
         save(&self.directory.join(service.slug()), &value)
+    }
+
+    pub fn advance(&self, service: Service, id: u32) -> Result<Entry> {
+        let _lock = self.lock()?;
+        let mut entry = self.entry(service, id)?.context("Unknown item")?;
+        ensure!(
+            service != Service::MediaServer || id != 1,
+            "Choose an episode, not the series"
+        );
+        ensure!(
+            entry.tracked,
+            "Add this item to the library before advancing it"
+        );
+        ensure!(
+            entry.progress < entry.total,
+            "This item is already complete"
+        );
+        entry.progress = (entry.progress + entry.scale).min(entry.total);
+        entry.revision += 1;
+        save(&self.file(service, id), &entry)?;
+        Ok(entry)
+    }
+
+    pub fn lock(&self) -> Result<fs::File> {
+        let lock = fs::File::open(&self.directory)?;
+        lock.lock()?;
+        Ok(lock)
     }
 
     fn check(&self, service: Service, operation: Fault) -> Result<Option<Fault>, StatusCode> {
@@ -109,27 +132,6 @@ impl Library {
         } else {
             Ok(self.world.entry(service, id))
         }
-    }
-
-    fn additions(&self, service: Service) -> Result<Vec<u32>> {
-        let prefix = format!("{}-", service.slug());
-        let mut ids = Vec::new();
-        for file in fs::read_dir(&self.directory)? {
-            let name = file?.file_name();
-            let Some(id) = name
-                .to_str()
-                .and_then(|name| name.strip_prefix(&prefix))
-                .and_then(|key| key.strip_suffix(".json"))
-                .and_then(|key| key.parse::<u32>().ok())
-            else {
-                continue;
-            };
-            if id > self.world.tracked() && !self.world.is_split_part(service, id) {
-                ids.push(id);
-            }
-        }
-        ids.sort_unstable();
-        Ok(ids)
     }
 
     fn page(&self, service: Service, offset: u32, limit: u32) -> Result<Page> {
@@ -159,37 +161,30 @@ impl Library {
         Ok(Page { entries, next })
     }
 
-    pub fn lock(&self) -> Result<fs::File> {
-        let lock = fs::File::open(&self.directory)?;
-        lock.lock()?;
-        Ok(lock)
+    fn additions(&self, service: Service) -> Result<Vec<u32>> {
+        let prefix = format!("{}-", service.slug());
+        let mut ids = Vec::new();
+        for file in fs::read_dir(&self.directory)? {
+            let name = file?.file_name();
+            let Some(id) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(&prefix))
+                .and_then(|key| key.strip_suffix(".json"))
+                .and_then(|key| key.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            if id > self.world.tracked() && !self.world.is_split_part(service, id) {
+                ids.push(id);
+            }
+        }
+        ids.sort_unstable();
+        Ok(ids)
     }
 
-    pub fn advance(&self, service: Service, id: u32) -> Result<Entry> {
-        let _lock = self.lock()?;
-        let mut entry = self.entry(service, id)?.context("Unknown item")?;
-        ensure!(
-            service != Service::MediaServer || id != 1,
-            "Choose an episode, not the series"
-        );
-        ensure!(
-            entry.tracked,
-            "Add this item to the library before advancing it"
-        );
-        ensure!(
-            entry.progress < entry.total,
-            "This item is already complete"
-        );
-        entry.progress = (entry.progress + entry.scale).min(entry.total);
-        entry.revision += 1;
-        save(&self.file(service, id), &entry)?;
-        Ok(entry)
+    fn file(&self, service: Service, id: u32) -> PathBuf {
+        self.directory.join(format!("{}-{id}.json", service.slug()))
     }
-}
-
-fn internal(error: anyhow::Error) -> StatusCode {
-    eprintln!("{error:#}");
-    StatusCode::INTERNAL_SERVER_ERROR
 }
 
 async fn open(
@@ -285,6 +280,11 @@ async fn write(
         return Err(StatusCode::BAD_GATEWAY);
     }
     Ok(Json(entry).into_response())
+}
+
+fn internal(error: anyhow::Error) -> StatusCode {
+    eprintln!("{error:#}");
+    StatusCode::INTERNAL_SERVER_ERROR
 }
 
 #[cfg(test)]

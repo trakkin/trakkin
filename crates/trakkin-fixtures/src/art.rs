@@ -2,14 +2,6 @@ use std::io::{self, Write};
 
 use flate2::{Compression, write::ZlibEncoder};
 
-fn chunk(png: &mut Vec<u8>, tag: &[u8; 4], bytes: &[u8]) {
-    png.extend((bytes.len() as u32).to_be_bytes());
-    let start = png.len();
-    png.extend(tag);
-    png.extend(bytes);
-    png.extend(crc32fast::hash(&png[start..]).to_be_bytes());
-}
-
 /// Draws the middle of a scene that is 180 pixels tall.
 pub fn picture(seed: u32, width: u8, height: u8) -> io::Result<Vec<u8>> {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
@@ -43,4 +35,12 @@ pub fn picture(seed: u32, width: u8, height: u8) -> io::Result<Vec<u8>> {
     chunk(&mut png, b"IDAT", &pixels.finish()?);
     chunk(&mut png, b"IEND", &[]);
     Ok(png)
+}
+
+fn chunk(png: &mut Vec<u8>, tag: &[u8; 4], bytes: &[u8]) {
+    png.extend((bytes.len() as u32).to_be_bytes());
+    let start = png.len();
+    png.extend(tag);
+    png.extend(bytes);
+    png.extend(crc32fast::hash(&png[start..]).to_be_bytes());
 }

@@ -1,5 +1,6 @@
 use std::{
     fs::{self, File},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
 };
 
@@ -16,58 +17,8 @@ pub struct Sandbox {
     _lock: File,
 }
 
-pub fn save(path: &Path, data: &impl Serialize) -> Result<()> {
-    let temp = path.with_extension("new");
-    fs::write(&temp, serde_json::to_vec_pretty(data)?)?;
-    fs::rename(temp, path)?;
-    Ok(())
-}
-
-pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
-}
-
 impl Sandbox {
-    fn lock(parent: &Path) -> Result<File> {
-        fs::create_dir_all(parent)?;
-        let lock = File::options()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(parent.join(".demo.lock"))?;
-        lock.try_lock()
-            .context("A demo is already running. Stop it before resetting.")?;
-        Ok(lock)
-    }
-
-    pub fn load(root: &Path) -> Result<Universe> {
-        ensure!(
-            !root.is_symlink(),
-            "Refusing to use a symlink as the demo directory"
-        );
-        let marker = root.join(MARKER);
-        ensure!(
-            !marker.is_symlink(),
-            "Refusing to use a symlink as the demo marker"
-        );
-        read(&marker).context("Not a Trakkin demo directory; refusing to modify it")
-    }
-
-    fn discard(root: &Path) -> Result<()> {
-        if root.try_exists()? {
-            Self::load(root)?;
-            fs::remove_dir_all(root)?;
-        }
-        Ok(())
-    }
-
-    pub fn remove(parent: &Path) -> Result<()> {
-        let _lock = Self::lock(parent)?;
-        Self::discard(&parent.join("demo"))
-    }
-
     pub fn open(parent: &Path, options: &Options) -> Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
         let lock = Self::lock(parent)?;
         let root = parent.join("demo");
         options.universe(None)?;
@@ -91,6 +42,55 @@ impl Sandbox {
             _lock: lock,
         })
     }
+
+    pub fn load(root: &Path) -> Result<Universe> {
+        ensure!(
+            !root.is_symlink(),
+            "Refusing to use a symlink as the demo directory"
+        );
+        let marker = root.join(MARKER);
+        ensure!(
+            !marker.is_symlink(),
+            "Refusing to use a symlink as the demo marker"
+        );
+        read(&marker).context("This isn't a Trakkin demo directory, so it stays as it is")
+    }
+
+    pub fn remove(parent: &Path) -> Result<()> {
+        let _lock = Self::lock(parent)?;
+        Self::discard(&parent.join("demo"))
+    }
+
+    fn lock(parent: &Path) -> Result<File> {
+        fs::create_dir_all(parent)?;
+        let lock = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(parent.join(".demo.lock"))?;
+        lock.try_lock()
+            .context("A demo is already running. Stop it before resetting.")?;
+        Ok(lock)
+    }
+
+    fn discard(root: &Path) -> Result<()> {
+        if root.try_exists()? {
+            Self::load(root)?;
+            fs::remove_dir_all(root)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn save(path: &Path, data: &impl Serialize) -> Result<()> {
+    let temp = path.with_extension("new");
+    fs::write(&temp, serde_json::to_vec_pretty(data)?)?;
+    fs::rename(temp, path)?;
+    Ok(())
+}
+
+pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
 #[cfg(test)]

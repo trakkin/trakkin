@@ -40,7 +40,8 @@ pub struct Options {
     pub seed: Option<u64>,
     #[arg(long)]
     pub size: Option<Size>,
-    #[arg(long, help = "Discard only the local demo sandbox before starting")]
+    /// Discard only the local demo sandbox before starting
+    #[arg(long)]
     pub reset: bool,
 }
 
@@ -49,18 +50,6 @@ pub struct Universe {
     pub seed: u64,
     pub size: Size,
     scenarios: BTreeSet<Scenario>,
-}
-
-impl Size {
-    fn counts(self) -> (u32, u32) {
-        match self {
-            Self::Tiny => (50, 8),
-            Self::Small => (1_000, 75),
-            Self::Medium => (25_000, 1_250),
-            Self::Large => (250_000, 12_500),
-            Self::Massive => (5_000_000, 25_000),
-        }
-    }
 }
 
 impl Options {
@@ -123,5 +112,17 @@ impl Universe {
                         | Scenario::Missing
                         | Scenario::Conflicts
                 ))
+    }
+}
+
+impl Size {
+    fn counts(self) -> (u32, u32) {
+        match self {
+            Self::Tiny => (50, 8),
+            Self::Small => (1_000, 75),
+            Self::Medium => (25_000, 1_250),
+            Self::Large => (250_000, 12_500),
+            Self::Massive => (5_000_000, 25_000),
+        }
     }
 }

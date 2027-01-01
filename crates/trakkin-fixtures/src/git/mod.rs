@@ -4,11 +4,17 @@ pub use http::GitService;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs, iter,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use tokio::{process::Command, task::JoinHandle};
+use tokio::{
+    net::TcpListener,
+    process::Command,
+    task::{JoinHandle, spawn_blocking},
+    time::timeout,
+};
 use trakkin_mappings_corpus::{Corpus, Edit, GitRepository, Patch, PatchLimits};
 use trakkin_mappings_language::{Record, parse};
 
@@ -56,7 +62,7 @@ impl GitServer {
 
     pub async fn serve(root: &Path, source: PathBuf) -> Self {
         let service = GitService::new(root.to_owned());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let remote = format!("http://{}/community", listener.local_addr().unwrap());
         let router = service.router("/community/{*path}");
         let task = tokio::spawn(async move {
@@ -77,7 +83,7 @@ impl GitServer {
 
     pub async fn commit_records(&self, records: impl IntoIterator<Item = Record>) -> String {
         let records = records.into_iter().collect::<Vec<_>>();
-        let namespaces = std::iter::once("fixture".to_owned())
+        let namespaces = iter::once("fixture".into())
             .chain(records.iter().flat_map(|record| {
                 record
                     .statement()
@@ -92,7 +98,7 @@ impl GitServer {
                 .await;
         }
         let source = self.source.clone();
-        tokio::task::spawn_blocking(move || publish(&source, records))
+        spawn_blocking(move || publish(&source, records))
             .await
             .unwrap();
         self.read("refs/heads/main").await.unwrap()
@@ -125,8 +131,8 @@ impl GitServer {
         let checkout = tempfile::tempdir().unwrap();
         for (path, bytes) in files {
             let path = checkout.path().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, bytes).unwrap();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
         }
         let mut revision = String::new();
         for arguments in [
@@ -175,14 +181,28 @@ impl GitServer {
     }
 
     pub async fn wait_for_fetch(&self) {
-        tokio::time::timeout(Duration::from_secs(10), self.service.requested.notified())
+        timeout(Duration::from_secs(10), self.service.requested.notified())
             .await
             .unwrap();
     }
 }
 
+impl Drop for GitServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+pub fn assertion_id(text: &str) -> String {
+    format!(
+        "v1:{}",
+        parse(text).unwrap().records()[0].assertion_id().hex()
+    )
+}
+
 fn manifest(namespaces: &BTreeSet<String>) -> String {
-    let mut manifest = "version = 1\ninstance = \"fixture\"\nlicenses = [\"CC0-1.0\"]\n".to_owned();
+    let mut manifest =
+        String::from("version = 1\ninstance = \"fixture\"\nlicenses = [\"CC0-1.0\"]\n");
     for namespace in namespaces {
         manifest.push_str(&format!(
             "\n[namespaces.\"{namespace}\"]\ndescription = \"Fixture references\"\n"
@@ -235,17 +255,4 @@ fn publish(source: &Path, records: Vec<Record>) {
     corpus
         .commit_local(&snapshot, &patch, limits, "Publish fixture")
         .unwrap();
-}
-
-pub fn claim_id(text: &str) -> String {
-    format!(
-        "v1:{}",
-        parse(text).unwrap().records()[0].assertion_id().hex()
-    )
-}
-
-impl Drop for GitServer {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
 }

@@ -1,6 +1,39 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{SECOND_PART, Scenario, Service, Universe};
+use crate::{
+    SECOND_PART, Scenario,
+    Service::{self, AnimeTracker, BookTracker, GameTracker, MediaServer, TvTracker},
+    Universe,
+};
+
+const ADJECTIVES: &[&str] = &[
+    "Hidden",
+    "Shattered",
+    "Golden",
+    "Azure",
+    "Vanishing",
+    "Paper",
+    "Forgotten",
+    "Glass",
+    "Silent",
+    "Silver",
+    "Endless",
+    "Midnight",
+];
+const NOUNS: &[&str] = &[
+    "Orchard",
+    "Islands",
+    "Observatory",
+    "Harbor",
+    "Calendar",
+    "Machine",
+    "Archive",
+    "Atlas",
+    "City",
+    "Rain",
+    "Lighthouse",
+    "Journey",
+];
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct Entry {
@@ -50,44 +83,7 @@ pub struct Change {
 }
 
 impl Universe {
-    fn random(&self, id: u32) -> u64 {
-        let mut n = self
-            .seed
-            .wrapping_add(u64::from(id).wrapping_mul(0x9e3779b97f4a7c15));
-        n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        n = (n ^ (n >> 27)).wrapping_mul(0x94d049bb133111eb);
-        n ^ (n >> 31)
-    }
-
     pub fn title(&self, id: u32) -> String {
-        const ADJECTIVES: &[&str] = &[
-            "Hidden",
-            "Shattered",
-            "Golden",
-            "Azure",
-            "Vanishing",
-            "Paper",
-            "Forgotten",
-            "Glass",
-            "Silent",
-            "Silver",
-            "Endless",
-            "Midnight",
-        ];
-        const NOUNS: &[&str] = &[
-            "Orchard",
-            "Islands",
-            "Observatory",
-            "Harbor",
-            "Calendar",
-            "Machine",
-            "Archive",
-            "Atlas",
-            "City",
-            "Rain",
-            "Lighthouse",
-            "Journey",
-        ];
         match id {
             1 => "The Last Meridian".into(),
             2 => "Signal at Dawn".into(),
@@ -125,27 +121,21 @@ impl Universe {
             return 0;
         }
         match service {
-            Service::MediaServer => 25,
-            Service::AnimeTracker => self.tracked() + u32::from(self.split()),
+            MediaServer => 25,
+            AnimeTracker => self.tracked() + u32::from(self.split()),
             _ => self.tracked(),
         }
     }
 
     pub fn item_id(&self, service: Service, offset: u32) -> u32 {
-        if service == Service::AnimeTracker && self.split() && offset == self.tracked() {
+        if service == AnimeTracker && self.split() && offset == self.tracked() {
             SECOND_PART
         } else {
             offset + 1
         }
     }
 
-    pub(crate) fn is_split_part(&self, service: Service, id: u32) -> bool {
-        service == Service::AnimeTracker && id == SECOND_PART && self.split()
-    }
-
     pub fn entry(&self, service: Service, id: u32) -> Option<Entry> {
-        use Service::*;
-
         let extra = self.is_split_part(service, id);
         let maximum = if service == MediaServer {
             self.length(service)
@@ -249,6 +239,19 @@ impl Universe {
             .into(),
             revision: 0,
         })
+    }
+
+    pub(crate) fn is_split_part(&self, service: Service, id: u32) -> bool {
+        service == AnimeTracker && id == SECOND_PART && self.split()
+    }
+
+    fn random(&self, id: u32) -> u64 {
+        let mut n = self
+            .seed
+            .wrapping_add(u64::from(id).wrapping_mul(0x9e3779b97f4a7c15));
+        n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        n = (n ^ (n >> 27)).wrapping_mul(0x94d049bb133111eb);
+        n ^ (n >> 31)
     }
 }
 

@@ -1,10 +1,10 @@
-use std::{collections::BTreeMap, fs, sync::Arc};
+use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
 use anyhow::Result;
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{Path, State},
+    extract::{self, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
@@ -30,14 +30,7 @@ pub struct Registry {
 }
 
 impl Registry {
-    fn object(&mut self, media: &'static str, data: Vec<u8>) -> Value {
-        let digest = format!("sha256:{}", hex::encode(Sha256::digest(&data)));
-        let descriptor = json!({"mediaType":media,"digest":digest,"size":data.len()});
-        self.objects.insert(digest, (media, Bytes::from(data)));
-        descriptor
-    }
-
-    pub fn load(dir: &std::path::Path, updates: bool) -> Result<Self> {
+    pub fn load(directory: &Path, updates: bool) -> Result<Self> {
         let mut this = Self::default();
         let arch = match std::env::consts::ARCH {
             "x86_64" => "amd64",
@@ -59,7 +52,10 @@ impl Registry {
                 } else {
                     service.slug()
                 };
-                let binary = this.object(PROVIDER_BINARY_MEDIA_TYPE, fs::read(dir.join(filename))?);
+                let binary = this.object(
+                    PROVIDER_BINARY_MEDIA_TYPE,
+                    fs::read(directory.join(filename))?,
+                );
                 let metadata = json!({
                     "schema": PROVIDER_SCHEMA,
                     "id": id,
@@ -73,13 +69,18 @@ impl Registry {
                 let meta =
                     this.object(PROVIDER_METADATA_MEDIA_TYPE, serde_json::to_vec(&metadata)?);
                 let image = json!({
-                    "schemaVersion": 2, "mediaType": MANIFEST, "artifactType": PROVIDER_ARTIFACT_TYPE,
-                    "config": config, "layers": [meta, binary],
+                    "schemaVersion": 2,
+                    "mediaType": MANIFEST,
+                    "artifactType": PROVIDER_ARTIFACT_TYPE,
+                    "config": config,
+                    "layers": [meta, binary],
                 });
                 let mut manifest = this.object(MANIFEST, serde_json::to_vec(&image)?);
-                manifest["platform"] = json!({"architecture": arch, "os": "linux"});
+                manifest["platform"] = json!({ "architecture": arch, "os": "linux" });
                 let release = json!({
-                    "schemaVersion": 2, "mediaType": INDEX, "artifactType": PROVIDER_ARTIFACT_TYPE,
+                    "schemaVersion": 2,
+                    "mediaType": INDEX,
+                    "artifactType": PROVIDER_ARTIFACT_TYPE,
                     "manifests": [manifest],
                 });
                 let index = this.object(INDEX, serde_json::to_vec(&release)?);
@@ -110,13 +111,24 @@ impl Registry {
             .route("/v2/demo/providers/blobs/{reference}", get(fetch))
             .with_state(self.clone())
     }
+
+    fn object(&mut self, media: &'static str, data: Vec<u8>) -> Value {
+        let digest = format!("sha256:{}", hex::encode(Sha256::digest(&data)));
+        let descriptor = json!({ "mediaType": media, "digest": digest, "size": data.len() });
+        self.objects.insert(digest, (media, Bytes::from(data)));
+        descriptor
+    }
 }
 
 async fn tags(State(registry): State<Arc<Registry>>) -> Json<Value> {
-    Json(json!({"name":"demo/providers","tags":registry.tags.keys().collect::<Vec<_>>()}))
+    let tags: Vec<_> = registry.tags.keys().collect();
+    Json(json!({ "name": "demo/providers", "tags": tags }))
 }
 
-async fn fetch(State(registry): State<Arc<Registry>>, Path(reference): Path<String>) -> Response {
+async fn fetch(
+    State(registry): State<Arc<Registry>>,
+    extract::Path(reference): extract::Path<String>,
+) -> Response {
     let digest = registry.tags.get(&reference).unwrap_or(&reference);
     let Some((kind, bytes)) = registry.objects.get(digest) else {
         return StatusCode::NOT_FOUND.into_response();

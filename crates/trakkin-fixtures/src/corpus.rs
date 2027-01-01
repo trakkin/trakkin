@@ -1,98 +1,19 @@
-use std::{fmt::Write, fs, path::Path, process::Command};
+use std::{
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use anyhow::{Result, ensure};
-use trakkin_mappings_corpus::{Corpus, GitRepository};
+use trakkin_mappings_corpus::{Corpus, GitRepository, SHARD_LIMITS};
+use trakkin_mappings_language::{parse, parse_with_limits};
 
 use crate::{
     MAINTAINER, SECOND_PART, Scenario,
     Service::{self, AnimeTracker, MediaServer, TvTracker},
     Universe,
 };
-
-fn manifest() -> String {
-    let mut text = String::from(
-        r#"version = 1
-instance = "demo"
-licenses = ["CC0-1.0"]
-classes = ["video"]
-"#,
-    );
-    for service in [TvTracker, AnimeTracker, MediaServer] {
-        text.push_str(&format!("[namespaces.\"{}\".references]\n", service.id()));
-        text.push_str("'series/[0-9]+' = { episode = [\"episode\"] }\n");
-    }
-    text
-}
-
-fn folder(root: &Path, other: Service) -> std::path::PathBuf {
-    let mut ids = [TvTracker.id(), other.id()];
-    ids.sort_unstable();
-    root.join("mappings").join(ids.join("+"))
-}
-
-pub(crate) fn git_command() -> Command {
-    let mut command = Command::new("git");
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(key);
-        }
-    }
-    command
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .args(["-c", "core.hooksPath=/dev/null"]);
-    command
-}
-
-fn git(root: &Path, args: &[&str]) -> Result<()> {
-    let output = git_command()
-        .current_dir(root)
-        .env("GIT_AUTHOR_DATE", "2025-01-01T00:00:00Z")
-        .env("GIT_COMMITTER_DATE", "2025-01-01T00:00:00Z")
-        .args(args)
-        .output()?;
-    ensure!(
-        output.status.success(),
-        "git {}: {}",
-        args[0],
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(())
-}
-
-pub fn checkout(root: &Path) -> Result<Corpus> {
-    Ok(Corpus::local_inferred(
-        GitRepository::open(root)?,
-        "refs/heads/main",
-    )?)
-}
-
-fn commit(root: &Path, message: &str) -> Result<()> {
-    git(root, &["add", "--all"])?;
-    git(root, &["commit", "-m", message])?;
-    git(root, &["update-server-info"])
-}
-
-fn pair(id: u32, other: Service) -> String {
-    let (left, right) = (TvTracker.reference(id), other.reference(id));
-    format!(
-        "{left} <=> {right}\n\n{left} :: episode(episode=1..24) <=> {right} :: episode(episode=1..24)\n\n"
-    )
-}
-
-fn write_shard(path: &Path, text: &str) -> Result<()> {
-    let mut records =
-        trakkin_mappings_language::parse_with_limits(text, trakkin_mappings_corpus::SHARD_LIMITS)?
-            .into_records();
-    records.sort_by_cached_key(|record| record.assertion_id());
-    let output = records
-        .iter()
-        .map(|record| record.format())
-        .collect::<Vec<_>>()
-        .join("\n");
-    fs::write(path, output)?;
-    Ok(())
-}
 
 pub fn generate(root: &Path, world: &Universe, editorial: bool) -> Result<()> {
     if root.join(".git").exists() {
@@ -156,7 +77,7 @@ pub fn generate(root: &Path, world: &Universe, editorial: bool) -> Result<()> {
 pub fn correct(root: &Path) -> Result<()> {
     let path = folder(root, AnimeTracker).join("00/0.trk");
     let mut text = fs::read_to_string(&path)?;
-    let mapping = trakkin_mappings_language::parse(&pair(7, AnimeTracker))?;
+    let mapping = parse(&pair(7, AnimeTracker))?;
     for record in mapping.records() {
         let formatted = record.format();
         if text.contains(&formatted) {
@@ -168,4 +89,87 @@ pub fn correct(root: &Path) -> Result<()> {
     }
     write_shard(&path, &text)?;
     commit(root, "data(demo): change Lost in Transit mapping")
+}
+
+pub fn checkout(root: &Path) -> Result<Corpus> {
+    Ok(Corpus::local_inferred(
+        GitRepository::open(root)?,
+        "refs/heads/main",
+    )?)
+}
+
+pub(crate) fn git_command() -> Command {
+    let mut command = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "core.hooksPath=/dev/null"]);
+    command
+}
+
+fn manifest() -> String {
+    let mut text = String::from(
+        r#"version = 1
+instance = "demo"
+licenses = ["CC0-1.0"]
+classes = ["video"]
+"#,
+    );
+    for service in [TvTracker, AnimeTracker, MediaServer] {
+        text.push_str(&format!("[namespaces.\"{}\".references]\n", service.id()));
+        text.push_str("'series/[0-9]+' = { episode = [\"episode\"] }\n");
+    }
+    text
+}
+
+fn folder(root: &Path, other: Service) -> PathBuf {
+    let mut ids = [TvTracker.id(), other.id()];
+    ids.sort_unstable();
+    root.join("mappings").join(ids.join("+"))
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<()> {
+    let output = git_command()
+        .current_dir(root)
+        .env("GIT_AUTHOR_DATE", "2025-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2025-01-01T00:00:00Z")
+        .args(args)
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "git {}: {}",
+        args[0],
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+fn commit(root: &Path, message: &str) -> Result<()> {
+    git(root, &["add", "--all"])?;
+    git(root, &["commit", "-m", message])?;
+    git(root, &["update-server-info"])
+}
+
+fn pair(id: u32, other: Service) -> String {
+    let (left, right) = (TvTracker.reference(id), other.reference(id));
+    format!(
+        "{left} <=> {right}\n\n{left} :: episode(episode=1..24) <=> {right} :: episode(episode=1..24)\n\n"
+    )
+}
+
+fn write_shard(path: &Path, text: &str) -> Result<()> {
+    let mut records = parse_with_limits(text, SHARD_LIMITS)?.into_records();
+    records.sort_by_cached_key(|record| record.assertion_id());
+    let output = records
+        .iter()
+        .map(|record| record.format())
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(path, output)?;
+    Ok(())
 }
