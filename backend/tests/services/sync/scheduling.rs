@@ -69,9 +69,9 @@ async fn an_observation_committed_after_the_plan_revokes_it() {
         r#"
 UPDATE catalog_items
 SET document = jsonb_set(document, '{state,fields,0,value,value}', '9')
-WHERE source_id = $1
+WHERE library_id = $1
 "#,
-        "UPDATE catalog_source_updates SET revision = revision + 1 WHERE source_id = $1",
+        "UPDATE catalog_library_updates SET revision = revision + 1 WHERE library_id = $1",
     ] {
         let updated = sqlx::query(statement).bind(SOURCE).execute(&mut *writer);
         assert!(updated.await.unwrap().rows_affected() > 0);
@@ -95,7 +95,7 @@ async fn an_offline_source_allows_a_preview_but_no_run_until_it_is_back() {
     let pool = &harness.database.pool;
     let target = async |column: &'static str| {
         let statement = format!(
-            "SELECT {column} FROM sync_policy_sources WHERE policy_id = $1 AND source_id = $2"
+            "SELECT {column} FROM sync_policy_libraries WHERE policy_id = $1 AND library_id = $2"
         );
         sqlx::query_scalar::<_, bool>(AssertSqlSafe(statement))
             .bind(saved.id)
@@ -104,11 +104,11 @@ async fn an_offline_source_allows_a_preview_but_no_run_until_it_is_back() {
             .await
             .unwrap()
     };
-    let retry_now = "UPDATE sync_policy_sources SET retry_at = current_timestamp";
+    let retry_now = "UPDATE sync_policy_libraries SET retry_at = current_timestamp";
     *harness.gateway.unavailable.lock().unwrap() = true;
     let descriptions = harness.gateway.descriptions();
-    let request = &saved.draft.request;
-    let preview = service.preview_request(ADMIN_ID, request).await.unwrap();
+    let request = &saved.draft.route;
+    let preview = service.preview_sync(ADMIN_ID, request).await.unwrap();
     assert_eq!(preview.writes.len(), 4);
     assert_eq!(harness.gateway.descriptions(), descriptions);
     assert!(harness.gateway.lookups.lock().unwrap().is_empty());
@@ -126,7 +126,7 @@ async fn an_offline_source_allows_a_preview_but_no_run_until_it_is_back() {
     assert!(!service.store.queue_due().await.unwrap());
     assert!(catalog.claim().await.unwrap().is_some());
     assert!(!service.store.queue_due().await.unwrap());
-    catalog.recover().await.unwrap();
+    catalog.requeue_interrupted().await.unwrap();
     assert!(service.store.queue_due().await.unwrap());
     assert!(service.plan_next().await.unwrap());
     assert!(target("retry_at > current_timestamp + INTERVAL '9 minutes'").await);
@@ -153,7 +153,7 @@ async fn a_requested_run_looks_at_the_sources_first() {
     service.start(ADMIN_ID, policy.id, true).await.unwrap();
     assert!(!service.plan_next().await.unwrap());
     let scanned = sqlx::query_scalar::<_, Uuid>(
-        "SELECT source_id FROM catalog_scans WHERE status = 'queued'",
+        "SELECT library_id FROM catalog_scans WHERE status = 'queued'",
     )
     .fetch_all(&harness.database.pool)
     .await
@@ -189,7 +189,7 @@ async fn an_unmatched_item_is_checked_daily_without_filling_the_history() {
 SELECT
     retry_at > current_timestamp + INTERVAL '23 hours' AS daily,
     (SELECT count(*) FROM activity WHERE kind = 'run') AS entries
-FROM sync_policy_sources WHERE policy_id = $1 AND source_id = $2
+FROM sync_policy_libraries WHERE policy_id = $1 AND library_id = $2
 "#,
     )
     .bind(policy.id)
@@ -209,7 +209,10 @@ async fn excluding_a_library_pauses_its_policies_and_keeps_changes_that_may_have
     let run = harness.plan(&policy, false).await;
     let lease = store.claim_delivery().await.unwrap().unwrap();
     let sent = store.claim_writes(&lease, 1).await.unwrap().remove(0);
-    let dispatched = store.mark_dispatched(&lease, &[sent.id], &[]).await;
+    let dispatched = harness
+        .service
+        .mark_dispatched(&lease, &[sent.id], &[])
+        .await;
     dispatched.unwrap();
     let pool = harness.database.pool.clone();
     let connections = ConnectionStore::new(pool, ConnectionMasterKey::new([7; 32]));

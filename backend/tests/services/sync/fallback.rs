@@ -32,7 +32,7 @@ fn entry(key: &str, address: ContentAddress, played: bool) -> Item {
 impl Gateway for Library {
     async fn list_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         _: Option<String>,
         _: u32,
     ) -> Result<ItemPage, Error> {
@@ -67,7 +67,7 @@ impl Gateway for Library {
         })
     }
 
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+    async fn describe(&self, target: &LibraryTarget) -> Result<Profile, Error> {
         let writable = target.id == DESTINATION;
         let remote = BTreeSet::from(["first".into(), "other".into()]);
         Ok(Profile {
@@ -86,7 +86,7 @@ impl Gateway for Library {
         })
     }
 
-    async fn lookup(&self, _: &SourceTarget, refs: Vec<String>) -> Result<Vec<Lookup>, Error> {
+    async fn lookup(&self, _: &LibraryTarget, refs: Vec<String>) -> Result<Vec<Lookup>, Error> {
         self.requests.lock().unwrap().push(refs.clone());
         Ok(refs
             .into_iter()
@@ -114,7 +114,7 @@ impl Gateway for Library {
 
     async fn get_items(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         _: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
         unreachable!()
@@ -122,7 +122,7 @@ impl Gateway for Library {
 
     async fn write_batch(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         _: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
         unreachable!()
@@ -134,7 +134,7 @@ async fn other_identifiers_are_only_tried_for_what_the_first_ones_did_not_find()
     let harness = Harness::open(Library::default()).await;
     harness.scan().await;
     let mut draft = policy(true);
-    draft.request.rules.create_entries = true;
+    draft.route.rules.create_entries = true;
     let policy = harness.save(draft).await;
     // Nothing is remembered from the first run.
     for _ in 0..2 {

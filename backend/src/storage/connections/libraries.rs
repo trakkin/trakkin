@@ -139,7 +139,7 @@ SELECT EXISTS(
         }
         let known: Vec<Uuid> = sqlx::query_scalar(
             r#"
-SELECT id FROM sources
+SELECT id FROM libraries
 WHERE connection_id = $1 AND removed_at IS NULL
 FOR UPDATE
 "#,
@@ -156,7 +156,7 @@ FOR UPDATE
         }
         let excluded: Vec<Uuid> = sqlx::query_scalar(
             r#"
-SELECT id FROM sources
+SELECT id FROM libraries
 WHERE connection_id = $1 AND included AND NOT (id = any($2))
 "#,
         )
@@ -167,7 +167,7 @@ WHERE connection_id = $1 AND included AND NOT (id = any($2))
         suspend(&mut tx, &excluded, selection.confirm_sync_impact).await?;
         let changed = sqlx::query(
             r#"
-UPDATE sources SET included = (id = any($2))
+UPDATE libraries SET included = (id = any($2))
 WHERE
     connection_id = $1
     AND removed_at IS NULL
@@ -224,7 +224,7 @@ SELECT
     s.connection_id, s.id, s.account_id, a.display_name AS account_display_name,
     s.display_name, s.icon IS NOT NULL AND c.status = 'ready' AS icon,
     s.kind_namespace, s.kind_name, s.availability, s.included
-FROM sources s
+FROM libraries s
 JOIN accounts a ON a.id = s.account_id
 JOIN connections c ON c.id = s.connection_id
 WHERE s.removed_at IS NULL AND a.removed_at IS NULL AND "#,

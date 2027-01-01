@@ -33,7 +33,7 @@ impl OperationsStore {
         Ok(sqlx::query_as(
             r#"
 SELECT
-    s.id AS source_id,
+    s.id AS library_id,
     s.display_name AS name,
     coalesce(origin.restore_quarantined, FALSE) AS quarantined,
     u.restore_pending,
@@ -43,7 +43,7 @@ SELECT
     (
         SELECT history_error
         FROM catalog_scans
-        WHERE source_id = s.id AND status IN ('complete', 'partial')
+        WHERE library_id = s.id AND status IN ('complete', 'partial')
         ORDER BY revision DESC
         LIMIT 1
     ) AS history_error,
@@ -51,20 +51,20 @@ SELECT
     (extract(EPOCH FROM work.uncertain) * 1000)::bigint AS oldest_uncertain_at,
     (extract(EPOCH FROM work.retry) * 1000)::bigint AS next_retry_at,
     (extract(EPOCH FROM work.quota) * 1000)::bigint AS rate_limited_until
-FROM sources s
+FROM libraries s
 JOIN connections c ON s.connection_id = c.id
-JOIN catalog_source_updates u ON u.source_id = s.id
+JOIN catalog_library_updates u ON u.library_id = s.id
 LEFT JOIN providers p ON p.provider_id = c.provider_id
 LEFT JOIN provider_sources origin ON origin.id = p.source_id
 LEFT JOIN
     catalog_event_cursors h
     ON
-        h.source_id = s.id
+        h.library_id = s.id
         AND h.connection_revision = c.execution_revision
         AND h.artifact_id = p.artifact_id
 LEFT JOIN LATERAL (
     SELECT finished_at FROM catalog_scans
-    WHERE source_id = s.id AND status = 'complete'
+    WHERE library_id = s.id AND status = 'complete'
     ORDER BY revision DESC LIMIT 1
 ) scan ON TRUE
 LEFT JOIN LATERAL (
@@ -84,7 +84,7 @@ LEFT JOIN LATERAL (
         ) AS quota
     FROM sync_writes w JOIN sync_runs r ON r.id = w.run_id
     WHERE
-        w.source_id = s.id
+        w.library_id = s.id
         AND w.status IN ('queued', 'uncertain', 'reading_back')
 ) work ON TRUE
 WHERE

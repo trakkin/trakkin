@@ -362,7 +362,7 @@ provider_key_namespace,
 provider_key_value ON accounts
 FOR EACH ROW EXECUTE FUNCTION guard_account_owner();
 
-CREATE TABLE sources (
+CREATE TABLE libraries (
     id UUID PRIMARY KEY,
     connection_id UUID NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
     account_id UUID NOT NULL,
@@ -391,21 +391,21 @@ CREATE TABLE sources (
     UNIQUE (id, connection_id)
 );
 
-CREATE INDEX sources_account_idx ON sources (account_id, availability);
+CREATE INDEX libraries_account ON libraries (account_id, availability);
 
-CREATE FUNCTION guard_source_connection()
+CREATE FUNCTION guard_library_connection()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.connection_id IS DISTINCT FROM OLD.connection_id THEN
-        RAISE EXCEPTION 'Sources cannot be moved between connections' USING ERRCODE='23514';
+        RAISE EXCEPTION 'Libraries cannot be moved between connections' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
 END
 $$;
 
-CREATE TRIGGER source_connection_immutable
-BEFORE UPDATE OF connection_id ON sources
-FOR EACH ROW EXECUTE FUNCTION guard_source_connection();
+CREATE TRIGGER library_connection_immutable
+BEFORE UPDATE OF connection_id ON libraries
+FOR EACH ROW EXECUTE FUNCTION guard_library_connection();
 
 CREATE TABLE connection_discoveries (
     connection_id UUID PRIMARY KEY REFERENCES connections(
@@ -626,7 +626,7 @@ CREATE INDEX notifications_user ON notifications (
 
 CREATE TABLE catalog_scans (
     id UUID PRIMARY KEY,
-    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     revision BIGINT GENERATED ALWAYS AS IDENTITY,
     status TEXT NOT NULL CHECK (
         status IN ('queued', 'running', 'complete', 'partial', 'failed')
@@ -644,18 +644,18 @@ CREATE TABLE catalog_scans (
 
 -- Without a timer, retries stop after about an hour.
 CREATE FUNCTION scan_retry_at(
-    source UUID, attempt INTEGER, minimum_seconds BIGINT
+    library UUID, attempt INTEGER, minimum_seconds BIGINT
 )
 RETURNS TIMESTAMPTZ LANGUAGE sql STABLE AS $$
     SELECT background_retry_at(attempt, coalesce(minimum_seconds, 0))
-    FROM sources s
+    FROM libraries s
     JOIN connections c ON c.id = s.connection_id
-    WHERE s.id = source AND (attempt < 6 OR c.timer IS NOT NULL)
+    WHERE s.id = library AND (attempt < 6 OR c.timer IS NOT NULL)
 $$;
 
-CREATE UNIQUE INDEX catalog_one_active_scan ON catalog_scans (source_id)
+CREATE UNIQUE INDEX catalog_one_active_scan ON catalog_scans (library_id)
 WHERE status IN ('queued', 'running');
-CREATE INDEX catalog_scan_history ON catalog_scans (source_id, revision DESC);
+CREATE INDEX catalog_scan_history ON catalog_scans (library_id, revision DESC);
 CREATE INDEX catalog_scan_queue ON catalog_scans (revision)
 WHERE status = 'queued';
 
@@ -673,7 +673,7 @@ CREATE TYPE CATALOG_ARTWORK AS (
 );
 
 CREATE TABLE catalog_items (
-    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
     parent_key TEXT,
     sort_order BIGINT[] NOT NULL,
@@ -697,17 +697,17 @@ CREATE TABLE catalog_items (
     finished TEXT,
     tracked BOOLEAN NOT NULL,
     removed_at TIMESTAMPTZ,
-    PRIMARY KEY (source_id, item_key),
+    PRIMARY KEY (library_id, item_key),
     CHECK (parent_key IS DISTINCT FROM item_key)
 );
 CREATE INDEX catalog_items_browse ON catalog_items (
-    source_id, parent_key, sort_order, item_key
+    library_id, parent_key, sort_order, item_key
 ) WHERE tracked AND removed_at IS NULL;
 CREATE INDEX catalog_items_reference ON catalog_items USING gin (
     item_references
 );
 CREATE INDEX catalog_items_changes ON catalog_items (
-    source_id, changed_revision
+    library_id, changed_revision
 ) WHERE removed_at IS NULL;
 CREATE INDEX catalog_items_roots ON catalog_items USING gin (
     address_roots
@@ -717,17 +717,17 @@ CREATE INDEX catalog_items_title ON catalog_items USING gin (
 );
 
 CREATE TABLE catalog_sightings (
-    source_id UUID NOT NULL,
+    library_id UUID NOT NULL,
     item_key TEXT NOT NULL,
     scan_id UUID REFERENCES catalog_scans(id) ON DELETE SET NULL,
     observed_at TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (source_id, item_key),
-    FOREIGN KEY (source_id, item_key)
-    REFERENCES catalog_items(source_id, item_key) ON DELETE CASCADE
+    PRIMARY KEY (library_id, item_key),
+    FOREIGN KEY (library_id, item_key)
+    REFERENCES catalog_items(library_id, item_key) ON DELETE CASCADE
 ) WITH (fillfactor = 80);
 
-CREATE TABLE catalog_source_updates (
-    source_id UUID PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+CREATE TABLE catalog_library_updates (
+    library_id UUID PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
     revision BIGINT NOT NULL DEFAULT 0,
     addresses BIGINT NOT NULL DEFAULT 0,
     restore_pending BOOLEAN NOT NULL DEFAULT FALSE,
@@ -738,12 +738,12 @@ CREATE TABLE catalog_source_updates (
 CREATE FUNCTION initialize_catalog_revision() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
-    INSERT INTO catalog_source_updates (source_id) VALUES (NEW.id);
+    INSERT INTO catalog_library_updates (library_id) VALUES (NEW.id);
     RETURN NEW;
 END;
 $$;
 
-CREATE TRIGGER catalog_revision_created AFTER INSERT ON sources
+CREATE TRIGGER catalog_revision_created AFTER INSERT ON libraries
 FOR EACH ROW EXECUTE FUNCTION initialize_catalog_revision();
 
 CREATE TABLE sync_policies (
@@ -753,7 +753,7 @@ CREATE TABLE sync_policies (
     name TEXT NOT NULL,
     enabled BOOLEAN NOT NULL,
     review BOOLEAN NOT NULL,
-    request JSONB NOT NULL,
+    route JSONB NOT NULL,
     pending_at TIMESTAMPTZ,
     pending_review BOOLEAN NOT NULL DEFAULT FALSE,
     pending_trigger TEXT CHECK (
@@ -762,9 +762,9 @@ CREATE TABLE sync_policies (
     mapping_revision TEXT
 );
 
-CREATE TABLE sync_policy_sources (
+CREATE TABLE sync_policy_libraries (
     policy_id UUID NOT NULL REFERENCES sync_policies(id) ON DELETE CASCADE,
-    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('source', 'destination')),
     position INTEGER NOT NULL,
     approved_profile TEXT,
@@ -775,10 +775,12 @@ CREATE TABLE sync_policy_sources (
     retries INTEGER NOT NULL DEFAULT 0,
     retry_at TIMESTAMPTZ,
     CHECK (verified <= requested),
-    PRIMARY KEY (policy_id, source_id),
+    PRIMARY KEY (policy_id, library_id),
     UNIQUE (policy_id, role, position)
 );
-CREATE INDEX sync_policies_by_source ON sync_policy_sources (source_id, role);
+CREATE INDEX sync_policies_by_library ON sync_policy_libraries (
+    library_id, role
+);
 
 CREATE TABLE sync_runs (
     id UUID PRIMARY KEY,
@@ -825,15 +827,15 @@ WHERE status IN ('queued', 'planning');
 
 CREATE TABLE sync_run_destinations (
     run_id UUID NOT NULL REFERENCES sync_runs(id) ON DELETE CASCADE,
-    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     generation BIGINT NOT NULL CHECK (generation > 0),
-    PRIMARY KEY (run_id, source_id)
+    PRIMARY KEY (run_id, library_id)
 );
 
 CREATE FUNCTION request_sync_work() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE sync_policy_sources SET requested = requested + 1, retry_at = NEW.pending_at, retries = 0
+    UPDATE sync_policy_libraries SET requested = requested + 1, retry_at = NEW.pending_at, retries = 0
     WHERE policy_id = NEW.id AND role = 'destination';
     RETURN NEW;
 END;
@@ -850,7 +852,7 @@ CREATE TABLE sync_finding_groups (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     run_id UUID NOT NULL REFERENCES sync_runs(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
-    source_id UUID,
+    library_id UUID,
     count BIGINT NOT NULL CHECK (count > 0)
 );
 CREATE INDEX sync_finding_groups_by_run ON sync_finding_groups (run_id, id);
@@ -874,13 +876,13 @@ SELECT
         a.provider_key_namespace, a.provider_key_value,
         s.provider_key_namespace, s.provider_key_value
     )::TEXT, 'UTF8')), 'hex') AS catalog
-FROM sources AS s
+FROM libraries AS s
 INNER JOIN accounts AS a ON s.account_id = a.id;
 
 CREATE TABLE sync_writes (
     id UUID PRIMARY KEY,
     run_id UUID NOT NULL REFERENCES sync_runs(id) ON DELETE CASCADE,
-    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
     title TEXT NOT NULL,
     impact TEXT[] NOT NULL,
@@ -915,11 +917,11 @@ CREATE TABLE sync_writes (
         'cancelled'
     )),
     error TEXT,
-    UNIQUE (run_id, source_id, id)
+    UNIQUE (run_id, library_id, id)
 );
 CREATE INDEX sync_writes_queue ON sync_writes (status, run_id, id);
 CREATE INDEX sync_writes_by_run ON sync_writes (run_id, id);
-CREATE INDEX sync_source_write_queue ON sync_writes (source_id, run_id, id)
+CREATE INDEX sync_library_write_queue ON sync_writes (library_id, run_id, id)
 WHERE status IN ('queued', 'dispatching', 'reading_back');
 CREATE INDEX sync_unconfirmed_item ON sync_writes (
     dispatch_catalog, item_key
@@ -929,7 +931,7 @@ WHERE status IN ('uncertain', 'dispatching', 'reading_back') AND attempts > 0;
 CREATE VIEW recovery_catalogs AS
 SELECT DISTINCT w.run_id, s.catalog
 FROM sync_runs r JOIN sync_writes w ON w.run_id = r.id
-JOIN sync_catalogs s ON s.id = w.source_id
+JOIN sync_catalogs s ON s.id = w.library_id
 WHERE r.trigger = 'recovery' AND (
     (r.status = 'applying' AND w.status = 'queued')
     OR w.status IN ('dispatching', 'reading_back')
@@ -937,29 +939,29 @@ WHERE r.trigger = 'recovery' AND (
 );
 
 CREATE TABLE sync_deliveries (
-    source_id UUID PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
     catalog TEXT NOT NULL UNIQUE,
     lease UUID NOT NULL UNIQUE,
     expires_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE INDEX sync_writes_recovery ON sync_writes (
-    source_id, item_key, before_revision
+    library_id, item_key, before_revision
 )
 WHERE before_revision IS NOT NULL;
 
 CREATE TABLE catalog_field_origins (
-    source_id UUID NOT NULL,
+    library_id UUID NOT NULL,
     item_key TEXT NOT NULL,
     field_key JSONB NOT NULL,
     write_id UUID NOT NULL REFERENCES sync_writes(id) ON DELETE CASCADE,
-    PRIMARY KEY (source_id, item_key, field_key),
-    FOREIGN KEY (source_id, item_key)
-    REFERENCES catalog_items(source_id, item_key) ON DELETE CASCADE
+    PRIMARY KEY (library_id, item_key, field_key),
+    FOREIGN KEY (library_id, item_key)
+    REFERENCES catalog_items(library_id, item_key) ON DELETE CASCADE
 );
 
 CREATE TABLE catalog_item_versions (
-    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
     valid_from BIGINT NOT NULL,
     valid_until BIGINT NOT NULL CHECK (valid_until > valid_from),
@@ -970,16 +972,16 @@ CREATE TABLE catalog_item_versions (
     version_scan UUID,
     removed_at TIMESTAMPTZ,
     document JSONB NOT NULL,
-    PRIMARY KEY (source_id, item_key, valid_from)
+    PRIMARY KEY (library_id, item_key, valid_from)
 );
 CREATE INDEX catalog_versions_expiry ON catalog_item_versions (superseded_at);
 CREATE INDEX catalog_versions_revision ON catalog_item_versions (
-    source_id, valid_until
+    library_id, valid_until
 );
 
 CREATE VIEW catalog_versions AS
 SELECT
-    c.user_id, v.source_id, v.item_key, v.valid_from, v.valid_until,
+    c.user_id, v.library_id, v.item_key, v.valid_from, v.valid_until,
     (extract(EPOCH FROM v.version_at) * 1000)::BIGINT AS observed_at,
     p.version AS provider_version,
     v.version_write AS write_id,
@@ -991,7 +993,7 @@ SELECT
     v.document
 FROM (
     SELECT
-        source_id,
+        library_id,
         item_key,
         valid_from,
         valid_until,
@@ -1001,7 +1003,7 @@ FROM (
     FROM catalog_item_versions
     UNION ALL
     SELECT
-        source_id,
+        library_id,
         item_key,
         valid_from,
         NULL AS valid_until,
@@ -1010,7 +1012,7 @@ FROM (
         version_write, version_scan, removed_at, document
     FROM catalog_items
 ) v
-JOIN sources s ON s.id = v.source_id
+JOIN libraries s ON s.id = v.library_id
 JOIN connections c ON c.id = s.connection_id
 LEFT JOIN provider_installations p ON p.artifact_id = v.version_artifact;
 
@@ -1018,17 +1020,17 @@ CREATE FUNCTION archive_item_version() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO catalog_item_versions (
-        source_id, item_key, valid_from, valid_until, version_at,
+        library_id, item_key, valid_from, valid_until, version_at,
         version_artifact, version_write, version_scan, removed_at, document
     ) VALUES (
-        OLD.source_id, OLD.item_key, OLD.valid_from, NEW.valid_from, OLD.version_at,
+        OLD.library_id, OLD.item_key, OLD.valid_from, NEW.valid_from, OLD.version_at,
         OLD.version_artifact, OLD.version_write, OLD.version_scan, OLD.removed_at,
         jsonb_set(jsonb_set(OLD.document, '{artwork}', '{}'), '{metadata}', '{}')
     );
     IF NEW.removed_at IS NOT NULL THEN
         NEW.document := jsonb_set(NEW.document, '{state}', 'null');
         DELETE FROM catalog_field_origins
-        WHERE source_id = NEW.source_id AND item_key = NEW.item_key;
+        WHERE library_id = NEW.library_id AND item_key = NEW.item_key;
     END IF;
     RETURN NEW;
 END
@@ -1040,17 +1042,17 @@ EXECUTE FUNCTION archive_item_version();
 
 CREATE TABLE catalog_checkpoints (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     revision BIGINT NOT NULL,
     captured_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     artifact_id UUID NOT NULL,
     complete BOOLEAN NOT NULL,
     scan_id UUID UNIQUE,
     run_id UUID,
-    UNIQUE (source_id, run_id)
+    UNIQUE (library_id, run_id)
 );
 CREATE INDEX catalog_checkpoint_history ON catalog_checkpoints (
-    source_id, captured_at DESC, id DESC
+    library_id, captured_at DESC, id DESC
 );
 CREATE INDEX catalog_checkpoint_expiry ON catalog_checkpoints (captured_at);
 
@@ -1058,16 +1060,16 @@ CREATE FUNCTION checkpoint_catalog(
     library UUID, artifact UUID, scan UUID, run UUID
 )
 RETURNS VOID LANGUAGE sql AS $$
-    INSERT INTO catalog_checkpoints (source_id, revision, artifact_id, complete, scan_id, run_id)
-    SELECT u.source_id, u.revision, artifact,
+    INSERT INTO catalog_checkpoints (library_id, revision, artifact_id, complete, scan_id, run_id)
+    SELECT u.library_id, u.revision, artifact,
         COALESCE((
             SELECT s.status = 'complete' AND (coalesce(s.id = scan, false) OR EXISTS (
                 SELECT 1 FROM catalog_checkpoints c WHERE c.scan_id = s.id AND c.artifact_id = artifact
             )) FROM catalog_scans s
-            WHERE s.source_id = library AND s.status <> 'queued'
+            WHERE s.library_id = library AND s.status <> 'queued'
             ORDER BY s.revision DESC LIMIT 1
         ), FALSE) AND NOT u.restore_pending, scan, run
-    FROM catalog_source_updates u WHERE u.source_id = library
+    FROM catalog_library_updates u WHERE u.library_id = library
     ON CONFLICT DO NOTHING
 $$;
 
@@ -1075,7 +1077,7 @@ CREATE FUNCTION checkpoint_provider() RETURNS TRIGGER
 LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM checkpoint_catalog(s.id, OLD.artifact_id, NULL, NULL)
-    FROM sources s JOIN connections c ON c.id = s.connection_id
+    FROM libraries s JOIN connections c ON c.id = s.connection_id
     WHERE c.provider_id = OLD.provider_id AND s.removed_at IS NULL AND s.included;
     RETURN NEW;
 END
@@ -1099,7 +1101,7 @@ CREATE TABLE activity (
     user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
     status TEXT NOT NULL,
-    source_id UUID,
+    library_id UUID,
     item_key TEXT,
     run_id UUID,
     write_id UUID,
@@ -1114,7 +1116,7 @@ CREATE TABLE activity (
 CREATE INDEX activity_timeline ON activity (user_id, occurred_at DESC, id);
 
 CREATE TABLE catalog_event_cursors (
-    source_id UUID PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
     connection_revision BIGINT NOT NULL,
     artifact_id UUID NOT NULL,
     replay_cursor TEXT,
@@ -1125,22 +1127,22 @@ CREATE TABLE catalog_event_cursors (
 
 CREATE TABLE catalog_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     event_key TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('started', 'progressed', 'completed')),
     item_key TEXT,
     occurred_at TIMESTAMPTZ NOT NULL,
     document JSONB NOT NULL,
     deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    UNIQUE (source_id, event_key)
+    UNIQUE (library_id, event_key)
 );
 CREATE INDEX catalog_event_history ON catalog_events (
-    source_id, item_key, occurred_at DESC, id
+    library_id, item_key, occurred_at DESC, id
 );
 
 CREATE TABLE sync_event_dispatches (
     catalog TEXT NOT NULL,
-    source_id UUID NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    library_id UUID NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     item_key TEXT NOT NULL,
     event_key TEXT NOT NULL,
     occurred_at TIMESTAMPTZ NOT NULL,
@@ -1149,13 +1151,13 @@ CREATE TABLE sync_event_dispatches (
     PRIMARY KEY (catalog, item_key, event_key)
 );
 CREATE INDEX sync_event_dispatch_times
-ON sync_event_dispatches (source_id, item_key, occurred_at);
+ON sync_event_dispatches (library_id, item_key, occurred_at);
 
 CREATE VIEW unattributed_events AS
 SELECT e.* FROM catalog_events e
 WHERE NOT e.deleted AND NOT EXISTS (
     SELECT 1 FROM sync_event_dispatches d
     WHERE
-        d.source_id = e.source_id AND d.item_key = e.item_key
+        d.library_id = e.library_id AND d.item_key = e.item_key
         AND d.native_event_id = e.event_key
 );

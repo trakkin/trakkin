@@ -455,6 +455,15 @@ VALUES ('private', $1, 'test', 'info', 'Books', 'Book notice'),
     let post = |path: &str| request(Method::POST, path);
     let own = json_response(get("connections")).await;
     assert_eq!(own[0]["id"], connection.to_string());
+    let missing = get(&format!("activity/{}", Uuid::new_v4()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+    assert_eq!(
+        missing.json::<serde_json::Value>().await.unwrap()["code"],
+        "activity_not_found"
+    );
     let spoofed = get("connections").header("x-trakkin-user", Uuid::new_v4().to_string());
     assert_eq!(status_code(spoofed).await, 401);
     for path in [
@@ -484,7 +493,7 @@ VALUES ('private', $1, 'test', 'info', 'Books', 'Book notice'),
     let notifications = json_response(get("notifications")).await;
     assert_eq!(notifications.as_array().unwrap().len(), 1);
     assert!(notifications[0]["readAt"].is_number());
-    assert_eq!(status_code(post("notifications/clear")).await, 204);
+    assert_eq!(status_code(post("notifications/dismiss")).await, 204);
     let global = host.get("/api/v1/notifications").await;
     assert!(super::find(&global, "id", "global")["readAt"].is_null());
     assert_eq!(status_code(post("auth/logout")).await, 204);

@@ -68,7 +68,7 @@ impl FirstPlay {
 impl Gateway for FirstPlay {
     async fn list_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         _: Option<String>,
         _: u32,
     ) -> Result<ItemPage, Error> {
@@ -87,7 +87,7 @@ impl Gateway for FirstPlay {
 
     async fn list_events(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         _: Option<String>,
         _: u32,
         _: Option<i64>,
@@ -112,10 +112,10 @@ impl Gateway for FirstPlay {
         })
     }
 
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+    async fn describe(&self, target: &LibraryTarget) -> Result<Profile, Error> {
         let writable = target.id == DESTINATION;
         let effect = WriteEffect {
-            affects: [Selection::Progress].into(),
+            affects: [Channel::Progress].into(),
             description: "Marks watched".into(),
         };
         Ok(Profile {
@@ -142,12 +142,12 @@ impl Gateway for FirstPlay {
                     ..capabilities("movie", vec![capability(Field::Completed, writable)])
                 },
             ],
-            write_effects: [(Selection::History, effect)].into(),
+            write_effects: [(Channel::History, effect)].into(),
             ..Default::default()
         })
     }
 
-    async fn lookup(&self, _: &SourceTarget, refs: Vec<String>) -> Result<Vec<Lookup>, Error> {
+    async fn lookup(&self, _: &LibraryTarget, refs: Vec<String>) -> Result<Vec<Lookup>, Error> {
         Ok(refs
             .into_iter()
             .map(|reference| Lookup {
@@ -159,7 +159,7 @@ impl Gateway for FirstPlay {
 
     async fn get_items(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
         let watched = self.written.load(Ordering::SeqCst);
@@ -176,7 +176,7 @@ impl Gateway for FirstPlay {
 
     async fn write_batch(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
         assert_eq!(target.id, DESTINATION);
@@ -202,20 +202,20 @@ impl Gateway for FirstPlay {
     }
 }
 
-async fn sync_first_play(gateway: FirstPlay, selections: &[Selection]) {
+async fn sync_first_play(gateway: FirstPlay, channels: &[Channel]) {
     let single_view = gateway.single_view;
     let harness = Harness::open(gateway).await;
     let store = &harness.service.store;
     harness.scan().await;
     let mut draft = policy(true);
     draft.review = true;
-    draft.request.rules.create_entries = true;
+    draft.route.rules.create_entries = true;
     let resolver = |selection| match selection {
-        Selection::History => Resolver::Merge,
+        Channel::History => Resolver::Merge,
         _ => Resolver::Union,
     };
-    let selections = selections.iter().copied();
-    draft.request.selections = selections
+    let channels = channels.iter().copied();
+    draft.route.channels = channels
         .map(|selection| selected(selection, resolver(selection)))
         .collect();
     let policy = harness.save(draft).await;
@@ -258,15 +258,15 @@ async fn sync_first_play(gateway: FirstPlay, selections: &[Selection]) {
 #[tokio::test]
 async fn a_library_that_keeps_first_plays_sends_and_receives_only_the_first_one() {
     for limited in [SOURCE, DESTINATION] {
-        let selections = [Selection::Progress, Selection::History];
-        sync_first_play(FirstPlay::new(limited, false), &selections).await;
+        let channels = [Channel::Progress, Channel::History];
+        sync_first_play(FirstPlay::new(limited, false), &channels).await;
     }
 }
 
 #[tokio::test]
 async fn progress_keeps_the_time_of_the_first_play_when_it_also_adds_the_series() {
     let gateway = FirstPlay::new(DESTINATION, true);
-    sync_first_play(gateway, &[Selection::Progress]).await;
+    sync_first_play(gateway, &[Channel::Progress]).await;
 }
 
 #[tokio::test]
@@ -274,7 +274,7 @@ async fn a_policy_without_review_adds_entries_and_plays_on_its_own() {
     let harness = Harness::open(FirstPlay::new(DESTINATION, false)).await;
     harness.scan().await;
     let mut draft = policy(true);
-    draft.request.rules.create_entries = true;
+    draft.route.rules.create_entries = true;
     let policy = harness.save(draft).await;
     let run = harness.plan(&policy, false).await;
     let result = harness.deliver(&run).await;

@@ -56,7 +56,7 @@ pub(super) async fn discover(
     let mut postings = 0;
     while !pending.is_empty() {
         let wave = std::mem::take(&mut pending);
-        for batch in wave.chunks(super::MAXIMUM_BATCH) {
+        for batch in wave.chunks(super::MAX_BATCH) {
             let rows = sqlx::query_as::<_, Neighbor>(
                 r#"
 SELECT DISTINCT ON (bucket, digest)

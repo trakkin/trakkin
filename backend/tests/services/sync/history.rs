@@ -37,7 +37,7 @@ fn lecture() -> Item {
 impl Gateway for Archive {
     async fn list_items(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         _: Option<String>,
         _: u32,
     ) -> Result<ItemPage, Error> {
@@ -50,7 +50,7 @@ impl Gateway for Archive {
 
     async fn get_items(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         _: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
         let mut observed = lecture();
@@ -61,11 +61,11 @@ impl Gateway for Archive {
         Ok([("lecture".into(), observed)].into())
     }
 
-    async fn lookup(&self, _: &SourceTarget, _: Vec<String>) -> Result<Vec<Lookup>, Error> {
+    async fn lookup(&self, _: &LibraryTarget, _: Vec<String>) -> Result<Vec<Lookup>, Error> {
         Ok(Vec::new())
     }
 
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+    async fn describe(&self, target: &LibraryTarget) -> Result<Profile, Error> {
         Ok(Profile {
             identity_namespaces: ["archive.private".into()].into(),
             list_events: true,
@@ -81,7 +81,7 @@ impl Gateway for Archive {
 
     async fn list_events(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         _: Option<String>,
         _: u32,
         _: Option<i64>,
@@ -111,7 +111,7 @@ impl Gateway for Archive {
 
     async fn write_batch(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
         let [write] = writes.as_slice() else {
@@ -150,9 +150,9 @@ async fn archive(receipt: bool) -> (Harness<Archive>, Policy) {
         name: "Merge watch history".into(),
         enabled: true,
         review: true,
-        request: PreviewRequest {
-            selections: vec![selected(Selection::History, Resolver::Merge)],
-            ..request([SOURCE], [DESTINATION])
+        route: Route {
+            channels: vec![selected(Channel::History, Resolver::Merge)],
+            ..route([SOURCE], [DESTINATION])
         },
     };
     let policy = harness.save(policy).await;

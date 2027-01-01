@@ -6,8 +6,8 @@ use trakkin_mappings_language::Meaning;
 use uuid::Uuid;
 
 use super::{
-    Contributor, FindingKind, Findings, Preview, PreviewRequest, ProposedWrite, Resolver,
-    Selection, WriteEffects,
+    Channel, Contributor, FindingKind, Findings, Plan, ProposedWrite, Resolver, Route,
+    WriteEffects,
     coverage::{Coverage, Graph, Incomplete},
     fields::{self, Decision, Resolution},
     policy::allowed,
@@ -47,7 +47,7 @@ struct Facts<'a> {
 }
 
 struct Authority<'a> {
-    request: &'a PreviewRequest,
+    route: &'a Route,
     destination: Uuid,
     item: &'a Item,
     anchored: &'a BTreeMap<(Uuid, &'a str), &'a Item>,
@@ -70,8 +70,8 @@ pub(super) fn build_graph<'a>(
 
 fn settle(
     graph: &Graph,
-    request: &PreviewRequest,
-    progress: Option<&super::Selected>,
+    route: &Route,
+    progress: Option<&super::ChannelRule>,
     issues: &mut super::coverage::Issues,
     mut covered: Coverage,
     mut uncovered: Coverage,
@@ -82,12 +82,12 @@ fn settle(
     graph.propagate(&mut covered, false, progress.resolver == Resolver::Union)?;
     graph.propagate(&mut uncovered, true, false)?;
     if progress.resolver == Resolver::Union {
-        return covered.resolve(&uncovered, &request.sources, progress.resolver, issues);
+        return covered.resolve(&uncovered, &route.sources, progress.resolver, issues);
     }
     let (mut resolved, _) =
-        covered.resolve(&uncovered, &request.sources, progress.resolver, issues)?;
+        covered.resolve(&uncovered, &route.sources, progress.resolver, issues)?;
     graph.propagate(&mut resolved, false, true)?;
-    resolved.resolve(&uncovered, &request.sources, progress.resolver, issues)
+    resolved.resolve(&uncovered, &route.sources, progress.resolver, issues)
 }
 
 impl Progress {
@@ -99,12 +99,12 @@ impl Progress {
     fn resolve(
         &mut self,
         graph: &Graph,
-        request: &PreviewRequest,
-        selected: Option<&super::Selected>,
+        route: &Route,
+        selected: Option<&super::ChannelRule>,
     ) -> Result<(), Incomplete> {
         (self.covered, self.uncovered) = settle(
             graph,
-            request,
+            route,
             selected,
             &mut self.issues,
             std::mem::take(&mut self.covered),
@@ -122,7 +122,7 @@ impl Progress {
 
 impl<'a> Facts<'a> {
     fn capture(
-        request: &PreviewRequest,
+        route: &Route,
         items: &'a [(Uuid, Item)],
         graph: &Graph,
         destination: Uuid,
@@ -132,12 +132,12 @@ impl<'a> Facts<'a> {
         let mut repeats = Progress::default();
         let mut completed = Coverage::default();
         let mut incomplete = Coverage::default();
-        let progress = request
-            .selections
+        let progress = route
+            .channels
             .iter()
-            .find(|selected| selected.data == Selection::Progress);
+            .find(|selected| selected.channel == Channel::Progress);
         for (source, item) in items {
-            if request.sources.contains(source) && !item.blocked.contains(&destination) {
+            if route.sources.contains(source) && !item.blocked.contains(&destination) {
                 observations.insert(graph, item, *source, destination);
                 if progress.is_some() {
                     if passes::repeating(item) {
@@ -159,15 +159,15 @@ impl<'a> Facts<'a> {
         }
         let (completed, incomplete) = settle(
             graph,
-            request,
+            route,
             progress,
             &mut ordinary.issues,
             completed,
             incomplete,
         )?;
-        ordinary.resolve(graph, request, progress)?;
+        ordinary.resolve(graph, route, progress)?;
         if !repeats.covered.is_empty() || !repeats.uncovered.is_empty() {
-            repeats.resolve(graph, request, progress)?;
+            repeats.resolve(graph, route, progress)?;
         }
         graph.checked()?;
         Ok(Self {
@@ -181,7 +181,7 @@ impl<'a> Facts<'a> {
 
     fn decide(
         &self,
-        request: &PreviewRequest,
+        route: &Route,
         destination: Uuid,
         item: &Item,
         findings: &mut Findings,
@@ -189,7 +189,7 @@ impl<'a> Facts<'a> {
     ) -> (Pass, BTreeMap<Field, Resolution>) {
         let mut decisions = BTreeMap::new();
         let matches = self.observations.matched(item);
-        let mut pass = Pass::select(request, item, &matches);
+        let mut pass = Pass::select(route, item, &matches);
         let progress = if pass.uses_repeat_progress() {
             &self.repeats
         } else {
@@ -207,30 +207,30 @@ impl<'a> Facts<'a> {
                 pass = Pass::Blocked;
             }
         }
-        if request.selections.iter().any(|s| pass.blocks(s.data)) {
+        if route.channels.iter().any(|s| pass.blocks(s.channel)) {
             findings.item(
                 FindingKind::Safeguard, destination, item,
                 Some("Repeat progress requires a single matching source, confirmed pass counts and compatible policy settings.".into()),
             );
         }
-        for route in request
+        for route in route
             .memberships
             .iter()
             .filter(|route| route.destination == destination)
         {
             decisions.insert(route.output(), fields::membership(item, &matches, route));
         }
-        for selected in &request.selections {
-            if pass.blocks(selected.data) {
+        for selected in &route.channels {
+            if pass.blocks(selected.channel) {
                 continue;
             }
-            for field in fields::scalar_fields(selected.data) {
+            for field in fields::scalar_fields(selected.channel) {
                 decisions.insert(
                     field.clone(),
-                    fields::resolve(item, &matches, &request.sources, field, selected.resolver),
+                    fields::resolve(item, &matches, &route.sources, field, selected.resolver),
                 );
             }
-            if selected.data != Selection::Progress {
+            if selected.channel != Channel::Progress {
                 continue;
             }
             if item.counters().next().is_some() {
@@ -264,7 +264,7 @@ impl<'a> Facts<'a> {
                 let axis = counter.field.as_str();
                 let measured = progress
                     .covered
-                    .progress(item, counter, request.progress_counting);
+                    .progress(item, counter, route.progress_counting);
                 if let Some(progress) = &measured
                     && progress.prefix < progress.highest
                 {
@@ -332,19 +332,19 @@ fn known(field: Field, value: Value, contributors: BTreeSet<Contributor>) -> Res
 }
 
 pub(super) fn resolved_values(
-    request: &PreviewRequest,
+    route: &Route,
     items: &[(Uuid, Item)],
     graph: &Graph,
     destination: Uuid,
 ) -> Result<BTreeMap<String, BTreeMap<Field, FieldValue>>, Incomplete> {
-    let facts = Facts::capture(request, items, graph, destination)?;
+    let facts = Facts::capture(route, items, graph, destination)?;
     Ok(items
         .iter()
         .filter(|(id, _)| *id == destination)
         .map(|(_, item)| {
             let values = facts
                 .decide(
-                    request,
+                    route,
                     destination,
                     item,
                     &mut Findings::default(),
@@ -388,9 +388,9 @@ impl Authority<'_> {
         if state.and_then(|state| state.value(&value.field)) == Some(&value.value) {
             return None;
         }
-        let reason = if self.create && !self.request.rules.create_entries {
+        let reason = if self.create && !self.route.rules.create_entries {
             FindingKind::EntryCreationDisabled
-        } else if !allowed(&self.request.rules, state, value, pass == Pass::Start) {
+        } else if !allowed(&self.route.rules, state, value, pass == Pass::Start) {
             FindingKind::Safeguard
         } else if self.profile.is_some_and(|profile| {
             profile.maximum_writes == 0
@@ -435,8 +435,8 @@ impl Authority<'_> {
         let Some(profile) = self.profile.filter(|profile| {
             profile
                 .write_effects
-                .get(&Selection::Status)
-                .is_some_and(|effect| effect.affects.contains(&Selection::Dates))
+                .get(&Channel::Status)
+                .is_some_and(|effect| effect.affects.contains(&Channel::Dates))
         }) else {
             return Vec::new();
         };
@@ -548,7 +548,7 @@ impl Authority<'_> {
                 .and_then(|capabilities| capabilities.field(&Field::Status))
                 .is_some_and(|field| field.writable)
         });
-        if self.request.rules.derive_status
+        if self.route.rules.derive_status
             && has_status
             && !direct_status
             && !advance.is_empty()
@@ -672,12 +672,12 @@ pub(super) fn dates_valid<'a>(
 }
 
 pub fn plan<'a>(
-    request: &PreviewRequest,
+    route: &Route,
     items: &[(Uuid, Item)],
     meanings: impl IntoIterator<Item = &'a Meaning>,
-) -> Preview {
+) -> Plan {
     plan_with_graph(
-        request,
+        route,
         items,
         &build_graph(items, meanings),
         None,
@@ -690,7 +690,7 @@ pub fn plan<'a>(
             None,
             "Incomplete mapping computation; no writes are authorized",
         );
-        Preview {
+        Plan {
             writes: Vec::new(),
             findings,
             evidence: None,
@@ -699,12 +699,12 @@ pub fn plan<'a>(
 }
 
 pub(super) fn plan_with_graph(
-    request: &PreviewRequest,
+    route: &Route,
     items: &[(Uuid, Item)],
     graph: &Graph,
     profiles: Option<&BTreeMap<Uuid, Profile>>,
     locks: &BTreeMap<(Uuid, String), Vec<Lock>>,
-) -> Result<Preview, Incomplete> {
+) -> Result<Plan, Incomplete> {
     let anchored = items
         .iter()
         .filter(|(_, item)| !item.anchors.is_empty())
@@ -713,16 +713,16 @@ pub(super) fn plan_with_graph(
     let mut reached = Reached::default();
     let mut findings = Findings::default();
     let mut writes = Vec::new();
-    for target in &request.destinations {
-        let facts = Facts::capture(request, items, graph, *target)?;
+    for target in &route.destinations {
+        let facts = Facts::capture(route, items, graph, *target)?;
         for (destination, item) in items.iter().filter(|(id, _)| id == target) {
             let profile = profiles.and_then(|profiles| profiles.get(destination));
             if profiles.is_some() && (profile.is_none() || item.state.is_none()) {
                 continue;
             }
-            let decisions = facts.decide(request, *destination, item, &mut findings, &mut reached);
+            let decisions = facts.decide(route, *destination, item, &mut findings, &mut reached);
             let authority = Authority {
-                request,
+                route,
                 destination: *destination,
                 item,
                 anchored: &anchored,
@@ -739,23 +739,23 @@ pub(super) fn plan_with_graph(
             ));
         }
     }
-    if !request.memberships.is_empty()
-        || request
-            .selections
+    if !route.memberships.is_empty()
+        || route
+            .channels
             .iter()
-            .any(|selected| selected.data != Selection::History)
+            .any(|selected| selected.channel != Channel::History)
     {
         let unmatched = items.iter().filter(|(source, item)| {
-            request.sources.contains(source)
+            route.sources.contains(source)
                 && item.state.as_ref().is_some_and(|state| {
                     state.tracked
                         && state.fields.iter().any(|value| {
                             !matches!(
                                 value.value,
                                 None | Some(Value::Flag(false) | Value::Count(0))
-                            ) && (request.selections.iter().any(|selected| {
-                                Some(selected.data) == routes::channel(&value.field)
-                            }) || request
+                            ) && (route.channels.iter().any(|selected| {
+                                Some(selected.channel) == routes::channel(&value.field)
+                            }) || route
                                 .memberships
                                 .iter()
                                 .any(|route| route.includes(*source, value)))
@@ -765,7 +765,7 @@ pub(super) fn plan_with_graph(
                 && !reached.progress.contains(&(*source, item.key.clone()))
         });
         // Without permission to add entries, Trakkin doesn't look up what the destination could match.
-        let kind = if request.rules.create_entries {
+        let kind = if route.rules.create_entries {
             FindingKind::NoDestinationMatch
         } else {
             FindingKind::EntryCreationDisabled
@@ -798,7 +798,7 @@ pub(super) fn plan_with_graph(
         }
     }
     graph.checked()?;
-    Ok(Preview {
+    Ok(Plan {
         writes,
         findings,
         evidence: None,

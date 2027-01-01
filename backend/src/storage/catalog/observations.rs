@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{CatalogError, CatalogStore, advance, check_target};
 use crate::{
-    models::catalog::{Artwork, FieldValue, Item, SourceTarget},
+    models::catalog::{Artwork, FieldValue, Item, LibraryTarget},
     storage::activity::ObservedChange,
 };
 
@@ -79,8 +79,8 @@ impl Changes {
 }
 
 impl CatalogStore {
-    pub async fn record(&self, target: &SourceTarget, item: &Item) -> Result<(), CatalogError> {
-        let mut tx = self.0.begin().await?;
+    pub async fn record(&self, target: &LibraryTarget, item: &Item) -> Result<(), CatalogError> {
+        let mut tx = self.pool.begin().await?;
         record_observation(&mut tx, target, item, None).await?;
         tx.commit().await?;
         Ok(())
@@ -89,7 +89,7 @@ impl CatalogStore {
 
 pub(crate) async fn record_observation(
     tx: &mut PgConnection,
-    target: &SourceTarget,
+    target: &LibraryTarget,
     item: &Item,
     change: Option<(Uuid, &[FieldValue])>,
 ) -> Result<(), CatalogError> {
@@ -113,7 +113,7 @@ pub(crate) async fn record_observation(
 
 pub(super) async fn record_items(
     tx: &mut PgConnection,
-    source: Uuid,
+    library_id: Uuid,
     user_id: Uuid,
     items: &[Item],
     observation: Observation<'_>,
@@ -134,11 +134,11 @@ pub(super) async fn record_items(
     let previous = sqlx::query_as::<_, Previous>(
         r#"
 SELECT item_key, document, observed_at, removed_at, scan_id
-FROM catalog_items JOIN catalog_sightings USING (source_id, item_key)
-WHERE source_id = $1 AND item_key = any($2)
+FROM catalog_items JOIN catalog_sightings USING (library_id, item_key)
+WHERE library_id = $1 AND item_key = any($2)
 "#,
     )
-    .bind(source)
+    .bind(library_id)
     .bind(keys.into_iter().collect::<Vec<_>>())
     .fetch_all(&mut *tx)
     .await?;
@@ -227,14 +227,14 @@ WHERE source_id = $1 AND item_key = any($2)
         .await?;
     if !updated.is_empty() {
         let revision = if changed.any() {
-            advance(tx, source, changed.addresses).await?
+            advance(tx, library_id, changed.addresses).await?
         } else {
             0
         };
         sqlx::query(
             r#"
 INSERT INTO catalog_items (
-    source_id, item_key, parent_key, sort_order, title, item_references,
+    library_id, item_key, parent_key, sort_order, title, item_references,
     document, tracked, address_roots, changed_revision,
     valid_from, version_artifact, version_scan, version_write,
     attributes,
@@ -247,7 +247,7 @@ INSERT INTO catalog_items (
     finished
 )
 SELECT
-    $1 AS source_id, entry.item_key, entry.parent_key, entry.sort_order,
+    $1 AS library_id, entry.item_key, entry.parent_key, entry.sort_order,
     entry.title, entry.item_references,
     entry.document,
     entry.tracked,
@@ -280,7 +280,7 @@ FROM
             address_roots text[],
             tracked boolean, version_changed boolean
         )
-ON CONFLICT (source_id, item_key) DO UPDATE SET
+ON CONFLICT (library_id, item_key) DO UPDATE SET
     parent_key = excluded.parent_key, sort_order = excluded.sort_order,
     title = excluded.title, item_references = excluded.item_references,
     document = excluded.document, tracked = excluded.tracked,
@@ -319,7 +319,7 @@ ON CONFLICT (source_id, item_key) DO UPDATE SET
     removed_at = NULL
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(Json(&updated))
         .bind(revision)
         .bind(observation.artifact)
@@ -331,11 +331,11 @@ ON CONFLICT (source_id, item_key) DO UPDATE SET
     sqlx::query(
         r#"
 INSERT INTO catalog_sightings AS seen (
-    source_id, item_key, scan_id, observed_at
+    library_id, item_key, scan_id, observed_at
 )
-SELECT $1 AS source_id, item_key, $2 AS scan_id, $3 AS observed_at
+SELECT $1 AS library_id, item_key, $2 AS scan_id, $3 AS observed_at
 FROM unnest($4::text[]) AS items (item_key)
-ON CONFLICT (source_id, item_key) DO UPDATE SET
+ON CONFLICT (library_id, item_key) DO UPDATE SET
     scan_id = coalesce(excluded.scan_id, seen.scan_id),
     observed_at = CASE
         WHEN seen.observed_at > $5 THEN seen.observed_at
@@ -343,22 +343,22 @@ ON CONFLICT (source_id, item_key) DO UPDATE SET
     END
 "#,
     )
-    .bind(source)
+    .bind(library_id)
     .bind(scan)
     .bind(now)
     .bind(sightings)
     .bind(observation.scan.as_ref().map(|scan| scan.started_at))
     .execute(&mut *tx)
     .await?;
-    record_origins(tx, source, &updated, &previous, observation.write).await?;
+    record_origins(tx, library_id, &updated, &previous, observation.write).await?;
     if !activity.is_empty() {
         sqlx::query(
             r#"
 INSERT INTO activity (
-    user_id, kind, status, source_id, item_key, title, details
+    user_id, kind, status, library_id, item_key, title, details
 )
 SELECT
-    $1 AS user_id, 'change' AS kind, 'observed' AS status, $2 AS source_id,
+    $1 AS user_id, 'change' AS kind, 'observed' AS status, $2 AS library_id,
     entry.item_key,
     entry.title,
     entry.details
@@ -366,7 +366,7 @@ FROM jsonb_to_recordset($3) AS entry (item_key text, title text, details jsonb)
 "#,
         )
         .bind(user_id)
-        .bind(source)
+        .bind(library_id)
         .bind(Json(activity))
         .execute(tx)
         .await?;
@@ -376,7 +376,7 @@ FROM jsonb_to_recordset($3) AS entry (item_key text, title text, details jsonb)
 
 async fn record_origins(
     tx: &mut PgConnection,
-    source: Uuid,
+    library_id: Uuid,
     updates: &[Document<'_>],
     previous: &BTreeMap<String, Previous>,
     write: Option<ConfirmedWrite<'_>>,
@@ -396,12 +396,14 @@ async fn record_origins(
     }
     if !fields.is_empty() {
         sqlx::query(
-            "DELETE FROM catalog_field_origins
-WHERE source_id = $1 AND (item_key, field_key) IN (
+            r#"
+DELETE FROM catalog_field_origins
+WHERE library_id = $1 AND (item_key, field_key) IN (
     SELECT * FROM unnest($2::text[], $3::jsonb[])
-)",
+)
+"#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(items)
         .bind(fields)
         .execute(&mut *tx)
@@ -428,13 +430,15 @@ WHERE source_id = $1 AND (item_key, field_key) IN (
                 .map(|v| Json(&v.field))
                 .collect::<Vec<_>>();
             sqlx::query(
-                "INSERT INTO catalog_field_origins (source_id, item_key, field_key, write_id)
-SELECT $1 AS source_id, $2 AS item_key, field_key, $4 AS write_id
+                r#"
+INSERT INTO catalog_field_origins (library_id, item_key, field_key, write_id)
+SELECT $1 AS library_id, $2 AS item_key, field_key, $4 AS write_id
 FROM unnest($3::jsonb[]) AS fields (field_key)
-ON CONFLICT (source_id, item_key, field_key) DO UPDATE
-    SET write_id = excluded.write_id",
+ON CONFLICT (library_id, item_key, field_key) DO UPDATE
+    SET write_id = excluded.write_id
+"#,
             )
-            .bind(source)
+            .bind(library_id)
             .bind(update.item_key)
             .bind(fields)
             .bind(write.id)

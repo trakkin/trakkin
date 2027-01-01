@@ -57,9 +57,9 @@ pub struct CatalogFilter {
     pub name: String,
     pub label: String,
     pub value_type: FilterType,
-    #[doc = "Operations accepted for this field."]
+    /// Operations accepted for this field.
     pub operators: Vec<FilterOperator>,
-    #[doc = "The accepted values with labels for display. Empty when the field takes any value of its type."]
+    /// The accepted values with labels for display. Empty when the field takes any value of its type.
     pub options: Vec<FilterOption>,
     #[serde(skip)]
     pub(super) target: Target,

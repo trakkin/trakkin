@@ -13,7 +13,7 @@ use tokio::sync::{
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
-use super::provider::{ProviderProcess, ProviderProcessError, Retirement, library::SourceTarget};
+use super::provider::{ProviderProcess, ProviderProcessError, Retirement, library::LibraryTarget};
 use crate::error::{ApplicationError, ApplicationErrorCode};
 
 const MAX_CONCURRENT_RETIREMENTS: usize = 4;
@@ -215,14 +215,15 @@ impl<S> ProcessSessionRegistry<S> {
             return Ok(None);
         };
         let artifact = sqlx::query_scalar(
-            "SELECT provider.artifact_id
+            r#"
+SELECT provider.artifact_id
 FROM providers provider
 JOIN provider_sources source ON source.id = provider.source_id
 WHERE
     provider.provider_id = $1
     AND source.revoked_at IS NULL
     AND NOT source.restore_quarantined
-",
+"#,
         )
         .bind(provider)
         .fetch_optional(pool)
@@ -294,7 +295,7 @@ WHERE
 impl<S> ConnectionRead<'_, S> {
     pub(crate) async fn ready_library<R>(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         borrow: impl FnOnce(&S) -> R,
     ) -> Result<(R, CancellationToken), SessionAdmissionError> {
         let pool = self
@@ -306,7 +307,7 @@ impl<S> ConnectionRead<'_, S> {
             r#"
 SELECT EXISTS(
     SELECT 1
-    FROM sources s
+    FROM libraries s
     JOIN connections c ON c.id = s.connection_id
     JOIN providers p ON p.provider_id = c.provider_id
     JOIN provider_sources origin ON origin.id = p.source_id

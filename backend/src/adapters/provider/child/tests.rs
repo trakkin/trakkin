@@ -195,10 +195,10 @@ async fn provider_stderr_keeps_structured_and_text_lines_and_bounds_their_length
             Value::Null,
         ),
         (
-            br#"{"level":"INFO","fields":{"message":"Found libraries","source_count":3}}"#,
+            br#"{"level":"INFO","fields":{"message":"Found libraries","library_count":3}}"#,
             "INFO",
             json!({ "message": "Found libraries" }),
-            json!({ "fields": { "source_count": 3 } }),
+            json!({ "fields": { "library_count": 3 } }),
         ),
         (
             br#"{"level":"ERROR","target":"provider::library","fields":{"message":"Read failed","event.name":"request_failed","provider.operation":"Library","request.id":"request-1","failure.code":"rate_limited","error.message":"upstream response details"}}"#,

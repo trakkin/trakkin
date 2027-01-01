@@ -331,7 +331,7 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
     assert!(included().await.is_empty());
     select(&[movies_id], true).await;
     let scans = CatalogStore::new(database.pool.clone());
-    assert_eq!(scans.claim().await.unwrap().unwrap().source_id, movies_id);
+    assert_eq!(scans.claim().await.unwrap().unwrap().library_id, movies_id);
     assert!(scans.claim().await.unwrap().is_none());
 
     // A library that is away for a while stays chosen.
@@ -353,7 +353,7 @@ async fn discovery_keeps_the_choice_of_libraries_and_leaves_new_ones_out() {
         assert!(![anime_id, movies_id].contains(&library.id));
     }
     let removed = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM sources WHERE availability = 'removed' ORDER BY display_name",
+        "SELECT id FROM libraries WHERE availability = 'removed' ORDER BY display_name",
     )
     .fetch_all(&database.pool)
     .await

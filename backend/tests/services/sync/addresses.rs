@@ -13,14 +13,14 @@ struct Shelves(Mutex<BTreeMap<Uuid, ItemPage>>);
 impl Gateway for Shelves {
     async fn list_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         _: Option<String>,
         _: u32,
     ) -> Result<ItemPage, Error> {
         Ok(self.0.lock().unwrap().remove(&target.id).unwrap())
     }
 
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+    async fn describe(&self, target: &LibraryTarget) -> Result<Profile, Error> {
         if target.id == DESTINATION {
             return Ok(Profile {
                 identity_namespaces: ["tracker.private".into()].into(),
@@ -42,13 +42,13 @@ impl Gateway for Shelves {
         })
     }
 
-    async fn lookup(&self, _: &SourceTarget, _: Vec<String>) -> Result<Vec<Lookup>, Error> {
+    async fn lookup(&self, _: &LibraryTarget, _: Vec<String>) -> Result<Vec<Lookup>, Error> {
         Ok(Vec::new())
     }
 
     async fn get_items(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
         let absent = keys.into_iter().map(|key| (key, ItemResult::Absent));
@@ -57,7 +57,7 @@ impl Gateway for Shelves {
 
     async fn write_batch(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         _: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
         unreachable!()
@@ -119,10 +119,10 @@ async fn positions_known_only_to_private_servers_are_matched_through_a_mapping()
         harness.gateway.0.lock().unwrap().insert(library, page);
         sync::scan(&service.catalog, [library]).await;
     };
-    let mut request = request([SOURCE, SECOND_SOURCE], [DESTINATION]);
+    let mut request = route([SOURCE, SECOND_SOURCE], [DESTINATION]);
     request.rules.derive_status = false;
     let preview = async || {
-        let preview = service.preview_request(ADMIN_ID, &request).await;
+        let preview = service.preview_sync(ADMIN_ID, &request).await;
         preview.unwrap()
     };
     let sheets = |numbers: &[u32]| numbers.iter().copied().map(sheet).collect::<Vec<_>>();
@@ -169,7 +169,7 @@ async fn positions_known_only_to_private_servers_are_matched_through_a_mapping()
             let mut findings = preview.findings.summaries();
             assert!(findings.any(|finding| {
                 finding.kind == FindingKind::MappingDiagnostic
-                    && finding.source_id == Some(*library)
+                    && finding.library_id == Some(*library)
             }));
         }
     }

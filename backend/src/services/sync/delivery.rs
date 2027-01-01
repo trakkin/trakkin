@@ -1,21 +1,23 @@
 use std::{collections::BTreeMap, time::Duration};
 
+use uuid::Uuid;
+
 use super::{
     ProposedWrite, SyncService, WriteEffects, history::HISTORY_TOLERANCE, policy::allowed, routes,
     same_values,
 };
 use crate::{
-    adapters::provider::library::{ItemResult, SourceTarget, Write, WriteOutcome},
+    adapters::provider::library::{ItemResult, LibraryTarget, Write, WriteOutcome},
     error::{ApplicationError, ApplicationErrorCode},
     models::{
         catalog::{Event, EventKind, Field, FieldValue, Item, ItemValue, Moment, Profile},
         sync::{Operation, WriteOrigin},
     },
     services::catalog::provider_error,
-    storage::sync::{ClaimedWrite, Delivery, HistoryReservation, WriteStatus},
+    storage::sync::{ClaimedWrite, Delivery, Dispatch, HistoryReservation, WriteStatus},
 };
 
-const MAXIMUM_BATCH: usize = 32;
+const MAX_BATCH: usize = 32;
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(240);
 
 struct Settlement {
@@ -23,7 +25,7 @@ struct Settlement {
     explanation: Option<String>,
     revised: Option<Box<ProposedWrite>>,
     confirmed: Vec<crate::models::catalog::Field>,
-    observed: Option<Box<(SourceTarget, Item, bool)>>,
+    observed: Option<Box<(LibraryTarget, Item, bool)>>,
 }
 
 enum Prepared {
@@ -42,7 +44,7 @@ impl Settlement {
         }
     }
 
-    fn observed(mut self, target: &SourceTarget, item: Item, changed: bool) -> Self {
+    fn observed(mut self, target: &LibraryTarget, item: Item, changed: bool) -> Self {
         self.observed = Some(Box::new((target.clone(), item, changed)));
         self
     }
@@ -95,6 +97,18 @@ impl Settlement {
 }
 
 impl SyncService {
+    pub async fn mark_dispatched(
+        &self,
+        delivery: &Delivery,
+        ids: &[Uuid],
+        events: &[HistoryReservation<'_>],
+    ) -> Result<Dispatch, ApplicationError> {
+        Ok(self
+            .store
+            .mark_dispatched(delivery, ids, events, super::replay)
+            .await?)
+    }
+
     pub async fn execute_next(&self) -> Result<bool, ApplicationError> {
         let Some(delivery) = self.store.claim_delivery().await? else {
             return Ok(false);
@@ -103,7 +117,7 @@ impl SyncService {
             self.store.release_delivery(&delivery).await?;
             result?;
         } else {
-            tracing::warn!(source = %delivery.source_id, "delivery timed out and awaits lease recovery");
+            tracing::warn!(library.id = %delivery.library_id, "delivery timed out and awaits lease recovery");
         }
         Ok(true)
     }
@@ -111,7 +125,7 @@ impl SyncService {
     async fn deliver(&self, delivery: &Delivery) -> Result<(), ApplicationError> {
         let target = self
             .catalog
-            .target(delivery.user_id, delivery.source_id)
+            .target(delivery.user_id, delivery.library_id)
             .await;
         let profile = match &target {
             Ok(target) => self.catalog.profile(target).await,
@@ -120,8 +134,8 @@ impl SyncService {
         let limit = profile
             .as_ref()
             .map(|profile| profile.maximum_writes as usize)
-            .unwrap_or(MAXIMUM_BATCH)
-            .clamp(1, MAXIMUM_BATCH);
+            .unwrap_or(MAX_BATCH)
+            .clamp(1, MAX_BATCH);
         let writes = self.store.claim_writes(delivery, limit).await?;
         if writes.is_empty() {
             return Ok(());
@@ -147,10 +161,10 @@ impl SyncService {
 
     async fn prepare_batch(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         profile: &Result<Profile, ApplicationError>,
         writes: &[ClaimedWrite],
-    ) -> Result<BTreeMap<uuid::Uuid, Write>, ApplicationError> {
+    ) -> Result<BTreeMap<Uuid, Write>, ApplicationError> {
         let mut observed = self
             .read_items(
                 target,
@@ -183,8 +197,8 @@ impl SyncService {
                 }
             };
             match prepared {
-                Ok(Prepared::Dispatch(request)) => {
-                    ready.insert(write.id, request);
+                Ok(Prepared::Dispatch(route)) => {
+                    ready.insert(write.id, route);
                 }
                 Ok(Prepared::Settle(result)) => self.settle(write, result).await?,
                 Err(error) => {
@@ -221,40 +235,37 @@ impl SyncService {
     async fn dispatch_batch(
         &self,
         delivery: &Delivery,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         profile: &Profile,
         writes: Vec<ClaimedWrite>,
-        mut ready: BTreeMap<uuid::Uuid, Write>,
+        mut ready: BTreeMap<Uuid, Write>,
     ) -> Result<(), ApplicationError> {
         let ids = ready.keys().copied().collect::<Vec<_>>();
         let reservations: Vec<_> = ready
             .iter()
-            .filter_map(|(&write, request)| {
-                let event = request.event.as_ref()?;
+            .filter_map(|(&write, route)| {
+                let event = route.event.as_ref()?;
                 Some(HistoryReservation {
                     write,
-                    item: &request.item,
+                    item: &route.item,
                     event: event.id.as_deref()?,
                     time: event.time.sort_timestamp()?,
                     tolerance: HISTORY_TOLERANCE,
                 })
             })
             .collect();
-        let marked = self
-            .store
-            .mark_dispatched(delivery, &ids, &reservations)
-            .await?;
+        let marked = self.mark_dispatched(delivery, &ids, &reservations).await?;
         let mut requests = Vec::with_capacity(marked.attempts.len());
         let mut dispatched = Vec::with_capacity(marked.attempts.len());
         let mut waiting = Vec::new();
         for mut write in writes {
-            let Some(request) = ready.remove(&write.id) else {
+            let Some(route) = ready.remove(&write.id) else {
                 continue;
             };
             if let Some(&attempts) = marked.attempts.get(&write.id) {
                 write.status = WriteStatus::Dispatching;
                 write.attempts = attempts;
-                requests.push(request);
+                requests.push(route);
                 dispatched.push(write);
             } else {
                 waiting.push(write);
@@ -288,7 +299,7 @@ impl SyncService {
 
     async fn prepare(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         write: &ClaimedWrite,
         current: Option<Item>,
         profile: &Result<Profile, ApplicationError>,
@@ -349,7 +360,7 @@ impl SyncService {
             .fields
             .iter()
             .filter_map(|value| routes::channel(&value.field))
-            .chain((!events.is_empty()).then_some(super::Selection::History));
+            .chain((!events.is_empty()).then_some(super::Channel::History));
         let effects = WriteEffects::new(
             Some(profile),
             operations,
@@ -360,7 +371,7 @@ impl SyncService {
         }
         let locks = self
             .store
-            .locks(write.source_id, &write.document.item_key)
+            .locks(write.library_id, &write.document.item_key)
             .await?;
         if write.document.blocked(&locks) {
             return Ok(outdated("A field this change would affect is now locked."));
@@ -489,7 +500,7 @@ impl SyncService {
 
     async fn confirm_delivery(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         profile: &Profile,
         writes: Vec<ClaimedWrite>,
         outcomes: Result<
@@ -635,7 +646,7 @@ impl SyncService {
 
     async fn read_back(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         write: &ClaimedWrite,
         item: Option<Item>,
         message: &str,
@@ -701,7 +712,7 @@ impl SyncService {
 
     async fn confirm_event(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         write: &ClaimedWrite,
         event: &Event,
         message: &str,
@@ -782,7 +793,7 @@ impl SyncService {
 
     pub(super) async fn read_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         profile: Option<&Profile>,
         keys: Vec<String>,
     ) -> Result<BTreeMap<String, Result<Item, ApplicationError>>, ApplicationError> {
@@ -821,7 +832,13 @@ impl SyncService {
         write: &ClaimedWrite,
         outcome: Settlement,
     ) -> Result<(), ApplicationError> {
-        tracing::debug!(run.id=%write.run_id,write.id=%write.id,write.attempt=write.attempts,write.status=?outcome.status,"Settling synchronization write");
+        tracing::debug!(
+            run.id = %write.run_id,
+            write.id = %write.id,
+            write.attempt = write.attempts,
+            write.status = ?outcome.status,
+            "settling synchronization write"
+        );
         let receipts = receipts(&write.document, &outcome);
         self.store
             .complete_write(
@@ -854,7 +871,7 @@ fn receipts(
         })
         .collect::<Vec<_>>();
     effects.extend(write.events.iter().map(|event| EffectReceipt {
-        channel: super::Selection::History,
+        channel: super::Channel::History,
         field: None,
         event: event.id.clone(),
         confirmed: applied,

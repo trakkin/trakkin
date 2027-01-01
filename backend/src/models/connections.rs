@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use time::OffsetDateTime;
 use trakkin_provider_sdk::control::{
@@ -26,8 +26,12 @@ pub struct Connection {
     pub updated_at: OffsetDateTime,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, sqlx::Type)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, sqlx::Type, ToSchema)]
+#[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
+#[schema(
+    description = "`pending` means setup is incomplete. A `ready` connection can be used to discover libraries."
+)]
 pub enum ConnectionStatus {
     Pending,
     Ready,
@@ -35,10 +39,17 @@ pub enum ConnectionStatus {
     Disabled,
 }
 
-/// How Trakkin notices changes on its own. With neither, it waits for a request or a webhook.
-#[derive(Clone, Debug, Eq, PartialEq, FromRow)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, FromRow, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "How Trakkin notices changes on its own. With neither, it only checks on request or when a webhook reports a change."
+)]
 pub struct ConnectionChecks {
+    /// Follow libraries between scans while an automatic policy reads from them, if the provider can.
     pub follow: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
+    /// Scan every library at these times. Use five cron fields in UTC: minute, hour, day of month, month and day of week.
+    #[schema(required = true, example = "0 6 * * 1-5")]
     pub timer: Option<String>,
 }
 
@@ -75,15 +86,23 @@ pub struct ConnectionLibrary {
     pub availability: LibraryAvailability,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, sqlx::Type)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, sqlx::Type, ToSchema)]
+#[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
+#[schema(
+    description = "Whether discovery can reach the library, temporarily cannot reach it, or no longer lists it."
+)]
 pub enum LibraryAvailability {
     Available,
     Unavailable,
     Removed,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, FromRow)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, FromRow, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "Counts of the local records and sessions tied to a connection before disconnection."
+)]
 pub struct ConnectionDeletionImpact {
     pub connection_id: Uuid,
     pub library_count: i64,

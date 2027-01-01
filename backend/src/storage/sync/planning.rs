@@ -9,13 +9,13 @@ use super::{
     findings::insert_findings, runs::record_activity,
 };
 use crate::{
+    models::sync::{FindingKind, Findings, Plan},
     models::{
-        catalog::{Field, ItemValue, Selection},
+        catalog::{Channel, Field, ItemValue},
         sync::{
             ContentEvidence, Operation, Policy, ProposedWrite, RecoveryRequest, Rules, WriteOrigin,
         },
     },
-    services::sync::{FindingKind, Findings, Preview},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema, sqlx::Type)]
@@ -100,10 +100,10 @@ impl SyncStore {
         policy_id: Uuid,
         preview: bool,
     ) -> Result<RunDetail, SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let policy = sqlx::query_as(
             r#"
-SELECT id, revision, name, enabled, review, request
+SELECT id, revision, name, enabled, review, route
 FROM sync_policies
 WHERE id = $1 AND user_id = $2
 FOR UPDATE
@@ -123,19 +123,19 @@ FOR UPDATE
     }
 
     pub async fn queue_due(&self) -> Result<bool, SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let now = OffsetDateTime::now_utc();
         let due: Option<DuePolicy> = sqlx::query_as(
             r#"
 SELECT
     p.user_id, p.id, p.revision, p.name, p.enabled, p.review,
-    p.request, p.pending_at, p.pending_trigger, p.pending_review
+    p.route, p.pending_at, p.pending_trigger, p.pending_review
 FROM sync_policies p
 WHERE
     p.enabled AND (
         p.pending_at <= $1
         OR EXISTS (
-            SELECT 1 FROM sync_policy_sources d
+            SELECT 1 FROM sync_policy_libraries d
             WHERE
                 d.policy_id = p.id AND d.role = 'destination'
                 AND d.verified < d.requested AND d.retry_at <= $1
@@ -143,15 +143,15 @@ WHERE
     )
     AND (NOT p.pending_review OR p.pending_at <= $1)
     AND NOT EXISTS (
-        SELECT 1 FROM sync_policy_sources m
-        JOIN sources s ON s.id = m.source_id
+        SELECT 1 FROM sync_policy_libraries m
+        JOIN libraries s ON s.id = m.library_id
         LEFT JOIN connection_discoveries d ON d.connection_id = s.connection_id
         WHERE m.policy_id = p.id AND (
             NOT d.terminal OR (
                 m.role = 'source' AND EXISTS (
                     SELECT 1 FROM catalog_scans scan
                     WHERE
-                        scan.source_id = m.source_id
+                        scan.library_id = m.library_id
                         AND scan.status IN ('queued', 'running')
                 )
             )
@@ -159,8 +159,8 @@ WHERE
     )
     AND NOT EXISTS (
         SELECT 1
-        FROM sync_policy_sources l
-        JOIN sync_catalogs s ON s.id = l.source_id
+        FROM sync_policy_libraries l
+        JOIN sync_catalogs s ON s.id = l.library_id
         JOIN recovery_catalogs g ON g.catalog = s.catalog
         WHERE l.policy_id = p.id
     )
@@ -225,8 +225,8 @@ WITH next AS (
         (
             status = 'queued' AND NOT EXISTS (
                 SELECT 1
-                FROM sync_policy_sources m
-                JOIN catalog_scans scan ON scan.source_id = m.source_id
+                FROM sync_policy_libraries m
+                JOIN catalog_scans scan ON scan.library_id = m.library_id
                 WHERE
                     m.policy_id = run.policy_id AND m.role = 'source'
                     AND scan.status IN ('queued', 'running')
@@ -256,7 +256,7 @@ RETURNING
     r.planning_lease AS lease, r.plan_mode AS mode
 "#,
         )
-        .fetch_optional(&self.0)
+        .fetch_optional(&self.pool)
         .await?)
     }
 
@@ -292,9 +292,9 @@ WHERE
         WHERE w.run_id = r.id AND w.status = 'skipped'
     )
     AND NOT EXISTS (
-        SELECT 1 FROM sync_policy_sources d
+        SELECT 1 FROM sync_policy_libraries d
         LEFT JOIN sync_run_destinations target
-            ON target.source_id = d.source_id AND target.run_id = r.id
+            ON target.library_id = d.library_id AND target.run_id = r.id
         WHERE
             d.policy_id = $1 AND d.role = 'destination'
             AND (target.generation IS NULL OR target.generation > d.verified)
@@ -305,7 +305,7 @@ WHERE
         .bind(run.policy_revision)
         .bind(run.id)
         .bind(run.user_id)
-        .fetch_optional(&self.0)
+        .fetch_optional(&self.pool)
         .await?;
         Ok(previous
             .map(|row| row.0)
@@ -315,17 +315,14 @@ WHERE
     pub async fn finish_plan(
         &self,
         run: &PlanningRun,
-        plan: Result<Preview, String>,
+        plan: Result<Plan, String>,
     ) -> Result<(), SyncError> {
-        let mut tx = self.0.begin().await?;
-        let live_revision: Option<i64> = sqlx::query_scalar(
-            r#"
-SELECT revision FROM sync_policies WHERE id = $1 FOR SHARE
-"#,
-        )
-        .bind(run.policy_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let mut tx = self.pool.begin().await?;
+        let live_revision: Option<i64> =
+            sqlx::query_scalar("SELECT revision FROM sync_policies WHERE id = $1 FOR SHARE")
+                .bind(run.policy_id)
+                .fetch_optional(&mut *tx)
+                .await?;
         let claimed: Option<Uuid> = sqlx::query_scalar(
             r#"
 SELECT id
@@ -351,8 +348,10 @@ FOR UPDATE
             && let Some(evidence) = &preview.evidence
         {
             let approved: Vec<(Uuid, Option<String>)> = sqlx::query_as(
-                "SELECT source_id, approved_profile
-FROM sync_policy_sources WHERE policy_id = $1",
+                r#"
+SELECT library_id, approved_profile
+FROM sync_policy_libraries WHERE policy_id = $1
+"#,
             )
             .bind(run.policy_id)
             .fetch_all(&mut *tx)
@@ -444,7 +443,7 @@ WHERE id = $1
         write: ProposedWrite,
         evidence: ContentEvidence,
     ) -> Result<RunDetail, SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let run = crate::random_uuid()?;
         if write.origin != WriteOrigin::Edit
             || !evidence.basis.iter().any(|row| row.id == write.destination)
@@ -538,7 +537,7 @@ DO NOTHING
     .bind(policy.id)
     .bind(policy.revision)
     .bind(&policy.draft.name)
-    .bind(Json(&policy.draft.request.rules))
+    .bind(Json(&policy.draft.route.rules))
     .bind(PlanMode::new(preview, policy.draft.review))
     .bind(trigger)
     .execute(&mut *tx)
@@ -557,7 +556,7 @@ pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
         ("entry", write.operation == Operation::Create),
         ("entry_removal", write.operation == Operation::Remove),
         ("remove", write.removes_membership()),
-        ("note", write.affects(Selection::Notes)),
+        ("note", write.affects(Channel::Notes)),
         ("history", !write.events.is_empty()),
         ("undated", write.undated()),
         (
@@ -571,10 +570,10 @@ pub(super) fn review_impact(write: &ProposedWrite) -> Vec<&'static str> {
                 .iter()
                 .any(|field| field.field == Field::Rating),
         ),
-        ("status", write.affects(Selection::Status)),
+        ("status", write.affects(Channel::Status)),
         (
             "completions",
-            write.affects(Selection::Completions)
+            write.affects(Channel::Completions)
                 || write.fields.iter().any(|field| {
                     field.field == Field::Completed && field.value == Some(ItemValue::Flag(false))
                 }),
@@ -616,7 +615,7 @@ async fn insert_writes(
 INSERT INTO sync_writes (
     id,
     run_id,
-    source_id,
+    library_id,
     item_key,
     title,
     impact,

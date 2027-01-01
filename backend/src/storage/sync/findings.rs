@@ -4,7 +4,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{SyncError, SyncStore};
-use crate::services::sync::{FindingKind, Findings};
+use crate::models::sync::{FindingKind, Findings};
 
 const GROUP_PAGE: usize = 25;
 const ITEM_PAGE: usize = 30;
@@ -13,16 +13,16 @@ const ITEM_PAGE: usize = 30;
 #[serde(rename_all = "camelCase")]
 #[schema(description = "One group of findings from a run.")]
 pub struct Finding {
-    #[doc = "Use this group ID to request the affected items."]
+    /// Use this group ID to request the affected items.
     pub id: Uuid,
     pub run_id: Uuid,
     pub policy_id: Option<Uuid>,
     pub run_name: String,
-    #[doc = "When the run started, in Unix milliseconds."]
+    /// When the run started, in Unix milliseconds.
     pub created_at: i64,
     pub kind: FindingKind,
-    pub source_id: Option<Uuid>,
-    #[doc = "Total occurrences in the group, including items on later pages."]
+    pub library_id: Option<Uuid>,
+    /// Total occurrences in the group, including items on later pages.
     pub count: i64,
 }
 
@@ -40,7 +40,7 @@ pub struct FindingPage {
     description = "Evidence for an individual finding. Run-wide diagnostics may have no associated item."
 )]
 pub struct FindingItem {
-    #[doc = "Position within this finding group."]
+    /// Position within this finding group.
     pub position: i32,
     pub title: Option<String>,
     pub item_key: Option<String>,
@@ -79,7 +79,7 @@ WITH latest AS (
 SELECT
     g.id, g.run_id, r.policy_id, r.name AS run_name,
     (extract(EPOCH FROM r.created_at) * 1000)::bigint AS created_at,
-    g.kind, g.source_id, g.count
+    g.kind, g.library_id, g.count
 FROM sync_finding_groups g
 JOIN sync_runs r ON r.id = g.run_id
 WHERE
@@ -99,7 +99,7 @@ LIMIT $4
         .bind(run)
         .bind(cursor)
         .bind((GROUP_PAGE + 1) as i64)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?;
         let more = groups.len() > GROUP_PAGE;
         groups.truncate(GROUP_PAGE);
@@ -131,7 +131,7 @@ LIMIT $4
         .bind(group)
         .bind(cursor.unwrap_or(0))
         .bind((ITEM_PAGE + 1) as i64)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?;
         let more = items.len() > ITEM_PAGE;
         items.truncate(ITEM_PAGE);
@@ -148,13 +148,13 @@ pub(super) async fn insert_findings(
     for (summary, records) in findings.groups() {
         let group: Uuid = sqlx::query_scalar(
             r#"
-INSERT INTO sync_finding_groups (run_id, kind, source_id, count)
+INSERT INTO sync_finding_groups (run_id, kind, library_id, count)
 VALUES ($1, $2, $3, $4) RETURNING id
 "#,
         )
         .bind(run)
         .bind(summary.kind)
-        .bind(summary.source_id)
+        .bind(summary.library_id)
         .bind(summary.count)
         .fetch_one(&mut *tx)
         .await?;

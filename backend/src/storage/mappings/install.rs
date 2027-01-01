@@ -47,8 +47,10 @@ impl Batch {
 
     async fn stage(self, connection: &mut PgConnection) -> Result<(), ApplicationError> {
         sqlx::query(
-            "INSERT INTO incoming_shards
-             SELECT * FROM unnest($1::text[], $2::bytea[], $3::integer[])",
+            r#"
+INSERT INTO incoming_shards
+SELECT * FROM unnest($1::text[], $2::bytea[], $3::integer[])
+"#,
         )
         .bind(&self.paths)
         .bind(self.contents)
@@ -88,22 +90,26 @@ FROM
 
 async fn prepare(connection: &mut PgConnection) -> Result<(), ApplicationError> {
     sqlx::query(
-        "CREATE TEMP TABLE incoming_shards (
-            path TEXT PRIMARY KEY, content BYTEA NOT NULL, records INTEGER NOT NULL
-        ) ON COMMIT DROP",
+        r#"
+CREATE TEMP TABLE incoming_shards (
+    path TEXT PRIMARY KEY, content BYTEA NOT NULL, records INTEGER NOT NULL
+) ON COMMIT DROP
+"#,
     )
     .execute(&mut *connection)
     .await
     .map_err(database_error)?;
     sqlx::query(
-        "CREATE TEMP TABLE incoming_entries (
-            path TEXT,
-            digest BYTEA,
-            start_byte INTEGER,
-            bytes INTEGER,
-            operator TEXT,
-            roots TEXT
-        ) ON COMMIT DROP",
+        r#"
+CREATE TEMP TABLE incoming_entries (
+    path TEXT,
+    digest BYTEA,
+    start_byte INTEGER,
+    bytes INTEGER,
+    operator TEXT,
+    roots TEXT
+) ON COMMIT DROP
+"#,
     )
     .execute(connection)
     .await
@@ -137,8 +143,10 @@ async fn replace(
     complete: bool,
 ) -> Result<(), ApplicationError> {
     sqlx::query(
-        "DELETE FROM mapping_shards b
-         WHERE b.source_id = $1 AND ($2 OR b.path IN (SELECT path FROM incoming_shards))",
+        r#"
+DELETE FROM mapping_shards b
+WHERE b.source_id = $1 AND ($2 OR b.path IN (SELECT path FROM incoming_shards))
+"#,
     )
     .bind(source)
     .bind(complete)

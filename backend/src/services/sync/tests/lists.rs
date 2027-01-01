@@ -8,13 +8,13 @@ use crate::{
         sync::{Lock, LockMode, MembershipRoute, PolicyDraft, WriteEffects},
     },
     services::sync::{
-        PreviewRequest, Selection, acquire, coverage::Graph, plan, policy, routes, validate_routes,
+        Channel, Route, acquire, coverage::Graph, plan, policy, routes, validate_routes,
     },
-    testing::{capabilities, capability, request, value},
+    testing::{capabilities, capability, route, value},
 };
 
-fn membership_request(mirror: bool) -> PreviewRequest {
-    PreviewRequest {
+fn membership_request(mirror: bool) -> Route {
+    Route {
         memberships: vec![MembershipRoute {
             source: A,
             source_list: "planned".into(),
@@ -22,16 +22,16 @@ fn membership_request(mirror: bool) -> PreviewRequest {
             destination_list: "weekend".into(),
             mirror,
         }],
-        selections: vec![],
-        ..request([A], [B])
+        channels: vec![],
+        ..route([A], [B])
     }
 }
 
 #[test]
 fn lists_are_bound_explicitly_and_only_confirmed_absence_can_remove() {
     let apply = |mirror, source: Option<bool>, destination| {
-        let request = membership_request(mirror);
-        policy::validate_request(&request).unwrap();
+        let route = membership_request(mirror);
+        policy::validate_route(&route).unwrap();
         let source = observed_item(
             source
                 .map(|member| membership("planned", member))
@@ -42,7 +42,7 @@ fn lists_are_bound_explicitly_and_only_confirmed_absence_can_remove() {
             membership("weekend", destination),
             membership("other", true),
         ]);
-        plan(&request, &[(A, source), (B, target)], []).writes
+        plan(&route, &[(A, source), (B, target)], []).writes
     };
     assert!(apply(false, Some(false), true).is_empty());
     assert!(apply(true, None, true).is_empty());
@@ -75,7 +75,7 @@ fn a_mixed_write_guards_only_the_lists_it_can_change() {
         baseline: None,
     };
     let locks = std::slice::from_ref(&lock);
-    let effects = WriteEffects::new(None, [Selection::Membership, Selection::Notes], false);
+    let effects = WriteEffects::new(None, [Channel::Membership, Channel::Notes], false);
     assert_eq!(effects.before(&item, &fields), [weekend, note]);
     assert!(!effects.blocked_by_lock(locks, &fields, false));
     assert!(!effects.blocked_by_lock(locks, &fields, true));
@@ -83,29 +83,25 @@ fn a_mixed_write_guards_only_the_lists_it_can_change() {
 
     let profile = Profile {
         write_effects: [(
-            Selection::Status,
+            Channel::Status,
             WriteEffect {
-                affects: [Selection::Membership].into(),
+                affects: [Channel::Membership].into(),
                 description: "Changes the planned list".into(),
             },
         )]
         .into(),
         ..Default::default()
     };
-    let effects = WriteEffects::new(
-        Some(&profile),
-        [Selection::Membership, Selection::Notes],
-        true,
-    );
+    let effects = WriteEffects::new(Some(&profile), [Channel::Membership, Channel::Notes], true);
     assert!(effects.blocked_by_lock(locks, &fields, false));
     assert!(effects.before(&item, &fields).contains(&lock.value));
 }
 
 #[test]
 fn list_only_creation_looks_up_confirmed_members_for_each_destination() {
-    let mut request = membership_request(true);
-    request.rules.create_entries = true;
-    request.destinations.push(TRACKER);
+    let mut route = membership_request(true);
+    route.rules.create_entries = true;
+    route.destinations.push(TRACKER);
     let library = Profile {
         lookup_namespaces: ["example.tracker".into()].into(),
         identity_namespaces: ["example.tracker".into()].into(),
@@ -119,7 +115,7 @@ fn list_only_creation_looks_up_confirmed_members_for_each_destination() {
     other.addresses = vec![ContentAddress::reference("example.tracker://media/43")];
     let source = observed_item(vec![membership("planned", true)]);
     let required = acquire::required(
-        &request,
+        &route,
         &Graph::default(),
         &[(A, source), (A, other)],
         &profiles,
@@ -134,7 +130,7 @@ fn membership_routes_guard_the_actual_list_and_detect_cycles() {
     let mut first = membership_request(false);
     first.rules.create_entries = false;
     let mut second = first.clone();
-    let compatible = |second: &PreviewRequest| {
+    let compatible = |second: &Route| {
         validate_routes([(&first, true), (second, true)], Some, |_, _| &[]).is_ok()
     };
     assert!(!compatible(&second));
@@ -151,7 +147,7 @@ fn membership_routes_guard_the_actual_list_and_detect_cycles() {
     second.memberships[0].source_list = "other".into();
     assert!(compatible(&second));
     second.memberships.push(second.memberships[0].clone());
-    assert!(policy::validate_request(&second).is_err());
+    assert!(policy::validate_route(&second).is_err());
 }
 
 #[test]
@@ -177,7 +173,7 @@ fn list_permissions_control_mirroring_and_unattended_writes() {
             name: "Weekend".into(),
             enabled: true,
             review,
-            request: membership_request(mirror),
+            route: membership_request(mirror),
         };
         let profiles = [
             (A, profile("planned", false, false)),

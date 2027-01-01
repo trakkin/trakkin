@@ -7,7 +7,7 @@ use trakkin::{
         catalog::{Artwork, ContentAddress, Item, MetadataField, Profile},
         mappings::{
             CheckMapping, DecideMapping, ListMappingPositions, MappingOperator, QueryMappings,
-            ResolveMappingUnits, SaveMapping, SearchMappingEntries, TargetMapping,
+            ResolveMappingUnits, SaveMappingRequest, SearchMappingEntries, TargetMapping,
         },
     },
     storage::{catalog::CatalogStore, mappings::MappingStore},
@@ -35,7 +35,7 @@ async fn an_invalid_entry_rejects_the_whole_submission() {
         (format!("{valid}\na://2 @2 <=> b://2"), Some(2)),
         (format!("{valid}\n{valid}"), None),
     ] {
-        let command = SaveMapping {
+        let command = SaveMappingRequest {
             expected_fingerprint: before.fingerprint.clone(),
             record: document,
             replaces: None,
@@ -79,7 +79,7 @@ async fn a_second_instance_reads_every_change_without_the_writer_lock() {
     assert_eq!(page.fingerprint, noted.fingerprint);
     assert!(page.items[0].canonical_record.contains("Clearer"));
     let corrected = writer
-        .save(SaveMapping {
+        .save(SaveMappingRequest {
             expected_fingerprint: noted.fingerprint,
             record: "a://1 <=> b://2".into(),
             replaces: Some(assertion_id(original)),
@@ -90,7 +90,7 @@ async fn a_second_instance_reads_every_change_without_the_writer_lock() {
     let deleted = writer
         .delete(TargetMapping {
             expected_fingerprint: corrected.fingerprint,
-            claim_id: assertion_id("a://1 <=> b://2"),
+            mapping_id: assertion_id("a://1 <=> b://2"),
         })
         .await
         .unwrap();
@@ -180,7 +180,7 @@ async fn queries_search_literally_and_keep_their_cursor_to_themselves() {
     request.cursor = first.next_cursor;
     let second = store.query(request.clone()).await.unwrap();
     assert_eq!((second.records, second.rejected), (3, 1));
-    assert_ne!(first.items[0].claim_id, second.items[0].claim_id);
+    assert_ne!(first.items[0].mapping_id, second.items[0].mapping_id);
     request.source = Some("other".into());
     assert!(store.query(request).await.is_err());
 }
@@ -241,7 +241,7 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
     assert_eq!(item.reference, reference);
     assert_eq!(item.title, "The Matrix");
     let details = catalog
-        .item(ADMIN_ID, item.source_id, &item.item_key)
+        .item(ADMIN_ID, item.library_id, &item.item_key)
         .await
         .unwrap();
     assert_eq!(details.metadata, movie.metadata);
@@ -253,12 +253,12 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
     movie.metadata.clear();
     catalog.record(&destination, &movie).await.unwrap();
     let updated = catalog
-        .item(ADMIN_ID, item.source_id, &item.item_key)
+        .item(ADMIN_ID, item.library_id, &item.item_key)
         .await
         .unwrap();
     assert!(updated.metadata.is_empty());
 
-    sqlx::query("UPDATE catalog_items SET tracked = FALSE WHERE source_id = $1")
+    sqlx::query("UPDATE catalog_items SET tracked = FALSE WHERE library_id = $1")
         .bind(catalog::DESTINATION)
         .execute(pool)
         .await
@@ -273,7 +273,7 @@ async fn catalog_examples_prefer_direct_identifiers_and_follow_user_visibility()
         .remove(0);
     assert!(!sequence.direct);
     assert_eq!(sequence.item_key, "part");
-    sqlx::query("UPDATE catalog_items SET removed_at = current_timestamp WHERE source_id = $1")
+    sqlx::query("UPDATE catalog_items SET removed_at = current_timestamp WHERE library_id = $1")
         .bind(catalog::SOURCE)
         .execute(pool)
         .await
@@ -328,11 +328,11 @@ async fn the_editor_finds_entries_and_positions_in_the_users_catalog() {
         catalog.record(&source, item).await.unwrap();
     }
 
-    let search_library = async |user_id, query: &str, source_id| {
+    let search_library = async |user_id, query: &str, library_id| {
         let command = SearchMappingEntries {
             user_id,
             query: query.into(),
-            source_id,
+            library_id,
         };
         store.search_entries(command).await.unwrap()
     };
@@ -362,7 +362,7 @@ async fn the_editor_finds_entries_and_positions_in_the_users_catalog() {
         identity_namespaces: ["example.registry".into()].into(),
         ..Profile::default()
     };
-    sqlx::query("UPDATE catalog_source_updates SET profile = $2 WHERE source_id = $1")
+    sqlx::query("UPDATE catalog_library_updates SET profile = $2 WHERE library_id = $1")
         .bind(catalog::DESTINATION)
         .bind(sqlx::types::Json(profile))
         .execute(&database.pool)
@@ -442,7 +442,7 @@ async fn large_mappings_are_split_over_pages_without_skipping_one() {
         let page = store.query(request.clone()).await.unwrap();
         pages += 1;
         for item in page.items {
-            assert!(claims.insert(item.claim_id));
+            assert!(claims.insert(item.mapping_id));
         }
         request.cursor = page.next_cursor;
         if request.cursor.is_none() {
@@ -463,7 +463,7 @@ async fn an_export_holds_local_mappings_but_not_exclusions() {
     let saved = save(store, local).await;
     let exclude = DecideMapping {
         expected_fingerprint: saved.fingerprint,
-        claim_id: assertion_id("a://1 <=> b://1"),
+        mapping_id: assertion_id("a://1 <=> b://1"),
         rejected: true,
     };
     store.decide(exclude).await.unwrap();
@@ -504,14 +504,14 @@ async fn merging_and_splitting_components_agrees_with_a_fresh_lookup() {
         } else {
             let command = TargetMapping {
                 expected_fingerprint: store.state().await.unwrap().fingerprint,
-                claim_id: assertion_id(bridge),
+                mapping_id: assertion_id(bridge),
             };
             store.delete(command).await.unwrap();
         }
         let incremental = store.resolve_units(command()).await.unwrap();
         let fresh = mappings::open(&database).await;
         assert_eq!(incremental, fresh.resolve_units(command()).await.unwrap());
-        assert_eq!(incremental.units[4].claim_ids, [assertion_id(unrelated)]);
+        assert_eq!(incremental.units[4].mapping_ids, [assertion_id(unrelated)]);
         let content = store.resolve_content(&["a://1".into()]).await.unwrap();
         assert_eq!(content.meanings.len(), connected);
     }
@@ -545,7 +545,7 @@ async fn a_damaged_record_quarantines_only_its_component() {
         unit_keys: vec!["a://1".into(), "d://1".into()],
     };
     let resolved = store.resolve_units(request()).await.unwrap();
-    assert_eq!(resolved.units[0].claim_ids.len(), 2);
+    assert_eq!(resolved.units[0].mapping_ids.len(), 2);
     sqlx::query(
         r#"
 UPDATE mapping_shards SET content = convert_to('not a mapping', 'UTF8')
@@ -557,9 +557,9 @@ WHERE source_id = 'local' AND path = $1
     .await
     .unwrap();
     let resolved = store.resolve_units(request()).await.unwrap();
-    assert!(resolved.units[0].claim_ids.is_empty());
+    assert!(resolved.units[0].mapping_ids.is_empty());
     assert_eq!(
-        resolved.units[1].claim_ids,
+        resolved.units[1].mapping_ids,
         [assertion_id("d://1 <=> e://1")]
     );
     assert_eq!(resolved.diagnostics.len(), 1);

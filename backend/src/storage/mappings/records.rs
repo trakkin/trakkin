@@ -4,11 +4,11 @@ use trakkin_mappings_language::{
     Diagnostic, Digest, EvaluationBudget, Limits, Meaning, Record, parse_record, parse_with_limits,
 };
 
-use super::{ApplicationError, MAXIMUM_BATCH, MAXIMUM_CONTENT_BYTES, invalid_request};
+use super::{ApplicationError, MAX_BATCH, MAX_CONTENT_BYTES, invalid_request};
 
 pub(super) const SUBMISSION_LIMITS: Limits = Limits {
-    bytes: MAXIMUM_CONTENT_BYTES,
-    records: MAXIMUM_BATCH,
+    bytes: MAX_CONTENT_BYTES,
+    records: MAX_BATCH,
     selections_per_record: 256,
 };
 
@@ -29,7 +29,7 @@ pub(super) fn decode(id: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-pub(super) fn claim_id(digest: &Digest) -> String {
+pub(super) fn mapping_id(digest: &Digest) -> String {
     format!("v1:{}", digest.hex())
 }
 

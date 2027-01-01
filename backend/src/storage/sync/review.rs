@@ -8,7 +8,7 @@ use super::{
     runs::record_activity,
 };
 use crate::models::{
-    catalog::{Field, FieldValue, Item, Selection, SourceTarget},
+    catalog::{Channel, Field, FieldValue, Item, LibraryTarget},
     sync::{AttemptAction, Lock, Operation, ProposedWrite, ReviewDecision, WriteOrigin},
 };
 
@@ -33,7 +33,7 @@ impl SyncStore {
             ));
         }
         let requires_evidence = !matches!(decision, ReviewDecision::Skip);
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let trigger: RunTrigger =
             sqlx::query_scalar("SELECT trigger FROM sync_runs WHERE id = $1 AND user_id = $2")
                 .bind(run)
@@ -181,7 +181,7 @@ WHERE
     }
 
     pub async fn cancel(&self, user_id: Uuid, run: Uuid) -> Result<(), SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             r#"
 SELECT id FROM sync_runs
@@ -212,7 +212,7 @@ FOR UPDATE
         attempt: i32,
         action: AttemptAction,
     ) -> Result<RunDetail, SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT id FROM sync_runs WHERE id = $1 AND user_id = $2 FOR UPDATE")
             .bind(run)
             .bind(user_id)
@@ -251,7 +251,7 @@ INSERT INTO activity (
     user_id,
     kind,
     status,
-    source_id,
+    library_id,
     item_key,
     run_id,
     write_id,
@@ -263,7 +263,7 @@ SELECT
     $1 AS user_id,
     'write' AS kind,
     status,
-    source_id,
+    library_id,
     item_key,
     run_id,
     id AS write_id,
@@ -289,9 +289,9 @@ FROM sync_writes WHERE id = $2
         error: Option<&str>,
         revised: Option<&ProposedWrite>,
         receipts: &[super::EffectReceipt],
-        observed: Option<&(SourceTarget, Item, bool)>,
+        observed: Option<&(LibraryTarget, Item, bool)>,
     ) -> Result<(), SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT id FROM sync_runs WHERE id = $1 FOR UPDATE")
             .bind(write.run_id)
             .execute(&mut *tx)
@@ -336,7 +336,7 @@ WHERE
     AND EXISTS (
         SELECT 1 FROM sync_deliveries d
         WHERE
-            d.source_id = sync_writes.source_id AND d.lease = $7
+            d.library_id = sync_writes.library_id AND d.lease = $7
             AND d.expires_at > CURRENT_TIMESTAMP
     )
 "#,
@@ -365,9 +365,11 @@ WHERE
         let mut changed = false;
         if let Some((target, item, mutated)) = observed {
             let proven: bool = sqlx::query_scalar(
-                "SELECT coalesce(before_revision = i.valid_from, false)
-                FROM sync_writes w JOIN catalog_items i USING (source_id, item_key)
-                WHERE w.id = $1 FOR UPDATE OF i",
+                r#"
+SELECT coalesce(before_revision = i.valid_from, false)
+FROM sync_writes w JOIN catalog_items i USING (library_id, item_key)
+WHERE w.id = $1 FOR UPDATE OF i
+"#,
             )
             .bind(write.id)
             .fetch_one(&mut *tx)
@@ -391,7 +393,7 @@ UPDATE sync_writes w SET
         ELSE 'unchanged'
     END
 FROM catalog_items i
-WHERE w.id = $1 AND w.source_id = i.source_id AND w.item_key = i.item_key
+WHERE w.id = $1 AND w.library_id = i.library_id AND w.item_key = i.item_key
 "#,
             )
             .bind(write.id)
@@ -404,7 +406,7 @@ WHERE w.id = $1 AND w.source_id = i.source_id AND w.item_key = i.item_key
             r#"
 INSERT INTO activity (
     user_id,
-    kind, status, source_id, item_key, run_id, write_id,
+    kind, status, library_id, item_key, run_id, write_id,
     title, summary, details
 )
 VALUES ($1, 'write', $2, $3, $4, $5, $6, $7, $8, $9)
@@ -412,14 +414,14 @@ VALUES ($1, 'write', $2, $3, $4, $5, $6, $7, $8, $9)
         )
         .bind(write.user_id)
         .bind(status)
-        .bind(write.source_id)
+        .bind(write.library_id)
         .bind(&write.document.item_key)
         .bind(write.run_id)
         .bind(write.id)
         .bind(&write.document.title)
         .bind(error)
         .bind(
-            (!write.document.affects(Selection::Notes)
+            (!write.document.affects(Channel::Notes)
                 && !write.document.before.iter().any(|v| v.field == Field::Note))
             .then_some(Json(&write.document)),
         )
@@ -442,7 +444,7 @@ VALUES ($1, 'write', $2, $3, $4, $5, $6, $7, $8, $9)
                 .iter()
                 .filter(|_| changed || write.document.origin == WriteOrigin::Edit)
             {
-                save_lock(&mut tx, write.source_id, lock).await?;
+                save_lock(&mut tx, write.library_id, lock).await?;
             }
             if write.document.origin == WriteOrigin::Policy {
                 let tracking = FieldValue::tracking(true);
@@ -462,7 +464,7 @@ WHERE
 FOR UPDATE
 "#,
                     )
-                    .bind(write.source_id)
+                    .bind(write.library_id)
                     .bind(&write.document.item_key)
                     .bind(&key)
                     .fetch_optional(&mut *tx)
@@ -479,7 +481,7 @@ WHERE
     AND item_key = $2 AND field_key = $3
 "#,
                         )
-                        .bind(write.source_id)
+                        .bind(write.library_id)
                         .bind(&write.document.item_key)
                         .bind(key)
                         .execute(&mut *tx)
@@ -614,8 +616,10 @@ RETURNING status
 
 pub(super) async fn release_event(tx: &mut PgConnection, write: Uuid) -> Result<(), SyncError> {
     sqlx::query(
-        "DELETE FROM sync_event_dispatches
-WHERE write_id = $1 AND native_event_id IS NULL",
+        r#"
+DELETE FROM sync_event_dispatches
+WHERE write_id = $1 AND native_event_id IS NULL
+"#,
     )
     .bind(write)
     .execute(tx)

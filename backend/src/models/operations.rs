@@ -16,7 +16,7 @@ pub struct Operations {
 #[derive(Serialize, FromRow, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryOperations {
-    pub source_id: Uuid,
+    pub library_id: Uuid,
     pub name: String,
     /// The provider source still needs verification after a restore.
     pub quarantined: bool,

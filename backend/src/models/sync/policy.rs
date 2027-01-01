@@ -4,20 +4,24 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{ActiveRun, PreviewRequest, Selection};
+use super::{ActiveRun, Channel, Route};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::catalog::{Field, FieldValue, ItemValue as Value, State, Status},
 };
 
-#[derive(Clone, Debug, Deserialize, Serialize, sqlx::FromRow)]
+#[derive(Clone, Debug, Deserialize, Serialize, sqlx::FromRow, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(description = "Settings for a synchronization policy.")]
 pub struct PolicyDraft {
+    /// A nonblank name of at most 160 UTF-8 bytes.
     pub name: String,
+    /// Allow Trakkin to start runs when a source or mapping changes.
     pub enabled: bool,
+    /// Require approval before delivery. Removals, replaced notes and restarted titles always do.
     pub review: bool,
     #[sqlx(json)]
-    pub request: PreviewRequest,
+    pub route: Route,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -32,8 +36,11 @@ pub struct Policy {
     pub draft: PolicyDraft,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(
+    description = "`precedence` follows source order. `latest` compares provider change times. `union` combines progress coverage and `merge` combines history events. Ratings also support `maximum` and `unanimous`."
+)]
 pub enum Resolver {
     Union,
     Precedence,
@@ -43,23 +50,37 @@ pub enum Resolver {
     Merge,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-pub struct Selected {
-    pub data: Selection,
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(
+    description = "One data channel and the rule for combining its source values. Select each channel at most once."
+)]
+pub struct ChannelRule {
+    pub channel: Channel,
     pub resolver: Resolver,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Permissions for automatic changes. Omitted options default to false. Progress never decreases within a pass."
+)]
 pub struct Rules {
+    /// Allow a lower repeat count.
     pub decrease_completions: bool,
+    /// Allow clearing a completed flag.
     pub remove_completion: bool,
+    /// Allow changing a completed status to another status.
     pub regress_status: bool,
+    /// Allow a reviewed reset when both catalogs confirm the previous pass and the source starts another.
     pub start_repeats: bool,
+    /// Allow a confirmed blank to clear a rating, status, note or date.
     pub clear_values: bool,
+    /// Allow a different rating to replace an existing one.
     pub overwrite_ratings: bool,
+    /// Allow adding a matched item to the destination library.
     pub create_entries: bool,
     pub review_removals: bool,
+    /// Infer a tracking status from progress.
     pub derive_status: bool,
 }
 
@@ -79,7 +100,7 @@ impl Default for Rules {
     }
 }
 
-impl Selection {
+impl Channel {
     pub(crate) fn can_create_entry(self) -> bool {
         self != Self::Notes
     }
@@ -109,20 +130,20 @@ impl Selection {
     }
 }
 
-pub(crate) fn selections() -> Vec<Selected> {
-    vec![Selected {
-        data: Selection::Progress,
+pub(crate) fn channels() -> Vec<ChannelRule> {
+    vec![ChannelRule {
+        channel: Channel::Progress,
         resolver: Resolver::Union,
     }]
 }
 
-pub(crate) fn validate_request(request: &PreviewRequest) -> Result<(), ApplicationError> {
-    let sources: BTreeSet<_> = request.sources.iter().collect();
-    let destinations: BTreeSet<_> = request.destinations.iter().collect();
+pub(crate) fn validate_route(route: &Route) -> Result<(), ApplicationError> {
+    let sources: BTreeSet<_> = route.sources.iter().collect();
+    let destinations: BTreeSet<_> = route.destinations.iter().collect();
     if sources.is_empty()
         || destinations.is_empty()
-        || sources.len() != request.sources.len()
-        || destinations.len() != request.destinations.len()
+        || sources.len() != route.sources.len()
+        || destinations.len() != route.destinations.len()
         || !sources.is_disjoint(&destinations)
     {
         return Err(ApplicationError::new(
@@ -131,7 +152,7 @@ pub(crate) fn validate_request(request: &PreviewRequest) -> Result<(), Applicati
         ));
     }
     let mut lists = BTreeSet::new();
-    if request.memberships.iter().any(|route| {
+    if route.memberships.iter().any(|route| {
         !sources.contains(&route.source)
             || !destinations.contains(&route.destination)
             || route.source_list.trim().is_empty()
@@ -144,10 +165,10 @@ pub(crate) fn validate_request(request: &PreviewRequest) -> Result<(), Applicati
         ));
     }
     let mut seen = BTreeSet::new();
-    if request.selections.is_empty() && request.memberships.is_empty()
-        || request.selections.iter().any(|selection| {
-            !seen.insert(selection.data)
-                || !selection.data.resolvers().contains(&selection.resolver)
+    if route.channels.is_empty() && route.memberships.is_empty()
+        || route.channels.iter().any(|selection| {
+            !seen.insert(selection.channel)
+                || !selection.channel.resolvers().contains(&selection.resolver)
         })
     {
         return Err(ApplicationError::new(

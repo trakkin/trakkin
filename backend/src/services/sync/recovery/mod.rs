@@ -8,12 +8,12 @@ use std::{
 use uuid::Uuid;
 
 use super::{
-    ContentEvidence, FindingKind, Findings, Preview, ProposedWrite, SyncService, engine::invalid,
+    ContentEvidence, FindingKind, Findings, Plan, ProposedWrite, SyncService, engine::invalid,
 };
 use crate::{
     error::ApplicationError,
     models::{
-        catalog::{Field, FieldValue, Profile, SourceTarget},
+        catalog::{Field, FieldValue, LibraryTarget, Profile},
         sync::{
             Lock, LockMode, Operation, PlanCoverage, Protection, RecoveryRequest, RecoveryTarget,
         },
@@ -40,7 +40,7 @@ impl SyncService {
         &self,
         user: Uuid,
         request: &RecoveryRequest,
-    ) -> Result<Preview> {
+    ) -> Result<Plan> {
         let mut plan = Comparison {
             request,
             findings: Findings::default(),
@@ -54,16 +54,26 @@ impl SyncService {
         match &request.target {
             RecoveryTarget::Run { id } => self.undo_run(user, *id, &mut plan).await?,
             RecoveryTarget::Item {
-                source,
+                library_id,
                 key,
                 revision,
                 fields,
             } => {
-                self.restore_item(user, *source, key, *revision, fields.as_ref(), &mut plan)
-                    .await?;
+                self.restore_item(
+                    user,
+                    *library_id,
+                    key,
+                    *revision,
+                    fields.as_ref(),
+                    &mut plan,
+                )
+                .await?;
             }
-            RecoveryTarget::Library { source, checkpoint } => {
-                self.restore_library(user, *source, *checkpoint, &mut plan)
+            RecoveryTarget::Library {
+                library_id,
+                checkpoint,
+            } => {
+                self.restore_library(user, *library_id, *checkpoint, &mut plan)
                     .await?;
             }
         }
@@ -86,7 +96,7 @@ impl SyncService {
                 "No recoverable entries were found.",
             );
         }
-        Ok(Preview {
+        Ok(Plan {
             writes: plan.writes,
             findings: plan.findings,
             evidence: Some(evidence),
@@ -119,8 +129,9 @@ impl SyncService {
                     .or_default()
                     .push(write);
             }
-            for (source, writes) in groups {
-                self.undo_batch(user, run, source, &writes, plan).await?;
+            for (library_id, writes) in groups {
+                self.undo_batch(user, run, library_id, &writes, plan)
+                    .await?;
             }
         }
     }
@@ -129,14 +140,14 @@ impl SyncService {
         &self,
         user: Uuid,
         run: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         writes: &[UndoWrite],
         plan: &mut Comparison<'_>,
     ) -> Result<()> {
-        let Ok(target) = self.catalog.target(user, source).await else {
+        let Ok(target) = self.catalog.target(user, library_id).await else {
             plan.findings.note(
                 FindingKind::DestinationUnavailable,
-                Some(source),
+                Some(library_id),
                 "Reconnect the original library to undo changes there.",
             );
             return Ok(());
@@ -144,12 +155,12 @@ impl SyncService {
         let Ok(profile) = self.catalog.profile(&target).await else {
             plan.findings.note(
                 FindingKind::DestinationUnavailable,
-                Some(source),
+                Some(library_id),
                 "The original provider is unavailable.",
             );
             return Ok(());
         };
-        self.load_locks(plan, source).await?;
+        self.load_locks(plan, library_id).await?;
         let mut starts = BTreeMap::<&str, i64>::new();
         for write in writes {
             let revision = write
@@ -165,7 +176,7 @@ impl SyncService {
         let history = self
             .catalog
             .store
-            .versions_since(user, source, &starts)
+            .versions_since(user, library_id, &starts)
             .await?;
         let mut titles = BTreeMap::<&str, i64>::new();
         if plan.request.include_removals {
@@ -184,7 +195,7 @@ impl SyncService {
                         .or_insert(starts[key]);
                 }
             }
-            titles.retain(|title, _| !plan.titles.contains_key(&(source, (*title).to_owned())));
+            titles.retain(|title, _| !plan.titles.contains_key(&(library_id, (*title).to_owned())));
             self.undo_titles(user, run, &target, &profile, &titles, plan)
                 .await?;
         }
@@ -193,14 +204,14 @@ impl SyncService {
             if history
                 .get(key)
                 .and_then(|versions| versions.last()?.document.parent.clone())
-                .is_some_and(|title| plan.titles.get(&(source, title)) == Some(&true))
+                .is_some_and(|title| plan.titles.get(&(library_id, title)) == Some(&true))
             {
                 continue;
             }
             if !refreshed.contains(key) {
                 plan.findings.note(
                     FindingKind::LookupFailed,
-                    Some(source),
+                    Some(library_id),
                     format!(
                         "{} \u{00b7} Cannot verify current state",
                         write.document.title
@@ -218,7 +229,7 @@ impl SyncService {
         &self,
         user: Uuid,
         run: Uuid,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         profile: &Profile,
         starts: &BTreeMap<&str, i64>,
         plan: &mut Comparison<'_>,
@@ -245,15 +256,15 @@ impl SyncService {
     async fn restore_item(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         key: &str,
         revision: i64,
         fields: Option<&BTreeSet<Field>>,
         plan: &mut Comparison<'_>,
     ) -> Result<()> {
-        let target = self.catalog.target(user, source).await?;
+        let target = self.catalog.target(user, library_id).await?;
         let profile = self.catalog.profile(&target).await?;
-        self.load_locks(plan, source).await?;
+        self.load_locks(plan, library_id).await?;
         if !self
             .refresh_items(&target, &profile, vec![key.to_owned()])
             .await?
@@ -266,7 +277,7 @@ impl SyncService {
         let pair = self
             .catalog
             .store
-            .item_change(user, source, key, revision)
+            .item_change(user, library_id, key, revision)
             .await?;
         if let Some(fields) = fields
             && !pair
@@ -277,51 +288,55 @@ impl SyncService {
         {
             return Err(invalid("Choose fields present in the saved version."));
         }
-        plan.compare(source, &profile, &pair.saved, &pair.current, fields);
+        plan.compare(library_id, &profile, &pair.saved, &pair.current, fields);
         Ok(())
     }
 
     async fn restore_library(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         checkpoint: Uuid,
         plan: &mut Comparison<'_>,
     ) -> Result<()> {
         let store = &self.catalog.store;
-        let revision = store.checkpoint_revision(user, source, checkpoint).await?;
-        self.reconcile(user, source).await?;
-        let target = self.catalog.target(user, source).await?;
+        let revision = store
+            .checkpoint_revision(user, library_id, checkpoint)
+            .await?;
+        self.reconcile(user, library_id).await?;
+        let target = self.catalog.target(user, library_id).await?;
         let profile = self.catalog.profile(&target).await?;
-        self.load_locks(plan, source).await?;
-        let counts = store.checkpoint_counts(user, source, revision).await?;
+        self.load_locks(plan, library_id).await?;
+        let counts = store.checkpoint_counts(user, library_id, revision).await?;
         plan.unchanged += counts.unchanged as usize;
         plan.compared += counts.unchanged as usize;
         if counts.unknown > 0 {
             plan.findings.note(
                 FindingKind::Safeguard,
-                Some(source),
+                Some(library_id),
                 format!("{} current entries have no confirmed membership at the checkpoint. They will stay in the library.", counts.unknown),
             );
         }
         let mut after = String::new();
         loop {
             let page = store
-                .checkpoint_changes(user, source, revision, &after, 256)
+                .checkpoint_changes(user, library_id, revision, &after, 256)
                 .await?;
             let Some(last) = page.last() else { break };
             after.clone_from(&last.saved.key);
             for pair in page {
-                plan.compare(source, &profile, &pair.saved, &pair.current, None);
+                plan.compare(library_id, &profile, &pair.saved, &pair.current, None);
             }
         }
-        store.checkpoint_revision(user, source, checkpoint).await?;
+        store
+            .checkpoint_revision(user, library_id, checkpoint)
+            .await?;
         Ok(())
     }
 
-    async fn reconcile(&self, user: Uuid, source: Uuid) -> Result<()> {
+    async fn reconcile(&self, user: Uuid, library_id: Uuid) -> Result<()> {
         let store = &self.catalog.store;
-        let queued = store.queue(user, source).await?;
+        let queued = store.queue(user, library_id).await?;
         if let Some(scan) = store.claim_scan(Some(queued.id)).await? {
             let result = tokio::time::timeout(Duration::from_secs(225), self.catalog.scan(&scan))
                 .await
@@ -335,7 +350,7 @@ impl SyncService {
         }
         loop {
             let current = store
-                .latest(user, source)
+                .latest(user, library_id)
                 .await?
                 .ok_or_else(|| invalid("Refresh the library before restoring"))?;
             match current.status {
@@ -352,17 +367,17 @@ impl SyncService {
         }
     }
 
-    async fn load_locks(&self, plan: &mut Comparison<'_>, source: Uuid) -> Result<()> {
-        if plan.destinations.insert(source) {
+    async fn load_locks(&self, plan: &mut Comparison<'_>, library_id: Uuid) -> Result<()> {
+        if plan.destinations.insert(library_id) {
             plan.locks
-                .extend(self.store.destination_locks(&[source]).await?);
+                .extend(self.store.destination_locks(&[library_id]).await?);
         }
         Ok(())
     }
 
     async fn refresh_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         profile: &Profile,
         keys: Vec<String>,
     ) -> Result<BTreeSet<String>> {
@@ -388,7 +403,7 @@ impl SyncService {
         }
         let policies = self.store.policies(user).await?;
         for policy in policies.iter().filter(|p| p.draft.enabled) {
-            if policy.draft.request.sources.iter().any(|s| ids.contains(s)) {
+            if policy.draft.route.sources.iter().any(|s| ids.contains(s)) {
                 plan.findings.note(
                     FindingKind::Safeguard,
                     None,

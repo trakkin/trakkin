@@ -3,19 +3,20 @@ use std::{
     time::Duration,
 };
 
-use sqlx::{FromRow, types::Json};
+use sqlx::{FromRow, PgConnection, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{RunStatus, SyncError, SyncStore, WriteStatus};
+use crate::error::ApplicationError;
 use crate::models::{
     catalog::Item,
-    sync::{ContentEvidence, Operation, ProposedWrite, Rules, WriteOrigin},
+    sync::{ContentEvidence, Operation, Plan, ProposedWrite, Route, Rules, WriteOrigin},
 };
 
 #[derive(FromRow)]
 pub struct Delivery {
-    pub source_id: Uuid,
+    pub library_id: Uuid,
     pub user_id: Uuid,
     run_id: Uuid,
     lease: Uuid,
@@ -26,7 +27,7 @@ pub struct ClaimedWrite {
     pub id: Uuid,
     pub run_id: Uuid,
     pub user_id: Uuid,
-    pub source_id: Uuid,
+    pub library_id: Uuid,
     #[sqlx(json)]
     pub document: ProposedWrite,
     #[sqlx(json)]
@@ -53,7 +54,7 @@ pub struct Dispatch {
 
 #[derive(FromRow)]
 struct Candidate {
-    source_id: Uuid,
+    library_id: Uuid,
     catalog: String,
     run_id: Uuid,
     user_id: Uuid,
@@ -61,10 +62,10 @@ struct Candidate {
 
 impl SyncStore {
     pub async fn claim_delivery(&self) -> Result<Option<Delivery>, SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let candidate: Option<Candidate> = sqlx::query_as(
             r#"
-SELECT s.id AS source_id, s.catalog, work.run_id, work.user_id
+SELECT s.id AS library_id, s.catalog, work.run_id, work.user_id
 FROM sync_catalogs s
 CROSS JOIN
     LATERAL (
@@ -72,7 +73,7 @@ CROSS JOIN
         FROM sync_writes w
         JOIN sync_runs r ON r.id = w.run_id
         WHERE
-            w.source_id = s.id
+            w.library_id = s.id
             AND (
                 w.status IN ('dispatching', 'reading_back')
                 OR (
@@ -84,8 +85,8 @@ CROSS JOIN
                             g.run_id <> r.id
                             AND (g.catalog = s.catalog OR EXISTS (
                                 SELECT 1
-                                FROM sync_policy_sources p
-                                JOIN sync_catalogs c ON c.id = p.source_id
+                                FROM sync_policy_libraries p
+                                JOIN sync_catalogs c ON c.id = p.library_id
                                 WHERE
                                     p.policy_id = r.policy_id
                                     AND c.catalog = g.catalog
@@ -100,7 +101,7 @@ WHERE
     NOT EXISTS (
         SELECT 1 FROM sync_deliveries d
         WHERE
-            (d.source_id = s.id OR d.catalog = s.catalog)
+            (d.library_id = s.id OR d.catalog = s.catalog)
             AND d.expires_at > CURRENT_TIMESTAMP
     )
 ORDER BY work.created_at, s.id
@@ -111,7 +112,7 @@ LIMIT 1
         .fetch_optional(&mut *tx)
         .await?;
         let Some(Candidate {
-            source_id,
+            library_id,
             catalog,
             run_id,
             user_id,
@@ -123,28 +124,28 @@ LIMIT 1
         sqlx::query(
             r#"
 DELETE FROM sync_deliveries
-WHERE (source_id = $1 OR catalog = $2) AND expires_at <= current_timestamp
+WHERE (library_id = $1 OR catalog = $2) AND expires_at <= current_timestamp
 "#,
         )
-        .bind(source_id)
+        .bind(library_id)
         .bind(&catalog)
         .execute(&mut *tx)
         .await?;
         let acquired = sqlx::query(
             r#"
-INSERT INTO sync_deliveries (source_id, lease, catalog, expires_at)
+INSERT INTO sync_deliveries (library_id, lease, catalog, expires_at)
 VALUES ($1, $2, $3, CURRENT_TIMESTAMP + INTERVAL '5 minutes')
 ON CONFLICT DO NOTHING
 "#,
         )
-        .bind(source_id)
+        .bind(library_id)
         .bind(lease)
         .bind(catalog)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok((acquired.rows_affected() == 1).then_some(Delivery {
-            source_id,
+            library_id,
             user_id,
             run_id,
             lease,
@@ -162,9 +163,9 @@ WITH per_item AS (
     SELECT DISTINCT ON (w.item_key) w.id, w.status
     FROM sync_writes w
     JOIN sync_runs r ON r.id = w.run_id
-    JOIN sync_deliveries d ON d.source_id = w.source_id
+    JOIN sync_deliveries d ON d.library_id = w.library_id
     WHERE
-        w.source_id = $1 AND w.run_id = $2 AND d.lease = $3
+        w.library_id = $1 AND w.run_id = $2 AND d.lease = $3
         AND d.expires_at > CURRENT_TIMESTAMP
         AND (
             w.status IN ('dispatching', 'reading_back')
@@ -193,28 +194,34 @@ WHERE
     w.id = next.id AND r.id = w.run_id
     AND w.status IN ('queued', 'dispatching', 'reading_back')
 RETURNING
-    w.id, w.run_id, r.user_id, w.source_id, w.document, r.rules,
+    w.id, w.run_id, r.user_id, w.library_id, w.document, r.rules,
     w.status, w.attempts, w.preflight_failures, w.delivery_lease AS lease
 "#,
         )
-        .bind(delivery.source_id)
+        .bind(delivery.library_id)
         .bind(delivery.run_id)
         .bind(delivery.lease)
         .bind(i64::try_from(limit).expect("a delivery batch is bounded"))
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?)
     }
 
-    pub async fn mark_dispatched(
+    pub(crate) async fn mark_dispatched(
         &self,
         delivery: &Delivery,
         ids: &[Uuid],
         events: &[HistoryReservation<'_>],
+        replay: impl AsyncFnOnce(
+            &mut PgConnection,
+            Uuid,
+            &Route,
+            &[String],
+        ) -> Result<Plan, ApplicationError>,
     ) -> Result<Dispatch, SyncError> {
         if ids.is_empty() {
             return Ok(Dispatch::default());
         }
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock_shared(34123)")
             .execute(&mut *tx)
             .await?;
@@ -233,40 +240,43 @@ FOR UPDATE
             return Ok(Dispatch::default());
         }
         if sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(
-                SELECT 1 FROM recovery_catalogs g
-                JOIN sync_catalogs s ON s.catalog = g.catalog
-                WHERE
-                    g.run_id <> $1
-                    AND (
-                        s.id = $2
-                        OR EXISTS (
-                            SELECT 1
-                            FROM sync_policy_sources p
-                            JOIN sync_runs r ON r.policy_id = p.policy_id
-                            WHERE r.id = $1 AND p.source_id = s.id
-                        )
-                    )
-            )",
+            r#"
+SELECT EXISTS(
+    SELECT 1 FROM recovery_catalogs g
+    JOIN sync_catalogs s ON s.catalog = g.catalog
+    WHERE
+        g.run_id <> $1
+        AND (
+            s.id = $2
+            OR EXISTS (
+                SELECT 1
+                FROM sync_policy_libraries p
+                JOIN sync_runs r ON r.policy_id = p.policy_id
+                WHERE r.id = $1 AND p.library_id = s.id
+            )
+        )
+)
+"#,
         )
         .bind(delivery.run_id)
-        .bind(delivery.source_id)
+        .bind(delivery.library_id)
         .fetch_one(&mut *tx)
         .await?
         {
             return Ok(Dispatch::default());
         }
-        let Some(validated) = super::evidence::dispatchable(&mut tx, delivery.run_id, ids).await?
+        let Some(validated) =
+            super::evidence::dispatchable(&mut tx, delivery.run_id, ids, replay).await?
         else {
             let valid = sqlx::query_scalar::<_, Uuid>(
                 r#"
-SELECT source_id
+SELECT library_id
 FROM sync_deliveries
-WHERE source_id = $1 AND lease = $2 AND expires_at > current_timestamp
+WHERE library_id = $1 AND lease = $2 AND expires_at > current_timestamp
 FOR SHARE
 "#,
             )
-            .bind(delivery.source_id)
+            .bind(delivery.library_id)
             .bind(delivery.lease)
             .fetch_optional(&mut *tx)
             .await?;
@@ -294,14 +304,14 @@ SET
     attempts = w.attempts + 1,
     before_revision = (
         SELECT valid_from FROM catalog_items i
-        WHERE i.source_id = w.source_id AND i.item_key = w.item_key
+        WHERE i.library_id = w.library_id AND i.item_key = w.item_key
     ),
     dispatch_catalog = d.catalog
 FROM sync_deliveries d
-JOIN sync_catalogs s ON d.source_id = s.id AND d.catalog = s.catalog
+JOIN sync_catalogs s ON d.library_id = s.id AND d.catalog = s.catalog
 WHERE
     w.id = ANY($1) AND w.status = 'queued' AND w.delivery_lease = $2
-    AND d.source_id = w.source_id AND d.lease = $2
+    AND d.library_id = w.library_id AND d.lease = $2
     AND d.expires_at > CURRENT_TIMESTAMP
 RETURNING w.id, w.attempts
 "#,
@@ -321,7 +331,7 @@ RETURNING w.id, w.attempts
             let inserted = sqlx::query(
                 r#"
 INSERT INTO sync_event_dispatches (
-    source_id, item_key, event_key, occurred_at, write_id, catalog
+    library_id, item_key, event_key, occurred_at, write_id, catalog
 )
 SELECT
     $1 AS destination, $2 AS item_key, $3 AS event_key,
@@ -330,12 +340,12 @@ SELECT
     d.catalog
 FROM sync_deliveries d
 WHERE
-    d.source_id = $1 AND d.lease = $8
+    d.library_id = $1 AND d.lease = $8
     AND NOT EXISTS (
         SELECT 1
         FROM unattributed_events
         WHERE
-            source_id = $1 AND item_key = $2
+            library_id = $1 AND item_key = $2
             AND occurred_at BETWEEN to_timestamp($6::double precision / 1000)
             AND to_timestamp($7::double precision / 1000)
             AND kind = 'completed'
@@ -343,7 +353,7 @@ WHERE
 ON CONFLICT DO NOTHING
 "#,
             )
-            .bind(delivery.source_id)
+            .bind(delivery.library_id)
             .bind(event.item)
             .bind(event.event)
             .bind(event.time)
@@ -369,12 +379,14 @@ WHERE id = $1
         }
         if !dispatch.attempts.is_empty() {
             sqlx::query(
-                "SELECT checkpoint_catalog(s.id, p.artifact_id, NULL, $2)
-FROM sources s JOIN connections c ON c.id = s.connection_id
+                r#"
+SELECT checkpoint_catalog(s.id, p.artifact_id, NULL, $2)
+FROM libraries s JOIN connections c ON c.id = s.connection_id
 JOIN providers p ON p.provider_id = c.provider_id
-WHERE s.id = $1",
+WHERE s.id = $1
+"#,
             )
-            .bind(delivery.source_id)
+            .bind(delivery.library_id)
             .bind(delivery.run_id)
             .fetch_one(&mut *tx)
             .await?;
@@ -384,10 +396,10 @@ WHERE s.id = $1",
     }
 
     pub async fn release_delivery(&self, delivery: &Delivery) -> Result<(), SyncError> {
-        sqlx::query("DELETE FROM sync_deliveries WHERE source_id = $1 AND lease = $2")
-            .bind(delivery.source_id)
+        sqlx::query("DELETE FROM sync_deliveries WHERE library_id = $1 AND lease = $2")
+            .bind(delivery.library_id)
             .bind(delivery.lease)
-            .execute(&self.0)
+            .execute(&self.pool)
             .await?;
         Ok(())
     }
@@ -396,7 +408,7 @@ WHERE s.id = $1",
         let saved = sqlx::query(
             r#"
 UPDATE sync_event_dispatches AS receipt SET native_event_id = $2
-FROM sync_writes AS w JOIN sync_deliveries AS d ON d.source_id = w.source_id
+FROM sync_writes AS w JOIN sync_deliveries AS d ON d.library_id = w.library_id
 WHERE
     receipt.write_id = w.id AND w.id = $1 AND w.attempts = $3
     AND w.delivery_lease = $4
@@ -409,7 +421,7 @@ WHERE
         .bind(native)
         .bind(write.attempts)
         .bind(write.lease)
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         if saved.rows_affected() != 1 {
             return Err(SyncError::Changed);
@@ -419,16 +431,18 @@ WHERE
 
     pub async fn receipt(&self, write: &ClaimedWrite) -> Result<Option<String>, SyncError> {
         Ok(sqlx::query_scalar(
-            "SELECT native_event_id FROM sync_event_dispatches
-WHERE write_id = $1 AND native_event_id IS NOT NULL",
+            r#"
+SELECT native_event_id FROM sync_event_dispatches
+WHERE write_id = $1 AND native_event_id IS NOT NULL
+"#,
         )
         .bind(write.id)
-        .fetch_optional(&self.0)
+        .fetch_optional(&self.pool)
         .await?)
     }
 
     pub async fn same_destination(&self, write: &ClaimedWrite) -> Result<bool, SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let evidence: Option<Json<ContentEvidence>> =
             sqlx::query_scalar("SELECT content_evidence FROM sync_runs WHERE id = $1")
                 .bind(write.run_id)
@@ -437,7 +451,7 @@ WHERE write_id = $1 AND native_event_id IS NOT NULL",
         let live = crate::storage::catalog::revisions(
             &mut tx,
             write.user_id,
-            &[write.source_id],
+            &[write.library_id],
             &[],
             false,
         )
@@ -445,10 +459,10 @@ WHERE write_id = $1 AND native_event_id IS NOT NULL",
         let cached: Option<Json<Item>> = sqlx::query_scalar(
             r#"
 SELECT document FROM catalog_items
-WHERE source_id = $1 AND item_key = $2 AND removed_at IS NULL
+WHERE library_id = $1 AND item_key = $2 AND removed_at IS NULL
 "#,
         )
-        .bind(write.source_id)
+        .bind(write.library_id)
         .bind(&write.document.item_key)
         .fetch_optional(&mut *tx)
         .await?;
@@ -478,11 +492,11 @@ WHERE
     AND previous.item_key = $3
 "#,
         )
-        .bind(write.source_id)
+        .bind(write.library_id)
         .bind(write.id)
         .bind(&write.document.item_key)
         .bind(write.document.origin == WriteOrigin::Edit)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?;
         Ok(previous.iter().any(|old| {
             write.document.operation == Operation::Remove
@@ -505,7 +519,7 @@ WHERE
     ) -> Result<(), SyncError> {
         let delay = time::Duration::try_from(delay).unwrap_or(time::Duration::minutes(10));
         let next = OffsetDateTime::now_utc() + delay.min(time::Duration::days(365));
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let updated = sqlx::query(
             r#"
 UPDATE sync_writes w
@@ -521,7 +535,7 @@ WHERE
     AND w.id = $1
     AND w.status = $6
     AND w.attempts = $4
-    AND w.delivery_lease = $5 AND d.source_id = w.source_id AND d.lease = $5
+    AND w.delivery_lease = $5 AND d.library_id = w.library_id AND d.lease = $5
     AND d.expires_at > CURRENT_TIMESTAMP
 "#,
         )

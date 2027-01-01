@@ -4,11 +4,11 @@ use super::fixtures::{A, ANIME, B, TRACKER, decision_request, evaluated, mapping
 use crate::{
     models::catalog::{ContentAddress, Extent, Field, Item, ItemValue as Value, ProgressCounter},
     services::sync::{
-        FindingKind, PreviewRequest, ProgressCounting, Rules,
+        FindingKind, ProgressCounting, Route, Rules,
         content::{self, Matching},
         plan,
     },
-    testing::{request, tracked, value},
+    testing::{route, tracked, value},
 };
 
 #[test]
@@ -63,9 +63,9 @@ fn preview_merges_partial_libraries_through_an_explicit_mapping() {
         (ProgressCounting::Cumulative, 8),
     ] {
         let plan = plan(
-            &PreviewRequest {
+            &Route {
                 progress_counting: mode,
-                ..request([A, B], [TRACKER])
+                ..route([A, B], [TRACKER])
             },
             &items,
             [&record],
@@ -106,26 +106,26 @@ fn structural_addresses_match_without_mappings_unless_an_identifier_is_denied() 
         )])),
         ..Item::default()
     };
-    let request = request([A], [B]);
+    let route = route([A], [B]);
     let profiles = Default::default();
     let precedences = Default::default();
-    let matching = Matching::new(&request, &profiles, &precedences);
+    let matching = Matching::new(&route, &profiles, &precedences);
     let mut items = [
         (A, item(None, "original", true)),
         (B, item(None, "original", false)),
     ];
     content::apply(mappings(&[]), &mut items, &matching).unwrap();
     assert_eq!(
-        plan(&request, &items, []).writes[0].fields[0].value,
+        plan(&route, &items, []).writes[0].fields[0].value,
         Some(Value::Flag(true))
     );
     items[1].1 = item(None, "remaster", false);
-    assert!(plan(&request, &items, []).writes.is_empty());
+    assert!(plan(&route, &items, []).writes.is_empty());
     let other = ContentAddress::reference("other.example://1");
     items[0].1.alternates.push(other.clone());
     items[1].1.addresses.push(other);
     assert!(!items[0].1.identity_roots().contains("other.example://1"));
-    assert!(plan(&request, &items, []).writes.is_empty());
+    assert!(plan(&route, &items, []).writes.is_empty());
 
     let mut items = [
         (A, item(Some("local.private://entry/a"), "original", true)),
@@ -134,7 +134,7 @@ fn structural_addresses_match_without_mappings_unless_an_identifier_is_denied() 
     let denied =
         mappings(&["# Distinct recordings\nlocal.private://entry/a !<=> local.private://entry/b"]);
     let (_, findings) = content::apply(denied, &mut items, &matching).unwrap();
-    assert!(plan(&request, &items, []).writes.is_empty());
+    assert!(plan(&route, &items, []).writes.is_empty());
     let diagnostics = findings
         .groups()
         .filter(|(group, _)| group.kind == FindingKind::MappingDiagnostic);
@@ -147,12 +147,12 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
     const LOCAL: &str = "local.private://tape/merged";
     const TARGET: &str = "tracker.private://work/recording";
     let reviewed = evaluated(&format!("{ROOT} :: track(track=1..2) <=> {TARGET} @2"));
-    let request = PreviewRequest {
+    let route = Route {
         rules: Rules {
             derive_status: false,
             ..Rules::default()
         },
-        ..request([A], [B])
+        ..route([A], [B])
     };
     let item = |reference: &str, completed: Option<bool>| Item {
         key: reference.into(),
@@ -169,7 +169,7 @@ fn structural_addresses_preserve_combined_and_partial_coverage() {
         let address = evaluated(&format!(
             "{LOCAL}{weight} <=> {ROOT} :: track(track={selector})"
         ));
-        let result = plan(&request, &items, [&address, &reviewed]);
+        let result = plan(&route, &items, [&address, &reviewed]);
         assert_eq!(result.writes.len(), if complete { 1 } else { 0 });
         if complete {
             assert_eq!(result.writes[0].fields[0].value, Some(Value::Flag(true)));
@@ -200,8 +200,8 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
         )])),
         ..Default::default()
     };
-    let mut request = decision_request();
-    request.rules.derive_status = false;
+    let mut route = decision_request();
+    route.rules.derive_status = false;
     let mapping =
         evaluated("source://1 :: share(share=1) @120 <=> reader://2 :: leaf(leaf=1..120)");
     let source = measured("source://1", "share", 1, 3, 3);
@@ -213,8 +213,8 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
                 measured("reader://2", "leaf", 0, scale, 120 * scale),
             ),
         ];
-        assert!(plan(&request, &items, []).writes.is_empty());
-        let preview = plan(&request, &items, [&mapping]);
+        assert!(plan(&route, &items, []).writes.is_empty());
+        let preview = plan(&route, &items, [&mapping]);
         let write = &preview.writes[0];
         assert_eq!(write.fields[0].value, Some(Value::Count(expected)));
         let destination = write.progress_counters.first();
@@ -238,14 +238,14 @@ fn measured_progress_maps_exactly_before_rounding_to_destination_ticks() {
         (A, source),
         (TRACKER, measured("source://1", "share", 0, 100, 100)),
     ];
-    let preview = plan(&request, &items, []);
+    let preview = plan(&route, &items, []);
     assert_eq!(preview.writes[0].fields[0].value, Some(Value::Count(33)));
     let items = [
         (A, measured("source://1", "share", 2, 3, 3)),
         (TRACKER, measured("source://1", "share", 0, 100, 50)),
     ];
     assert_eq!(
-        plan(&request, &items, []).writes[0].fields[0].value,
+        plan(&route, &items, []).writes[0].fields[0].value,
         Some(Value::Count(50))
     );
 }
@@ -280,12 +280,12 @@ fn an_unfinished_series_does_not_imply_an_unwatched_episode() {
             .map(|text| evaluated(text))
             .collect::<Vec<_>>();
         let preview = plan(
-            &PreviewRequest {
+            &Route {
                 rules: Rules {
                     derive_status: false,
                     ..Default::default()
                 },
-                ..request([A], [TRACKER])
+                ..route([A], [TRACKER])
             },
             &[(A, source), (TRACKER, destination)],
             &meanings,

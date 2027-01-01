@@ -4,10 +4,11 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use trakkin_web::ApiQuery;
 
 use axum::{
     Json, Router,
-    extract::{Query, State, rejection::QueryRejection},
+    extract::State,
     http::HeaderMap,
     http::header::{CONTENT_DISPOSITION, CONTENT_TYPE},
     response::Response,
@@ -20,17 +21,15 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     http::{
         auth::session_token,
-        dto::logs::{
-            LogEntryResponse, LogPageResponse, LogQueryParameters, LogStreamQueryParameters,
-        },
-        error::{ErrorResponse, HttpError},
+        dto::logs::{LogEntry, LogPage, LogQuery, LogStreamQuery},
+        error::{HttpError, ProviderProblem},
         state::HttpState,
     },
     runtime::logs::{LogReadError, LogRecord, LogStore, LogTail},
 };
 
 const DEFAULT_LOG_LIMIT: usize = 200;
-const MAXIMUM_LOG_LIMIT: usize = 1_000;
+const MAX_LOG_LIMIT: usize = 1_000;
 const STREAM_POLL_INTERVAL: Duration = Duration::from_millis(750);
 
 struct LogStreamState {
@@ -60,7 +59,7 @@ pub(super) fn router() -> Router<HttpState> {
             body = String,
             content_type = "application/x-ndjson"
         ),
-        (status = 500, description = "Trakkin could not read the retained logs.", body = ErrorResponse)
+        (status = 500, description = "Trakkin could not read the retained logs.", body = ProviderProblem)
     )
 )]
 pub(in crate::http) async fn download_logs(
@@ -98,26 +97,25 @@ async fn retained_log_download(data_directory: &Path) -> Result<Response, HttpEr
     summary = "Read diagnostic logs",
     description = "Without a cursor, the page ends at the newest retained entry. Use `before` or \
         `after` to page in one direction at a time.",
-    params(LogQueryParameters),
+    params(LogQuery),
     responses(
-        (status = 200, description = "Log entries in chronological order.", body = LogPageResponse),
+        (status = 200, description = "Log entries in chronological order.", body = LogPage),
         (
             status = 400,
             description = "The cursor is invalid or no longer retained, or both directions were requested.",
-            body = ErrorResponse
+            body = ProviderProblem
         ),
-        (status = 500, description = "Trakkin could not read the retained logs.", body = ErrorResponse)
+        (status = 500, description = "Trakkin could not read the retained logs.", body = ProviderProblem)
     )
 )]
 pub(in crate::http) async fn list_logs(
     State(state): State<HttpState>,
-    query: Result<Query<LogQueryParameters>, QueryRejection>,
-) -> Result<Json<LogPageResponse>, HttpError> {
-    let Query(query) = query.map_err(|error| HttpError::invalid_request(error.body_text()))?;
+    ApiQuery(query): ApiQuery<LogQuery>,
+) -> Result<Json<LogPage>, HttpError> {
     let limit = query
         .limit
         .unwrap_or(DEFAULT_LOG_LIMIT)
-        .clamp(1, MAXIMUM_LOG_LIMIT);
+        .clamp(1, MAX_LOG_LIMIT);
     Ok(Json(
         read_logs(
             &state.data_directory,
@@ -137,26 +135,25 @@ pub(in crate::http) async fn list_logs(
         cursor, the stream starts at the end of the log. A `reset` event means the cursor expired. \
         Fetch a fresh page before resuming.",
     params(
-        LogStreamQueryParameters,
+        LogStreamQuery,
         ("Last-Event-ID" = Option<String>, Header, description = "Resume after this event ID. A nonempty header takes precedence over `after`.")
     ),
     responses(
         (
             status = 200,
             description = "A server-sent event stream.",
-            body = LogEntryResponse,
+            body = LogEntry,
             content_type = "text/event-stream"
         ),
-        (status = 400, description = "The stream parameters are invalid.", body = ErrorResponse),
-        (status = 500, description = "Trakkin could not read the retained logs.", body = ErrorResponse)
+        (status = 400, description = "The stream parameters are invalid.", body = ProviderProblem),
+        (status = 500, description = "Trakkin could not read the retained logs.", body = ProviderProblem)
     )
 )]
 pub(in crate::http) async fn stream_logs(
     State(state): State<HttpState>,
     headers: HeaderMap,
-    query: Result<Query<LogStreamQueryParameters>, QueryRejection>,
+    ApiQuery(query): ApiQuery<LogStreamQuery>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, HttpError> {
-    let Query(query) = query.map_err(|error| HttpError::invalid_request(error.body_text()))?;
     let after = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
@@ -200,7 +197,7 @@ async fn next_stream_event(
             ));
         }
         if let Some(record) = state.pending.pop_front() {
-            let entry = LogEntryResponse::from(record);
+            let entry = LogEntry::from(record);
             state.cursor = Some(entry.cursor.clone());
             let data = serde_json::to_string(&entry).unwrap_or_else(|_| "{}".to_owned());
             let event = Event::default()
@@ -268,7 +265,7 @@ async fn read_logs(
     before: Option<&str>,
     after: Option<&str>,
     limit: usize,
-) -> Result<LogPageResponse, HttpError> {
+) -> Result<LogPage, HttpError> {
     if before.is_some() && after.is_some() {
         return Err(HttpError::invalid_field(
             "before",
@@ -281,7 +278,7 @@ async fn read_logs(
         .page(before, after, limit)
         .await
         .map_err(log_error)?;
-    Ok(LogPageResponse {
+    Ok(LogPage {
         entries: page.entries.into_iter().map(Into::into).collect(),
         has_more_before: page.has_more_before,
         has_more_after: page.has_more_after,

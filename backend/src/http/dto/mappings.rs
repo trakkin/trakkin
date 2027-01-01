@@ -1,42 +1,34 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use trakkin_mappings_language::{Location, Severity, StatementForm};
+use trakkin_mappings_language::StatementForm;
 use trakkin_web::PublicUrl;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{images::Artwork, scalars::Unsigned64};
-use crate::models::mappings::{self, MappingSource, MappingState};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-#[schema(
-    description = "Equivalence works in both directions. Implication works from the left side of a statement to the right."
-)]
-pub(crate) enum MappingOperator {
-    Equivalence,
-    Implication,
-}
+use super::{images::Artwork, timestamp};
+use crate::models::mappings::{
+    self, MappingDiagnostic, MappingIdentifier, MappingOperator, MappingPart, MappingSourceKind,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "The selected record for a mapping claim.")]
 pub(crate) struct MappingResult {
-    #[doc = "Identifies the assertion independently of its notes."]
-    pub claim_id: String,
-    #[doc = "Normalized statement without annotations."]
+    /// Identifies the assertion independently of its notes.
+    pub mapping_id: String,
+    /// Normalized statement without annotations.
     pub canonical_statement: String,
-    #[doc = "Full mapping text, including annotations."]
+    /// Full mapping text, including annotations.
     pub canonical_record: String,
-    #[doc = "The canonical statement as a form."]
+    /// The canonical statement as a form.
     pub form: StatementForm,
     pub metadata: Vec<String>,
     pub rejected: bool,
-    #[doc = "IDs of sources that contain the claim."]
+    /// IDs of sources that contain the claim.
     pub sources: Vec<String>,
-    #[doc = "Source that supplied the returned record."]
+    /// Source that supplied the returned record.
     pub selected_source: String,
-    #[doc = "One tracked item per matching reference, up to four references. Direct identifiers take precedence over positions in a sequence."]
+    /// One tracked item per matching reference, up to four references. Direct identifiers take precedence over positions in a sequence.
     pub catalog_items: Vec<MappingCatalogItem>,
 }
 
@@ -45,12 +37,12 @@ pub(crate) struct MappingResult {
 #[schema(description = "An example from your workspace, not evidence that a mapping is correct.")]
 pub(crate) struct MappingCatalogItem {
     pub reference: String,
-    #[doc = "True for a direct item identifier. Otherwise the reference identifies a sequence used by this item."]
+    /// True for a direct item identifier. Otherwise the reference identifies a sequence used by this item.
     pub direct: bool,
     pub connection_id: uuid::Uuid,
     pub connection_name: String,
-    pub source_id: uuid::Uuid,
-    pub source_name: String,
+    pub library_id: uuid::Uuid,
+    pub library_name: String,
     pub item_key: String,
     pub title: String,
     pub artwork: Artwork,
@@ -61,12 +53,12 @@ pub(crate) struct MappingCatalogItem {
 #[schema(description = "A page of claims from one mapping snapshot.")]
 pub(crate) struct MappingPage {
     pub fingerprint: String,
-    #[doc = "Claims matching all filters across every page."]
-    pub records: Unsigned64,
-    pub active: Unsigned64,
-    pub rejected: Unsigned64,
+    /// Claims matching all filters across every page.
+    pub records: u64,
+    pub active: u64,
+    pub rejected: u64,
     pub items: Vec<MappingResult>,
-    #[doc = "Pass this opaque value as `cursor` without changing the filters."]
+    /// Pass this opaque value as `cursor` without changing the filters.
     pub next_cursor: Option<String>,
 }
 
@@ -77,9 +69,9 @@ pub(crate) struct MappingPage {
     examples(json!({"text": "catalog.example://film/42 <=> archive.example://movie/7", "form": null}))
 )]
 pub struct CheckMappingRequest {
-    #[doc = "Up to 1,000 mapping records. With `form`, the text supplies the notes for a single record."]
+    /// Up to 1,000 mapping records. With `form`, the text supplies the notes for a single record.
     pub text: String,
-    #[doc = "Replaces the statement of the record in `text`."]
+    /// Replaces the statement of the record in `text`.
     pub form: Option<StatementForm>,
 }
 
@@ -87,26 +79,15 @@ pub struct CheckMappingRequest {
 #[serde(rename_all = "camelCase")]
 #[schema(description = "The result of checking a mapping without saving it.")]
 pub(crate) struct MappingCheck {
-    #[doc = "Canonical mapping text. Null when the text cannot be read as mappings."]
+    /// Canonical mapping text. Null when the text cannot be read as mappings.
     #[schema(required = true)]
     pub record: Option<String>,
-    #[doc = "The statement as a form. Null unless the text holds exactly one readable record."]
+    /// The statement as a form. Null unless the text holds exactly one readable record.
     #[schema(required = true)]
     pub form: Option<StatementForm>,
-    #[doc = "Catalog entries for the references in `form`, keyed by reference."]
+    /// Catalog entries for the references in `form`, keyed by reference.
     pub entries: BTreeMap<String, MappingEntry>,
     pub diagnostics: Vec<MappingDiagnostic>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "A problem found while checking a mapping.")]
-pub(crate) struct MappingDiagnostic {
-    pub severity: Severity,
-    pub message: String,
-    #[doc = "The selection the problem belongs to, when it belongs to one."]
-    #[schema(required = true)]
-    pub location: Option<Location>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -115,200 +96,109 @@ pub(crate) struct MappingDiagnostic {
 pub(crate) struct MappingEntry {
     pub reference: String,
     pub title: String,
-    #[doc = "The libraries and connections that hold the item."]
+    /// The libraries and connections that hold the item.
     pub detail: String,
     pub artwork: Artwork,
     #[schema(required = true)]
     pub link: Option<String>,
-    #[doc = "Parts of the entry that a selection can narrow to, as seen in your catalog."]
+    /// Parts of the entry that a selection can narrow to, as seen in your catalog.
     pub parts: Vec<MappingPart>,
-    #[doc = "Every identifier of the catalog item, its own first and then its alternates in matching order. Empty when the entry describes a single reference."]
+    /// Every identifier of the catalog item, its own first and then its alternates in matching order. Empty when the entry describes a single reference.
     pub identifiers: Vec<MappingIdentifier>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "An identifier a mapping can use for a catalog item.")]
-pub(crate) struct MappingIdentifier {
-    pub reference: String,
-    pub parts: Vec<MappingPart>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "A part of an entry and the fields that select positions within it.")]
-pub(crate) struct MappingPart {
-    pub target: String,
-    pub fields: Vec<MappingField>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "A field that selects positions within an entry part.")]
-pub(crate) struct MappingField {
-    pub name: String,
-    pub role: MappingFieldRole,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-#[schema(
-    description = "Segment fields group positions. The ordinal field counts positions within a segment."
-)]
-pub(crate) enum MappingFieldRole {
-    Segment,
-    Ordinal,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "A page of positions within an entry part, from your catalog.")]
-pub(crate) struct MappingPositions {
-    pub rows: Vec<MappingPosition>,
-    #[doc = "Pass this value as `cursor` to read the next page."]
-    #[schema(required = true)]
-    pub next: Option<String>,
-    #[doc = "Whether your catalog holds every position that the entry counts."]
-    pub complete: bool,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(description = "A position within an entry part that your catalog holds.")]
-pub(crate) struct MappingPosition {
-    #[doc = "The ordinal field and its value."]
-    pub coordinates: BTreeMap<String, String>,
-    #[doc = "Segment fields and their values."]
-    pub context: BTreeMap<String, String>,
-    pub label: String,
-    #[doc = "Title of a catalog item at this position."]
-    pub detail: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schema(description = "A mapping document to save in the local source.")]
-pub(crate) struct SaveMapping {
-    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
-    pub expected_fingerprint: String,
-    #[doc = "Up to 1,000 distinct mapping records in a single document."]
-    pub record: String,
-    #[doc = "Claim ID to replace. Supply only one record when replacing a claim."]
-    pub replaces: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-#[schema(
-    description = "`local` holds edits made on this instance. `git` tracks a branch of a remote repository."
-)]
-pub(crate) enum MappingSourceKind {
-    Local,
-    Git,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schema(description = "Sets precedence for all mapping sources.")]
-pub(crate) struct OrderMappingSources {
-    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
-    pub expected_fingerprint: String,
-    #[doc = "Every source ID, in order of highest to lowest priority."]
-    pub source_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
-pub struct MappingQueryParameters {
-    #[doc = "Return a conflict if this fingerprint no longer matches the current mappings."]
+pub struct MappingQuery {
+    /// Return a conflict if this fingerprint no longer matches the current mappings.
     pub expected_fingerprint: Option<String>,
-    #[doc = "Match claims present in this mapping source, even when another source supplies the selected record."]
+    /// Match claims present in this mapping source, even when another source supplies the selected record.
     pub source: Option<String>,
-    #[doc = "Case-insensitive literal text to find in the canonical record, including its notes."]
+    /// Case-insensitive literal text to find in the canonical record, including its notes.
     pub search: Option<String>,
-    #[doc = "Match the complete canonical statement without its notes or metadata."]
+    /// Match the complete canonical statement without its notes or metadata.
     pub canonical_statement: Option<String>,
-    #[doc = "Look up a claim by its exact ID."]
-    pub claim_id: Option<String>,
-    #[doc = "Match a relation and its negative form."]
+    /// Look up a claim by its exact ID.
+    pub mapping_id: Option<String>,
+    /// Match a relation and its negative form.
     pub operator: Option<MappingOperator>,
-    #[doc = "Exact media reference on either side of a claim."]
+    /// Exact media reference on either side of a claim.
     pub endpoint: Option<String>,
-    #[doc = "Only include claims with an endpoint in this workspace's catalog."]
+    /// Only include claims with an endpoint in this workspace's catalog.
     #[serde(default)]
     pub catalog_only: bool,
-    #[doc = "Maximum records per page. Defaults to 50. A large record can shorten the page."]
+    /// Maximum records per page. Defaults to 50. A large record can shorten the page.
     #[param(minimum = 1, maximum = 1000)]
     pub limit: Option<u32>,
-    #[doc = "Use `nextCursor` from the previous page with the same filters."]
+    /// Use `nextCursor` from the previous page with the same filters.
     pub cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
-pub struct MappingEntriesParameters {
-    #[doc = "Case-insensitive text to find in item titles, or an exact reference."]
+pub struct MappingEntriesQuery {
+    /// Case-insensitive text to find in item titles, or an exact reference.
     pub search: String,
-    #[doc = "Only include items from this library."]
-    pub source_id: Option<uuid::Uuid>,
+    /// Only include items from this library.
+    pub library_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
-pub struct MappingPositionsParameters {
-    #[doc = "Reference of the entry."]
+pub struct MappingPositionsQuery {
+    /// Reference of the entry.
     pub reference: String,
-    #[doc = "Target of one of the entry's `parts`."]
+    /// Target of one of the entry's `parts`.
     pub target: String,
-    #[doc = "Use `next` from the previous page."]
+    /// Use `next` from the previous page.
     pub cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "Counts of distinct claims from enabled sources.")]
-pub struct MappingStateResponse {
-    #[doc = "Identifies the current records and source settings. Use it to guard the next edit."]
+pub struct MappingState {
+    /// Identifies the current records and source settings. Use it to guard the next edit.
     pub fingerprint: String,
-    pub records: Unsigned64,
-    #[doc = "Claims that are not rejected. An active claim may still conflict with another claim."]
-    pub active: Unsigned64,
-    pub rejected: Unsigned64,
+    pub records: u64,
+    /// Claims that are not rejected. An active claim may still conflict with another claim.
+    pub active: u64,
+    pub rejected: u64,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "A local collection or a Git branch checked on a schedule.")]
-pub struct MappingSourceResponse {
+pub struct MappingSource {
     pub id: String,
-    #[doc = "Lower numbers take precedence, starting at zero."]
+    /// Lower numbers take precedence, starting at zero.
     pub priority: u32,
     pub display_name: String,
     pub kind: MappingSourceKind,
     pub url: Option<String>,
     pub branch: Option<String>,
-    #[doc = "`null` for a source that is only checked on request, and for the local collection."]
+    /// `null` for a source that is only checked on request, and for the local collection.
     pub interval_minutes: Option<i32>,
     pub enabled: bool,
-    #[doc = "Records kept locally, including those from a disabled source."]
-    pub cached_records: Unsigned64,
-    #[doc = "Last imported Git commit or local edit ID."]
+    /// Records kept locally, including those from a disabled source.
+    pub cached_records: u64,
+    /// Last imported Git commit or local edit ID.
     pub revision: Option<String>,
     #[schema(format = DateTime)]
-    pub last_checked_at: Option<String>,
+    pub last_checked_at: Option<i64>,
     #[schema(format = DateTime)]
-    pub check_started_at: Option<String>,
-    #[doc = "Last successful check, including checks with no new commit."]
+    pub check_started_at: Option<i64>,
+    /// Last successful check, including checks with no new commit.
     #[schema(format = DateTime)]
-    pub last_successful_check_at: Option<String>,
-    #[doc = "When the stored records were last updated."]
+    pub last_successful_check_at: Option<i64>,
+    /// When the stored records were last updated.
     #[schema(format = DateTime)]
-    pub last_updated_at: Option<String>,
+    pub last_updated_at: Option<i64>,
     #[schema(format = DateTime)]
-    pub next_check_at: Option<String>,
+    pub next_check_at: Option<i64>,
     pub consecutive_failures: u32,
     pub last_error: Option<String>,
 }
@@ -316,23 +206,23 @@ pub struct MappingSourceResponse {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 #[schema(description = "Mapping sources in priority order, including disabled sources.")]
-pub struct MappingSourcesResponse {
+pub struct MappingSources {
     pub fingerprint: String,
-    pub sources: Vec<MappingSourceResponse>,
+    pub sources: Vec<MappingSource>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "Settings for a Git repository. Trakkin follows one branch per source.")]
 pub struct SaveMappingSourceRequest {
-    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+    /// Copy `fingerprint` from the last mapping page or state you read.
     pub expected_fingerprint: String,
     pub display_name: String,
     pub url: String,
-    #[doc = "Short branch name, for example `main`."]
+    /// Short branch name, for example `main`.
     pub branch: String,
     #[serde(deserialize_with = "Option::deserialize")]
-    #[doc = "Use `null` to check only on request. A new source is always downloaded once."]
+    /// Use `null` to check only on request. A new source is always downloaded once.
     #[schema(minimum = 1, maximum = 10080, required = true)]
     pub interval_minutes: Option<i32>,
     pub enabled: bool,
@@ -341,8 +231,8 @@ pub struct SaveMappingSourceRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "Controls whether the source participates in mapping resolution.")]
-pub struct SetMappingSourceEnabledRequest {
-    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+pub struct UpdateMappingSourceEnabledRequest {
+    /// Copy `fingerprint` from the last mapping page or state you read.
     pub expected_fingerprint: String,
     pub enabled: bool,
 }
@@ -351,9 +241,9 @@ pub struct SetMappingSourceEnabledRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(description = "Applies or removes a local exclusion for a claim.")]
 pub struct DecideMappingRequest {
-    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+    /// Copy `fingerprint` from the last mapping page or state you read.
     pub expected_fingerprint: String,
-    #[doc = "Set to true to exclude this claim, or false to remove an exclusion."]
+    /// Set to true to exclude this claim, or false to remove an exclusion.
     pub rejected: bool,
 }
 
@@ -363,23 +253,14 @@ pub struct DecideMappingRequest {
     description = "Protects an edit against intervening changes to mapping data or source settings."
 )]
 pub struct ExpectedFingerprintRequest {
-    #[doc = "Copy `fingerprint` from the last mapping page or state you read."]
+    /// Copy `fingerprint` from the last mapping page or state you read.
     pub expected_fingerprint: String,
-}
-
-impl From<MappingOperator> for mappings::MappingOperator {
-    fn from(source: MappingOperator) -> Self {
-        match source {
-            MappingOperator::Equivalence => Self::Equivalence,
-            MappingOperator::Implication => Self::Implication,
-        }
-    }
 }
 
 impl MappingResult {
     fn from_result(source: mappings::MappingResult, public_url: &PublicUrl) -> Self {
         Self {
-            claim_id: source.claim_id,
+            mapping_id: source.mapping_id,
             canonical_statement: source.canonical_statement,
             canonical_record: source.canonical_record,
             form: source.form,
@@ -401,7 +282,7 @@ impl MappingCatalogItem {
         Self {
             artwork: Artwork::from_item(
                 &source.artwork,
-                source.source_id,
+                source.library_id,
                 &source.item_key,
                 public_url,
             ),
@@ -409,8 +290,8 @@ impl MappingCatalogItem {
             direct: source.direct,
             connection_id: source.connection_id,
             connection_name: source.connection_name,
-            source_id: source.source_id,
-            source_name: source.source_name,
+            library_id: source.library_id,
+            library_name: source.library_name,
             item_key: source.item_key,
             title: source.title,
         }
@@ -424,9 +305,9 @@ impl MappingPage {
     ) -> Self {
         Self {
             fingerprint: source.fingerprint,
-            records: Unsigned64(source.records),
-            active: Unsigned64(source.records - source.rejected),
-            rejected: Unsigned64(source.rejected),
+            records: source.records,
+            active: source.records - source.rejected,
+            rejected: source.rejected,
             items: source
                 .items
                 .into_iter()
@@ -450,17 +331,7 @@ impl MappingCheck {
                 .into_iter()
                 .map(|(reference, entry)| (reference, MappingEntry::from_entry(entry, public_url)))
                 .collect(),
-            diagnostics: check.diagnostics.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-impl From<mappings::MappingDiagnostic> for MappingDiagnostic {
-    fn from(source: mappings::MappingDiagnostic) -> Self {
-        Self {
-            severity: source.severity,
-            message: source.message,
-            location: source.location,
+            diagnostics: check.diagnostics,
         }
     }
 }
@@ -479,145 +350,55 @@ impl MappingEntry {
                 .map(|library| {
                     format!(
                         "{} \u{00b7} {}",
-                        library.source_name, library.connection_name
+                        library.library_name, library.connection_name
                     )
                 })
                 .collect::<Vec<_>>()
                 .join(", "),
             artwork: Artwork::from_item(
                 &entry.artwork,
-                entry.source_id,
+                entry.library_id,
                 &entry.item_key,
                 public_url,
             ),
             link: None,
-            parts: entry.parts.into_iter().map(Into::into).collect(),
-            identifiers: entry.identifiers.into_iter().map(Into::into).collect(),
+            parts: entry.parts,
+            identifiers: entry.identifiers,
         }
     }
 }
 
-impl From<mappings::MappingIdentifier> for MappingIdentifier {
-    fn from(source: mappings::MappingIdentifier) -> Self {
-        Self {
-            reference: source.reference,
-            parts: source.parts.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-impl From<mappings::MappingPart> for MappingPart {
-    fn from(source: mappings::MappingPart) -> Self {
-        Self {
-            target: source.target,
-            fields: source.fields.into_iter().map(Into::into).collect(),
-        }
-    }
-}
-
-impl From<mappings::MappingField> for MappingField {
-    fn from(source: mappings::MappingField) -> Self {
-        Self {
-            name: source.name,
-            role: source.role.into(),
-        }
-    }
-}
-
-impl From<mappings::MappingFieldRole> for MappingFieldRole {
-    fn from(source: mappings::MappingFieldRole) -> Self {
-        match source {
-            mappings::MappingFieldRole::Segment => Self::Segment,
-            mappings::MappingFieldRole::Ordinal => Self::Ordinal,
-        }
-    }
-}
-
-impl From<mappings::MappingPositions> for MappingPositions {
-    fn from(source: mappings::MappingPositions) -> Self {
-        Self {
-            rows: source.rows.into_iter().map(Into::into).collect(),
-            next: source.next,
-            complete: source.complete,
-        }
-    }
-}
-
-impl From<mappings::MappingPosition> for MappingPosition {
-    fn from(source: mappings::MappingPosition) -> Self {
-        Self {
-            coordinates: source.coordinates,
-            context: source.context,
-            label: source.label,
-            detail: source.detail,
-        }
-    }
-}
-
-impl From<SaveMapping> for mappings::SaveMapping {
-    fn from(source: SaveMapping) -> Self {
-        Self {
-            expected_fingerprint: source.expected_fingerprint,
-            record: source.record,
-            replaces: source.replaces,
-        }
-    }
-}
-
-impl From<mappings::MappingSourceKind> for MappingSourceKind {
-    fn from(source: mappings::MappingSourceKind) -> Self {
-        match source {
-            mappings::MappingSourceKind::Local => Self::Local,
-            mappings::MappingSourceKind::Git => Self::Git,
-        }
-    }
-}
-
-impl From<OrderMappingSources> for mappings::OrderMappingSources {
-    fn from(source: OrderMappingSources) -> Self {
-        Self {
-            expected_fingerprint: source.expected_fingerprint,
-            source_ids: source.source_ids,
-        }
-    }
-}
-
-impl From<MappingState> for MappingStateResponse {
-    fn from(snapshot: MappingState) -> Self {
+impl From<mappings::MappingState> for MappingState {
+    fn from(snapshot: mappings::MappingState) -> Self {
         Self {
             fingerprint: snapshot.fingerprint,
-            records: Unsigned64(snapshot.records),
-            active: Unsigned64(snapshot.active),
-            rejected: Unsigned64(snapshot.rejected),
+            records: snapshot.records,
+            active: snapshot.active,
+            rejected: snapshot.rejected,
         }
     }
 }
 
-impl TryFrom<MappingSource> for MappingSourceResponse {
-    type Error = time::error::Format;
-
-    fn try_from(status: MappingSource) -> Result<Self, Self::Error> {
-        let timestamp = |value: time::OffsetDateTime| {
-            value.format(&time::format_description::well_known::Rfc3339)
-        };
-        Ok(Self {
+impl From<mappings::MappingSource> for MappingSource {
+    fn from(status: mappings::MappingSource) -> Self {
+        Self {
             id: status.id,
             priority: status.priority,
             display_name: status.display_name,
-            kind: status.kind.into(),
+            kind: status.kind,
             url: status.url,
             branch: status.branch,
             interval_minutes: status.interval_minutes,
             enabled: status.enabled,
-            cached_records: Unsigned64(status.cached_records),
+            cached_records: status.cached_records,
             revision: status.revision,
-            last_checked_at: status.last_checked_at.map(timestamp).transpose()?,
-            check_started_at: status.check_started_at.map(timestamp).transpose()?,
-            last_successful_check_at: status.last_successful_check_at.map(timestamp).transpose()?,
-            last_updated_at: status.last_updated_at.map(timestamp).transpose()?,
-            next_check_at: status.next_check_at.map(timestamp).transpose()?,
+            last_checked_at: status.last_checked_at.map(timestamp),
+            check_started_at: status.check_started_at.map(timestamp),
+            last_successful_check_at: status.last_successful_check_at.map(timestamp),
+            last_updated_at: status.last_updated_at.map(timestamp),
+            next_check_at: status.next_check_at.map(timestamp),
             consecutive_failures: status.consecutive_failures,
             last_error: status.last_error,
-        })
+        }
     }
 }

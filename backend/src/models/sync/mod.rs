@@ -1,10 +1,13 @@
 mod effects;
+mod findings;
 pub(crate) mod policy;
 pub(crate) mod routes;
 
-pub use crate::models::catalog::Selection;
+pub use crate::models::catalog::Channel;
 pub use effects::WriteEffects;
-pub use policy::{Policy, PolicyDraft, Resolver, Rules, Selected};
+pub(crate) use findings::FindingRecord;
+pub use findings::{FindingKind, FindingSummary, Findings};
+pub use policy::{ChannelRule, Policy, PolicyDraft, Resolver, Rules};
 pub use routes::{policy_contract, validate_routes};
 pub(crate) use routes::{validate_counting, validate_support};
 
@@ -18,6 +21,39 @@ use crate::models::catalog::{Event, Field, FieldValue, Item, ItemValue, Progress
 // Bump this when the planner would choose different writes for the same libraries. Saved plans can
 // wait days for a review, and nobody should be approving a decision the planner no longer makes.
 const PLANNER_REVISION: u32 = 2;
+
+#[derive(Clone, Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "A manual change to one tracked item.",
+    examples(
+        json!({
+            "fields": [
+                {
+                    "field": {"kind": "progress", "axis": "episode"},
+                    "value": {"kind": "count", "value": 5}
+                }
+            ]
+        }),
+        json!({"fields": [{"field": {"kind": "rating"}, "value": null}]})
+    )
+)]
+pub struct Edit {
+    /// Supply 1 to 20 distinct writable fields without `changedAt`. Omitted fields are left alone.
+    #[schema(min_items = 1, max_items = 20)]
+    pub fields: Vec<FieldValue>,
+    /// Protect the edited fields from synchronization after the write succeeds.
+    pub lock: Option<LockMode>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub writes: Vec<ProposedWrite>,
+    pub findings: Findings,
+    #[serde(skip)]
+    pub(crate) evidence: Option<ContentEvidence>,
+}
 
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema, sqlx::Type,
@@ -44,8 +80,11 @@ pub struct ActiveRun {
     pub status: RunStatus,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(
+    description = "For completed episodes 1, 2 and 5, `contiguous` reports 2, `highest` reports 5 and `cumulative` reports 3."
+)]
 pub enum ProgressCounting {
     #[default]
     Contiguous,
@@ -53,23 +92,41 @@ pub enum ProgressCounting {
     Cumulative,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PreviewRequest {
+#[schema(
+    description = "The route and rules to evaluate. Source and destination lists must be nonempty and cannot overlap.",
+    examples(
+        json!({
+            "sources": ["3b9384a5-65f5-4486-adde-dac0bc95177a"],
+            "destinations": ["72cb280d-50f9-445b-92e6-d54f21386d11"],
+            "channels": [{"channel": "progress", "resolver": "union"}]
+        })
+    )
+)]
+pub struct Route {
+    /// Distinct source UUIDs in precedence order.
+    #[schema(min_items = 1)]
     pub sources: Vec<Uuid>,
+    /// Distinct library UUIDs that would receive the changes.
+    #[schema(min_items = 1)]
     pub destinations: Vec<Uuid>,
     #[serde(default)]
     pub progress_counting: ProgressCounting,
     #[serde(default)]
     pub rules: Rules,
-    #[serde(default = "policy::selections")]
-    pub selections: Vec<Selected>,
+    #[serde(default = "policy::channels")]
+    /// Defaults to progress with the union resolver. Use an empty array to sync only lists.
+    pub channels: Vec<ChannelRule>,
     #[serde(default)]
     pub memberships: Vec<MembershipRoute>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "Copy additions between two declared lists. Mirroring also proposes removals when the source explicitly confirms absence."
+)]
 pub struct MembershipRoute {
     pub source: Uuid,
     pub source_list: String,
@@ -79,18 +136,25 @@ pub struct MembershipRoute {
     pub mirror: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "A source observation used to plan a write.")]
 pub struct Contributor {
     pub source: Uuid,
     pub item_key: String,
+    /// When the provider says the field changed, in Unix milliseconds.
     pub changed_at: Option<i64>,
     pub observation: Option<FieldValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress_counter: Option<Box<ProgressCounter>>,
     pub scale: Option<crate::models::catalog::RatingScale>,
+    /// The field this observation helped determine.
     pub destination_field: Option<Field>,
+    /// The rating was rounded to a step on the destination scale.
     pub rounded: bool,
+    /// The identifier from another namespace that matched the source item to this destination, when its own identifiers did not.
     pub matched_via: Option<String>,
 }
 
@@ -119,13 +183,15 @@ pub enum RecoveryTarget {
         id: Uuid,
     },
     Item {
-        source: Uuid,
+        #[serde(rename = "libraryId")]
+        library_id: Uuid,
         key: String,
         revision: i64,
         fields: Option<BTreeSet<Field>>,
     },
     Library {
-        source: Uuid,
+        #[serde(rename = "libraryId")]
+        library_id: Uuid,
         checkpoint: Uuid,
     },
 }
@@ -167,19 +233,25 @@ pub enum ReviewDecision {
     SkipAndLock { mode: LockMode },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(
+    description = "`check_again` requests another read of the destination. `acknowledge` leaves the outcome unknown. Neither authorizes a retry."
+)]
 pub enum AttemptAction {
     CheckAgain,
     Acknowledge,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "Protects an observed value on a destination item from synchronization.")]
 pub struct Lock {
     pub item_key: String,
     pub mode: LockMode,
+    /// The destination value to keep.
     pub value: FieldValue,
+    /// The source value at the time of the lock. A temporary lock stops blocking when that value changes.
     pub baseline: Option<FieldValue>,
 }
 
@@ -250,7 +322,10 @@ pub(crate) struct LibraryRevision {
     pub incomplete: bool,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(
+    description = "The number of catalog items evaluated and whether planning was restricted to changed groups."
+)]
 pub struct PlanCoverage {
     pub items: usize,
     pub incremental: bool,
@@ -258,7 +333,7 @@ pub struct PlanCoverage {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ContentEvidence {
-    pub(crate) request: Option<PreviewRequest>,
+    pub(crate) route: Option<Route>,
     pub(crate) baseline_policies: BTreeMap<Uuid, i64>,
     pub(crate) basis: Vec<LibraryRevision>,
     pub(crate) inputs: Vec<Uuid>,
@@ -406,7 +481,7 @@ impl ProposedWrite {
             })
     }
 
-    pub fn affects(&self, channel: Selection) -> bool {
+    pub fn affects(&self, channel: Channel) -> bool {
         self.effects.channels.contains(&channel)
     }
 
@@ -421,8 +496,8 @@ impl ProposedWrite {
             fields.any(|value| value.field == Field::Finished && value.value.is_some())
         };
         self.events.is_empty()
-            && (self.affects(Selection::History) && sets(Field::Completed, ItemValue::Flag(true))
-                || self.affects(Selection::Dates)
+            && (self.affects(Channel::History) && sets(Field::Completed, ItemValue::Flag(true))
+                || self.affects(Channel::Dates)
                     && sets(Field::Status, ItemValue::Status(Status::Completed))
                     && !finished())
     }
@@ -469,7 +544,7 @@ impl ContentEvidence {
         Self {
             planner_revision: PLANNER_REVISION,
             basis,
-            request: None,
+            route: None,
             inputs: Vec::new(),
             candidates: Default::default(),
             mapping_revision: String::new(),
@@ -480,12 +555,12 @@ impl ContentEvidence {
 
     pub(crate) fn for_preview(
         basis: Vec<LibraryRevision>,
-        request: &PreviewRequest,
+        route: &Route,
         mapping_revision: String,
     ) -> Self {
         Self {
-            request: Some(request.clone()),
-            inputs: request.sources.clone(),
+            route: Some(route.clone()),
+            inputs: route.sources.clone(),
             mapping_revision,
             ..Self::from_basis(basis)
         }

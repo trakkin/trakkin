@@ -10,11 +10,11 @@ impl CatalogStore {
     pub async fn identifier_precedence(
         &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
     ) -> Result<IdentifierPrecedence, CatalogError> {
-        let mut tx = self.0.begin().await?;
-        Self::require_owned(&mut *tx, user_id, source).await?;
-        let precedence = precedence(&mut tx, source).await?;
+        let mut tx = self.pool.begin().await?;
+        Self::require_ownership_in(&mut *tx, user_id, library_id).await?;
+        let precedence = precedence(&mut tx, library_id).await?;
         tx.commit().await?;
         Ok(precedence)
     }
@@ -22,18 +22,18 @@ impl CatalogStore {
     pub async fn identifier_settings(
         &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
     ) -> Result<IdentifierSettings, CatalogError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
             .await?;
-        Self::require_owned(&mut *tx, user_id, source).await?;
-        let precedence = precedence(&mut tx, source).await?;
+        Self::require_ownership_in(&mut *tx, user_id, library_id).await?;
+        let precedence = precedence(&mut tx, library_id).await?;
         let profile = sqlx::query_scalar::<_, Option<Json<Profile>>>(
-            "SELECT profile FROM catalog_source_updates WHERE source_id = $1",
+            "SELECT profile FROM catalog_library_updates WHERE library_id = $1",
         )
-        .bind(source)
+        .bind(library_id)
         .fetch_one(&mut *tx)
         .await?;
         let own = profile
@@ -46,12 +46,12 @@ SELECT
     count(DISTINCT i.item_key) AS items
 FROM catalog_items i
 CROSS JOIN LATERAL unnest(i.address_roots) AS root
-WHERE i.source_id = $1 AND i.removed_at IS NULL
+WHERE i.library_id = $1 AND i.removed_at IS NULL
 GROUP BY 1
 ORDER BY 1
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .fetch_all(&mut *tx)
         .await?
         .into_iter()
@@ -68,12 +68,12 @@ ORDER BY 1
     pub async fn set_identifier_precedence(
         &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         precedence: &IdentifierPrecedence,
     ) -> Result<(), CatalogError> {
         let updated = sqlx::query(
             r#"
-UPDATE sources s
+UPDATE libraries s
 SET preferred_identifiers = $3, ignored_identifiers = $4
 FROM connections c
 WHERE
@@ -84,11 +84,11 @@ WHERE
     AND s.removed_at IS NULL
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(user_id)
         .bind(&precedence.preferred)
         .bind(precedence.ignored.iter().collect::<Vec<_>>())
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         if updated.rows_affected() == 0 {
             return Err(CatalogError::Unavailable);
@@ -99,12 +99,12 @@ WHERE
 
 async fn precedence(
     tx: &mut sqlx::PgConnection,
-    source: Uuid,
+    library_id: Uuid,
 ) -> Result<IdentifierPrecedence, CatalogError> {
     let (preferred, ignored) = sqlx::query_as::<_, (Vec<String>, Vec<String>)>(
-        "SELECT preferred_identifiers, ignored_identifiers FROM sources WHERE id = $1",
+        "SELECT preferred_identifiers, ignored_identifiers FROM libraries WHERE id = $1",
     )
-    .bind(source)
+    .bind(library_id)
     .fetch_one(tx)
     .await?;
     Ok(IdentifierPrecedence {

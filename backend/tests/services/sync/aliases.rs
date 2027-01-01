@@ -16,7 +16,7 @@ async fn aliased_destination() -> Harness {
 }
 
 async fn rename(pool: &PgPool, library: Uuid, key: Uuid, account: Uuid) {
-    sqlx::query("UPDATE sources SET provider_key_value = $2 WHERE id = $1")
+    sqlx::query("UPDATE libraries SET provider_key_value = $2 WHERE id = $1")
         .bind(library)
         .bind(key.to_string())
         .execute(pool)
@@ -32,7 +32,7 @@ async fn rename(pool: &PgPool, library: Uuid, key: Uuid, account: Uuid) {
 
 async fn queue(harness: &Harness, destination: Uuid) -> RunDetail {
     let mut draft = policy(false);
-    draft.request.destinations = vec![destination];
+    draft.route.destinations = vec![destination];
     let saved = harness.save(draft).await;
     harness.plan(&saved, false).await
 }
@@ -41,7 +41,7 @@ async fn queue(harness: &Harness, destination: Uuid) -> RunDetail {
 async fn a_policy_cannot_use_the_same_remote_library_twice() {
     let harness = aliased_destination().await;
     let mut draft = policy(true);
-    draft.request.destinations.push(ALIAS);
+    draft.route.destinations.push(ALIAS);
     let saved = harness.service.save_policy(ADMIN_ID, None, draft).await;
     assert!(saved.is_err());
 
@@ -100,7 +100,7 @@ async fn an_unconfirmed_change_is_not_sent_again_through_another_connection() {
     queue(&harness, ALIAS).await;
     let store = &harness.service.store;
     let next = store.claim_delivery().await.unwrap().unwrap();
-    assert_eq!(next.source_id, ALIAS);
+    assert_eq!(next.library_id, ALIAS);
     let mut unconfirmed = Vec::new();
     for write in store.claim_writes(&next, 4).await.unwrap() {
         if store.has_unconfirmed_write(&write).await.unwrap() {

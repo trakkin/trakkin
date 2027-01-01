@@ -23,7 +23,7 @@ ORDER BY s.id, l.item_key, l.field_key
 "#,
         )
         .bind(sources)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?;
         let mut locks = BTreeMap::<_, Vec<_>>::new();
         for (source, Json(lock)) in rows {
@@ -48,7 +48,7 @@ ORDER BY field_key
         )
         .bind(source)
         .bind(key)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(|row| row.0).collect())
     }
@@ -60,14 +60,14 @@ ORDER BY field_key
         lock: &Lock,
         evidence: &ContentEvidence,
     ) -> Result<(), SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         if !evidence_current(&mut tx, user_id, evidence, None).await? {
             return Err(SyncError::Changed);
         }
         let Json(item): Json<Item> = sqlx::query_scalar(
             r#"
 SELECT document FROM catalog_items
-WHERE source_id = $1 AND item_key = $2 AND removed_at IS NULL
+WHERE library_id = $1 AND item_key = $2 AND removed_at IS NULL
 FOR UPDATE
 "#,
         )
@@ -103,7 +103,7 @@ WHERE
         .bind(source)
         .bind(item)
         .bind(field_key(field))
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         Ok(())
     }
@@ -117,7 +117,7 @@ pub(super) async fn save_lock(
     sqlx::query(
         r#"
 SELECT item_key FROM catalog_items
-WHERE source_id = $1 AND item_key = $2 AND removed_at IS NULL
+WHERE library_id = $1 AND item_key = $2 AND removed_at IS NULL
 FOR UPDATE
 "#,
     )

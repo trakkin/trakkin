@@ -1,11 +1,12 @@
 use axum::{Extension, Json, Router, extract::State, routing::get};
 use serde::Deserialize;
+use trakkin_web::{ApiPath, ApiQuery};
 use uuid::Uuid;
 
 use crate::{
     http::{
         dto::activity::{ActivityDetail, ActivityPage},
-        error::{ApiPath, ApiQuery, ErrorResponse, HttpError},
+        error::{HttpError, ProviderProblem},
         state::HttpState,
     },
     models::auth::User,
@@ -15,21 +16,21 @@ use crate::{
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(super) struct ActivityQuery {
-    #[doc = "Which events to include. Defaults to `highlights`."]
+    /// Which events to include. Defaults to `highlights`.
     #[serde(default)]
     filter: TimelineFilter,
-    #[doc = "Use `nextCursor` from the previous page to read older events."]
+    /// Use `nextCursor` from the previous page to read older events.
     cursor: Option<Uuid>,
-    #[doc = "Include events at or after this Unix time in milliseconds."]
+    /// Include events at or after this Unix time in milliseconds.
     from: Option<i64>,
-    #[doc = "Exclude events at or after this Unix time in milliseconds."]
+    /// Exclude events at or after this Unix time in milliseconds.
     until: Option<i64>,
 }
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/activity", get(list_activity))
-        .route("/api/v1/activity/{id}", get(get_activity))
+        .route("/api/v1/activity/{event_id}", get(get_activity))
 }
 
 #[utoipa::path(
@@ -41,7 +42,7 @@ pub(super) fn router() -> Router<HttpState> {
     params(ActivityQuery),
     responses(
         (status = 200, description = "Up to 50 timeline events.", body = ActivityPage),
-        (status = 400, description = "The time range or a query parameter is invalid.", body = ErrorResponse)
+        (status = 400, description = "The time range or a query parameter is invalid.", body = ProviderProblem)
     )
 )]
 pub(super) async fn list_activity(
@@ -58,18 +59,18 @@ pub(super) async fn list_activity(
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/activity/{id}",
+    get, path = "/api/v1/activity/{event_id}",
     tag = "activity",
     summary = "Get the evidence for an activity",
     description = "The evidence depends on the event. For example, a field change can include both the \
         old and new observations.",
     params(
-        ("id" = Uuid, Path, description = "Event ID from the activity timeline.")
+        ("event_id" = Uuid, Path, description = "Event ID from the activity timeline.")
     ),
     responses(
         (status = 200, description = "The event and any available evidence.", body = ActivityDetail),
-        (status = 400, description = "A path parameter is invalid.", body = ErrorResponse),
-        (status = 404, description = "The event was not found in this workspace.", body = ErrorResponse)
+        (status = 400, description = "A path parameter is invalid.", body = ProviderProblem),
+        (status = 404, description = "The event was not found in this workspace.", body = ProviderProblem)
     )
 )]
 pub(super) async fn get_activity(

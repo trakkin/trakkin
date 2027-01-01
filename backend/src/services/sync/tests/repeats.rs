@@ -5,7 +5,7 @@ use crate::{
         sync::{Lock, LockMode},
     },
     services::sync::{
-        PreviewRequest, Resolver, Selection, plan,
+        Channel, Resolver, Route, plan,
         planner::{build_graph, plan_with_graph},
         policy,
     },
@@ -25,14 +25,14 @@ fn pass_entry(status: Status, completed: u32, progress: u32) -> Item {
     entry
 }
 
-fn repeat_request() -> PreviewRequest {
-    let mut request = decision_request();
-    request.rules.start_repeats = true;
-    request.selections.extend([
-        selected(Selection::Status, Resolver::Precedence),
-        selected(Selection::Completions, Resolver::Maximum),
+fn repeat_request() -> Route {
+    let mut route = decision_request();
+    route.rules.start_repeats = true;
+    route.channels.extend([
+        selected(Channel::Status, Resolver::Precedence),
+        selected(Channel::Completions, Resolver::Maximum),
     ]);
-    request
+    route
 }
 
 #[test]
@@ -42,8 +42,8 @@ fn repeat_transitions_require_confirmed_matching_passes_and_explicit_review() {
             (A, pass_entry(Status::Repeating, 2, progress)),
             (TRACKER, pass_entry(Status::Completed, 2, 12)),
         ];
-        let mut request = repeat_request();
-        let result = plan(&request, &items, []);
+        let mut route = repeat_request();
+        let result = plan(&route, &items, []);
         let [write] = result.writes.as_slice() else {
             panic!("missing transition")
         };
@@ -61,16 +61,16 @@ fn repeat_transitions_require_confirmed_matching_passes_and_explicit_review() {
         );
         assert!(write.before.iter().any(|f| f.field == Field::Completions));
         assert!(write.fields.iter().all(|v| policy::allowed(
-            &request.rules,
+            &route.rules,
             items[1].1.state.as_ref(),
             v,
             write.starts_repeat()
         )));
-        request.rules.start_repeats = false;
-        request.rules.regress_status = true;
-        assert!(plan(&request, &items, []).writes.is_empty());
+        route.rules.start_repeats = false;
+        route.rules.regress_status = true;
+        assert!(plan(&route, &items, []).writes.is_empty());
     }
-    let request = repeat_request();
+    let route = repeat_request();
     for (source, target) in [
         (
             pass_entry(Status::Repeating, 0, 2),
@@ -94,7 +94,7 @@ fn repeat_transitions_require_confirmed_matching_passes_and_explicit_review() {
         ),
     ] {
         assert!(
-            plan(&request, &[(A, source), (TRACKER, target)], [])
+            plan(&route, &[(A, source), (TRACKER, target)], [])
                 .writes
                 .is_empty()
         );
@@ -103,11 +103,11 @@ fn repeat_transitions_require_confirmed_matching_passes_and_explicit_review() {
 
 #[test]
 fn an_active_pass_can_advance_and_finish_but_not_mix_previous_progress() {
-    let request = repeat_request();
+    let route = repeat_request();
     let target = pass_entry(Status::Repeating, 1, 3);
     let active = pass_entry(Status::Repeating, 1, 4);
     let result = plan(
-        &request,
+        &route,
         &[(A, active.clone()), (TRACKER, target.clone())],
         [],
     );
@@ -118,14 +118,14 @@ fn an_active_pass_can_advance_and_finish_but_not_mix_previous_progress() {
         (B, pass_entry(Status::Completed, 1, 12)),
         (TRACKER, target.clone()),
     ];
-    assert!(plan(&request, &mixed, []).writes.is_empty());
+    assert!(plan(&route, &mixed, []).writes.is_empty());
     let finished = [(A, pass_entry(Status::Completed, 2, 12)), (TRACKER, target)];
-    let result = plan(&request, &finished, []);
+    let result = plan(&route, &finished, []);
     assert_eq!(result.writes[0].fields.len(), 3);
-    let mut partial = request;
+    let mut partial = route;
     partial
-        .selections
-        .retain(|s| s.data != Selection::Completions);
+        .channels
+        .retain(|s| s.channel != Channel::Completions);
     assert!(plan(&partial, &finished, []).writes.is_empty());
 }
 
@@ -152,14 +152,14 @@ fn pass_changes_require_all_declared_counters_including_unchanged_ones() {
     ] {
         let source = entry(from, passes, progress, Some(3));
         let target = entry(to, 1, 5, None);
-        let request = repeat_request();
+        let route = repeat_request();
         assert!(
-            plan(&request, &[(A, source.clone()), (TRACKER, target)], [])
+            plan(&route, &[(A, source.clone()), (TRACKER, target)], [])
                 .writes
                 .is_empty()
         );
         let target = entry(to, 1, 5, Some(3));
-        let result = plan(&request, &[(A, source), (TRACKER, target)], []);
+        let result = plan(&route, &[(A, source), (TRACKER, target)], []);
         let [write] = result.writes.as_slice() else {
             panic!("expected a complete transition")
         };

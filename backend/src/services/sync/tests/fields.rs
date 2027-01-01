@@ -3,8 +3,8 @@ use crate::{
     models::catalog::{
         ContentAddress, Field, FieldValue, Item, ItemValue as Value, RatingScale, Status,
     },
-    services::sync::{PreviewRequest, Resolver, Rules, Selection, plan, planner},
-    testing::{request, selected, tracked, value},
+    services::sync::{Channel, Resolver, Route, Rules, plan, planner},
+    testing::{route, selected, tracked, value},
 };
 
 #[test]
@@ -42,34 +42,34 @@ fn destinations_normalize_ratings_before_comparing_contributors() {
         (B, item("B", "80", "100")),
         (TRACKER, item("Tracker", "0", "100")),
     ];
-    let request = PreviewRequest {
+    let route = Route {
         rules: Rules {
             overwrite_ratings: true,
             ..Default::default()
         },
-        selections: vec![selected(Selection::Rating, Resolver::Unanimous)],
-        ..request([A, B], [TRACKER])
+        channels: vec![selected(Channel::Rating, Resolver::Unanimous)],
+        ..route([A, B], [TRACKER])
     };
-    let preview = plan(&request, &items, []);
+    let preview = plan(&route, &items, []);
     assert_eq!(
         preview.writes[0].fields[0].value,
         Some(Value::Rating("80".into()))
     );
     let mut bridge = item("B", "0", "10");
     let incoming = [(A, item("A", "84", "100")), (TRACKER, bridge.clone())];
-    let first = plan(&request, &incoming, []);
+    let first = plan(&route, &incoming, []);
     let proof = first.writes[0].contributors.first().unwrap().clone();
     assert!(proof.rounded);
     bridge.state.as_mut().unwrap().fields = first.writes[0].fields.clone();
     bridge.upstream.insert(Field::Rating, proof);
-    let chained = plan(&request, &[(B, bridge), items[2].clone()], []);
+    let chained = plan(&route, &[(B, bridge), items[2].clone()], []);
     assert_eq!(
         chained.writes[0].fields[0].value,
         Some(Value::Rating("84".into()))
     );
-    let blocked = PreviewRequest {
+    let blocked = Route {
         rules: Rules::default(),
-        ..request
+        ..route
     };
     assert!(plan(&blocked, &items, []).writes.is_empty());
 }
@@ -78,16 +78,16 @@ fn destinations_normalize_ratings_before_comparing_contributors() {
 fn notes_preserve_text_and_guard_unknown_overwritten_and_cleared_values() {
     let note = |text: Option<&str>| value(Field::Note, text.map(|text| Value::Text(text.into())));
     let changes = |source: Vec<FieldValue>, destination: Vec<FieldValue>, clear| {
-        let request = PreviewRequest {
+        let route = Route {
             rules: Rules {
                 clear_values: clear,
                 ..Default::default()
             },
-            selections: vec![selected(Selection::Notes, Resolver::Unanimous)],
-            ..request([A], [B])
+            channels: vec![selected(Channel::Notes, Resolver::Unanimous)],
+            ..route([A], [B])
         };
         plan(
-            &request,
+            &route,
             &[(A, observed_item(source)), (B, observed_item(destination))],
             [],
         )

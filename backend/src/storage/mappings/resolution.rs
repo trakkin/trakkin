@@ -7,7 +7,7 @@ use sqlx::PgConnection;
 use trakkin_mappings_language::{Meaning, Polarity, resolve};
 
 use super::{
-    ApplicationError, MAXIMUM_BATCH, database_error,
+    ApplicationError, MAX_BATCH, database_error,
     neighborhood::{self, Group, MAX_CLAIMS},
     records,
 };
@@ -30,7 +30,7 @@ pub(super) struct Component {
 
 #[derive(Clone)]
 struct MappingMatch {
-    claim_id: String,
+    mapping_id: String,
     meaning: Arc<Meaning>,
 }
 
@@ -68,7 +68,7 @@ impl Component {
         let mut output = Self::default();
         let mut remaining = references.iter().cloned().collect::<BTreeSet<_>>();
         while !remaining.is_empty() {
-            let seeds = (0..MAXIMUM_BATCH)
+            let seeds = (0..MAX_BATCH)
                 .filter_map(|_| remaining.pop_first())
                 .collect::<Vec<_>>();
             let mut stack = vec![seeds];
@@ -128,7 +128,7 @@ impl Component {
             .flat_map(|group| &group.claims)
             .collect::<Vec<_>>();
         let mut documents = BTreeMap::new();
-        for batch in claims.chunks(MAXIMUM_BATCH) {
+        for batch in claims.chunks(MAX_BATCH) {
             let bodies = sqlx::query_scalar::<_, Vec<u8>>(
                 r#"
 SELECT substr(b.content, e.start_byte + 1, e.bytes) AS body
@@ -168,7 +168,7 @@ ORDER BY e.position
         let mut candidates = Vec::with_capacity(group.claims.len());
         for claim in &group.claims {
             let (record, meaning) = records::evaluate_stored(documents.get(&claim.id)?).ok()?;
-            if records::claim_id(&record.assertion_id()) != claim.id
+            if records::mapping_id(&record.assertion_id()) != claim.id
                 || records::endpoints(&record) != claim.endpoints
             {
                 return None;
@@ -190,7 +190,7 @@ ORDER BY e.position
                 continue;
             }
             let relation = MappingMatch {
-                claim_id: claim.id.clone(),
+                mapping_id: claim.id.clone(),
                 meaning: Arc::new(meaning),
             };
             for reference in &claim.endpoints {
@@ -246,7 +246,7 @@ ORDER BY e.position
             .matches
             .into_values()
             .flatten()
-            .map(|matched| (matched.claim_id, matched.meaning))
+            .map(|matched| (matched.mapping_id, matched.meaning))
             .collect::<BTreeMap<_, _>>()
             .into_values()
             .collect();
@@ -265,12 +265,12 @@ ORDER BY e.position
             units: references
                 .into_iter()
                 .map(|unit_key| ItemMapping {
-                    claim_ids: self
+                    mapping_ids: self
                         .matches
                         .get(&unit_key)
                         .into_iter()
                         .flatten()
-                        .map(|matched| matched.claim_id.clone())
+                        .map(|matched| matched.mapping_id.clone())
                         .collect(),
                     unit_key,
                 })
@@ -283,7 +283,8 @@ ORDER BY e.position
 #[cfg(all(test, feature = "embedded-database"))]
 mod tests {
     use crate::{
-        models::mappings::SaveMapping, storage::mappings::MappingStore, testing::TestDatabase,
+        models::mappings::SaveMappingRequest, storage::mappings::MappingStore,
+        testing::TestDatabase,
     };
 
     use super::*;
@@ -296,7 +297,7 @@ mod tests {
         let store = store.unwrap();
         let hub = (1..=4).map(|id| format!("hub://1 <=> a://{id}"));
         let records = hub.chain(["b://1 <=> c://1".into()]).collect::<Vec<_>>();
-        let command = SaveMapping {
+        let command = SaveMappingRequest {
             expected_fingerprint: store.state().await.unwrap().fingerprint,
             record: records.join("\n\n"),
             replaces: None,

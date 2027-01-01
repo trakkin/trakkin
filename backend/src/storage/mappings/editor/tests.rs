@@ -121,12 +121,12 @@ fn positions_are_sorted_deduplicated_and_paged() {
     assert_eq!(first.rows[1].detail, "Episode 2");
     assert_eq!(first.rows[1].context["season"], "1");
     assert_eq!(first.rows[1].coordinates["episode"], "2");
-    assert_eq!(first.next, Some(POSITIONS_PAGE.to_string()));
+    assert_eq!(first.next_cursor, Some(POSITIONS_PAGE.to_string()));
     assert!(!first.complete);
     let rest = positions("tv.example://show/1", "episode", &items, POSITIONS_PAGE);
     assert_eq!(rest.rows.len(), 10);
     assert_eq!(rest.rows[9].coordinates["episode"], last.to_string());
-    assert!(rest.next.is_none());
+    assert!(rest.next_cursor.is_none());
 }
 
 #[test]

@@ -154,7 +154,7 @@ mod tests {
         sqlx::query(
             r#"
 WITH policy AS (
-    INSERT INTO sync_policies (id, user_id, enabled, name, review, request)
+    INSERT INTO sync_policies (id, user_id, enabled, name, review, route)
     VALUES ($1, $2, TRUE, 'Fixture policy', TRUE, '{}')
 )
 

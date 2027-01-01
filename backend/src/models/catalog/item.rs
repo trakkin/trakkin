@@ -9,7 +9,7 @@ use trakkin_provider_sdk::common::ScalarValue;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SourceTarget {
+pub struct LibraryTarget {
     pub id: Uuid,
     pub connection: Uuid,
     pub provider: String,
@@ -19,9 +19,24 @@ pub struct SourceTarget {
     pub revision: i64,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    Deserialize,
+    Serialize,
+    utoipa::ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
-pub enum Selection {
+#[schema(
+    description = "A group of data to synchronize. For example, `dates` covers start and finish dates."
+)]
+pub enum Channel {
     #[default]
     Progress,
     Rating,
@@ -59,24 +74,38 @@ pub struct Item {
     pub upstream: BTreeMap<Field, crate::models::sync::Contributor>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, utoipa::ToSchema,
+)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[schema(
+    description = "A reference identifies a work. A selection identifies part of one. A counter ties progress to an axis."
+)]
 pub enum ContentAddress {
     Reference { reference: String },
     Selection { selection: String },
     Counter(ProgressCounter),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "camelCase")]
+#[schema(
+    description = "A progress field measured in native ticks. The counter and its extent use ticksPerUnit ticks per unit of the named mapping axis."
+)]
 pub struct ProgressCounter {
     pub reference: String,
     pub axis: String,
     pub field: String,
+    #[schema(value_type = u32, minimum = 1)]
     pub ticks_per_unit: NonZeroU32,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(
+    description = "A named provider attribute. A field can have several values, such as the genres of a film."
+)]
 pub struct MetadataField {
     pub label: String,
     pub values: Vec<ScalarValue>,
@@ -97,27 +126,42 @@ pub struct Artwork {
     pub square: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
+#[schema(description = "The known size of a sequence, measured along one axis.")]
 pub struct Extent {
+    /// The unit being counted, such as episodes or chapters.
     pub axis: String,
     pub count: u32,
+    /// Whether the count represents the entire sequence.
     pub complete: bool,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "What the provider last reported for this item.")]
 pub struct State {
+    /// Whether the item belongs to the user's library.
     pub tracked: bool,
+    /// An absent field is unknown. A field with a null value is known to be blank.
     pub fields: Vec<FieldValue>,
+    /// Opaque provider revision used to detect concurrent changes when supported.
     pub revision: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(
+    description = "A single observation or requested change. The `value` key is required even when its value is null."
+)]
 pub struct FieldValue {
     pub field: Field,
     #[serde(deserialize_with = "Option::deserialize")]
+    /// Null means a confirmed blank in an observation and an explicit request to clear the field in an edit.
+    #[schema(required = true)]
     pub value: Option<ItemValue>,
+    /// When the provider says this value changed, in Unix milliseconds. Omit on edits.
     pub changed_at: Option<i64>,
 }
 
@@ -143,8 +187,13 @@ pub enum Field {
     Finished,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, utoipa::ToSchema,
+)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+#[schema(
+    description = "The value kind depends on the field. Ratings use decimal strings, dates use `YYYY-MM-DD`, and instants use Unix milliseconds."
+)]
 pub enum ItemValue {
     Flag(bool),
     Text(String),
@@ -155,8 +204,13 @@ pub enum ItemValue {
     Instant(i64),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[schema(
+    description = "The user's tracking status for an item, independent of whether the item is still being released."
+)]
 pub enum Status {
     Planning,
     Active,
@@ -166,25 +220,33 @@ pub enum Status {
     Repeating,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(
+    description = "The operations the provider supports for a library. Check the item's capability profile for field-level permissions."
+)]
 pub struct Profile {
     pub capability_profiles: Vec<CapabilityProfile>,
     pub lookup_namespaces: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub identity_namespaces: BTreeSet<String>,
+    /// Maximum writes per provider request. Zero means the library is read-only.
     pub maximum_writes: u32,
     pub mutation: Option<MutationContract>,
+    /// The provider can return individual history events.
     pub list_events: bool,
     pub write_events: bool,
     #[serde(default)]
     pub first_watch_only: bool,
     /// What Trakkin does to follow the library between scans, if the provider can.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
+    /// What Trakkin does to follow the library between scans, such as `asks for new plays every 45 seconds`. Null if the provider can't.
     pub follow: Option<String>,
+    /// The provider can receive change notifications through a callback URL.
     pub callbacks: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub write_effects: BTreeMap<Selection, WriteEffect>,
+    /// Other channels a write may change, keyed by the channel being written.
+    pub write_effects: BTreeMap<Channel, WriteEffect>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -199,39 +261,52 @@ pub struct IdentifierSettings {
     pub namespaces: Vec<IdentifierNamespace>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[schema(description = "A namespace among a library's alternate identifiers.")]
 pub struct IdentifierNamespace {
     pub namespace: String,
     pub items: i64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "Side effects of writing a channel on this library.")]
 pub struct WriteEffect {
-    pub affects: BTreeSet<Selection>,
+    pub affects: BTreeSet<Channel>,
+    /// Provider-supplied description, without the destination name.
     pub description: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "Guarantees the provider makes when accepting a write.")]
 pub struct MutationContract {
+    /// The provider checks the expected revision before writing.
     pub checks_revision: bool,
+    /// The requested changes to one item succeed or fail together.
     pub atomic: bool,
+    /// Resubmitting the same operation ID does not apply the change twice.
     pub deduplicates_operations: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "Capabilities shared by items with the same `capabilityProfile` ID.")]
 pub struct CapabilityProfile {
     pub id: String,
     pub fields: Vec<FieldProfile>,
+    /// Whether the provider can add an untracked item to the library.
     pub creatable: bool,
     pub removable: bool,
+    /// Whether this type of item accepts new history events.
     pub append_history: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(
+    description = "A source-local list. Its optional semantic role describes the list and never selects a synchronization route."
+)]
 pub struct ListProfile {
     pub label: String,
     pub semantic: Option<String>,
@@ -239,18 +314,30 @@ pub struct ListProfile {
     pub auto_consumed: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(
+    description = "Permissions for one field on an item. For membership, writable allows additions and list.removable allows removals."
+)]
 pub struct FieldProfile {
     pub field: Field,
     pub writable: bool,
+    /// Whether a write can explicitly clear the value.
     pub clearable: bool,
     pub list: Option<ListProfile>,
+    /// Maximum number of Unicode scalar values in a note.
     pub note_limit: Option<u32>,
+    /// For ratings, the range and step accepted by this provider.
     pub scale: Option<RatingScale>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[derive(
+    Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, utoipa::ToSchema,
+)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "Rating bounds and step are decimal strings. `minimumExclusive` indicates that the lower bound itself is not a valid rating."
+)]
 pub struct RatingScale {
     pub minimum: String,
     pub minimum_exclusive: bool,
@@ -612,26 +699,26 @@ mod tests {
     fn write_effect_descriptions_do_not_change_sync_semantics() {
         let mut profile = Profile::default();
         profile.write_effects.insert(
-            Selection::Status,
+            Channel::Status,
             WriteEffect {
-                affects: [Selection::Progress].into(),
+                affects: [Channel::Progress].into(),
                 description: "updates progress".into(),
             },
         );
         let fingerprint = profile.fingerprint();
         profile
             .write_effects
-            .get_mut(&Selection::Status)
+            .get_mut(&Channel::Status)
             .unwrap()
             .description
             .clear();
         assert_eq!(fingerprint, profile.fingerprint());
         profile
             .write_effects
-            .get_mut(&Selection::Status)
+            .get_mut(&Channel::Status)
             .unwrap()
             .affects
-            .insert(Selection::History);
+            .insert(Channel::History);
         assert_ne!(fingerprint, profile.fingerprint());
     }
 

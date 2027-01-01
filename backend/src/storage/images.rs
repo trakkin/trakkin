@@ -131,7 +131,7 @@ SELECT
     c.id AS connection_id, c.provider_id AS provider, c.execution_revision,
     p.artifact_id AS artifact,
     s.provider_key_namespace, s.provider_key_value, s.icon
-FROM sources s
+FROM libraries s
 JOIN connections c ON c.id = s.connection_id
 JOIN providers p ON p.provider_id = c.provider_id
 WHERE
@@ -168,11 +168,11 @@ SELECT
     s.provider_key_namespace, s.provider_key_value,
     to_jsonb(i.artwork) AS artwork
 FROM catalog_items i
-JOIN sources s ON s.id = i.source_id
+JOIN libraries s ON s.id = i.library_id
 JOIN connections c ON c.id = s.connection_id
 JOIN providers p ON p.provider_id = c.provider_id
 WHERE
-    i.source_id = $1 AND i.item_key = $2 AND i.removed_at IS NULL
+    i.library_id = $1 AND i.item_key = $2 AND i.removed_at IS NULL
     AND s.included AND s.availability <> 'removed'
     AND c.user_id = $3 AND c.status = 'ready'
 "#,

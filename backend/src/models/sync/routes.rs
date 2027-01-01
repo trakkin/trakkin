@@ -3,23 +3,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{PreviewRequest, ProgressCounting, Rules, Selection, policy};
+use super::{Channel, ProgressCounting, Route, Rules, policy};
 use crate::models::catalog::{Field, Profile};
 
-pub(crate) fn channel(field: &Field) -> Option<Selection> {
+pub(crate) fn channel(field: &Field) -> Option<Channel> {
     Some(match field {
-        Field::Progress { .. } | Field::Completed => Selection::Progress,
-        Field::Completions => Selection::Completions,
-        Field::Membership { .. } => Selection::Membership,
-        Field::Note => Selection::Notes,
-        Field::Status => Selection::Status,
-        Field::Rating => Selection::Rating,
-        Field::Started | Field::Finished => Selection::Dates,
+        Field::Progress { .. } | Field::Completed => Channel::Progress,
+        Field::Completions => Channel::Completions,
+        Field::Membership { .. } => Channel::Membership,
+        Field::Note => Channel::Notes,
+        Field::Status => Channel::Status,
+        Field::Rating => Channel::Rating,
+        Field::Started | Field::Finished => Channel::Dates,
         Field::Tracking | Field::NamedCount { .. } | Field::NamedFlag { .. } => return None,
     })
 }
 
-pub(crate) fn compatible(data: Selection, input: &Field, output: &Field) -> bool {
+pub(crate) fn compatible(data: Channel, input: &Field, output: &Field) -> bool {
     channel(output) == Some(data)
         && (input == output
             || matches!(
@@ -35,7 +35,7 @@ pub(crate) fn possible(
     sources: &[Uuid],
     profiles: &BTreeMap<Uuid, Profile>,
     destination: &Profile,
-    data: Selection,
+    data: Channel,
 ) -> Option<bool> {
     if destination.maximum_writes == 0 {
         return Some(false);
@@ -46,7 +46,7 @@ pub(crate) fn possible(
             missing = true;
             continue;
         };
-        if data == Selection::History {
+        if data == Channel::History {
             if source.list_events
                 && destination.write_events
                 && destination
@@ -82,14 +82,14 @@ pub(crate) fn validate_support(
     if draft.enabled
         && !draft.review
         && draft
-            .request
+            .route
             .sources
             .iter()
             .any(|id| !profiles.contains_key(id))
     {
         return Err("Verify all source capabilities before enabling unattended writes".into());
     }
-    for route in &draft.request.memberships {
+    for route in &draft.route.memberships {
         let input = route.input();
         let output = route.output();
         if !profiles.get(&route.source).is_some_and(|p| {
@@ -120,16 +120,16 @@ pub(crate) fn validate_support(
             }
         }
     }
-    for id in &draft.request.destinations {
-        for selected in &draft.request.selections {
+    for id in &draft.route.destinations {
+        for selected in &draft.route.channels {
             match profiles.get(id).and_then(|profile| {
-                possible(&draft.request.sources, profiles, profile, selected.data)
+                possible(&draft.route.sources, profiles, profile, selected.channel)
             }) {
                 Some(false) => {
                     return Err(format!(
                         "Unsupported {:?} direction for {id}: {}",
-                        selected.data,
-                        if selected.data == Selection::Progress {
+                        selected.channel,
+                        if selected.channel == Channel::Progress {
                             "a counter alone cannot establish individual completion"
                         } else {
                             "no compatible input and writable field"
@@ -148,9 +148,9 @@ pub(crate) fn validate_support(
 }
 
 pub fn validate_routes<'a, 'effects, Key: Copy + Ord>(
-    policies: impl IntoIterator<Item = (&'a PreviewRequest, bool)>,
+    policies: impl IntoIterator<Item = (&'a Route, bool)>,
     native: impl Fn(Uuid) -> Option<Key>,
-    effects: impl Fn(Key, Selection) -> &'effects [Selection],
+    effects: impl Fn(Key, Channel) -> &'effects [Channel],
 ) -> Result<(), &'static str> {
     let mut destinations = BTreeSet::new();
     let policies = policies.into_iter().collect::<Vec<_>>();
@@ -189,10 +189,10 @@ pub fn validate_routes<'a, 'effects, Key: Copy + Ord>(
         }
         for &destination in &receivers {
             let mut written = BTreeSet::new();
-            let selections = policy.selections.iter().flat_map(|selected| {
+            let channels = policy.channels.iter().flat_map(|selected| {
                 sources
                     .iter()
-                    .map(move |&source| (source, selected.data, None, None))
+                    .map(move |&source| (source, selected.channel, None, None))
             });
             let memberships = policy
                 .memberships
@@ -201,12 +201,12 @@ pub fn validate_routes<'a, 'effects, Key: Copy + Ord>(
                 .filter_map(|route| {
                     Some((
                         native(route.source)?,
-                        Selection::Membership,
+                        Channel::Membership,
                         Some(route.source_list.as_str()),
                         Some(route.destination_list.as_str()),
                     ))
                 });
-            for (source, channel, input, output) in selections.chain(memberships) {
+            for (source, channel, input, output) in channels.chain(memberships) {
                 let targets = edges.entry((channel, input, source)).or_default();
                 let mut add = |operation, list| {
                     written.insert((operation, list));
@@ -215,10 +215,10 @@ pub fn validate_routes<'a, 'effects, Key: Copy + Ord>(
                 for operation in channel.operations(&policy.rules) {
                     add(
                         operation,
-                        output.filter(|_| operation == Selection::Membership),
+                        output.filter(|_| operation == Channel::Membership),
                     );
                     for &effect in effects(destination, operation) {
-                        if effect == Selection::Membership {
+                        if effect == Channel::Membership {
                             for &list in lists.get(&destination).into_iter().flatten() {
                                 add(effect, Some(list));
                             }
@@ -276,20 +276,20 @@ pub(crate) fn validate_counting<'a, K: Ord>(
     let mut lossy = BTreeSet::new();
     let mut consumed = BTreeSet::new();
     for draft in policies {
-        let request = &draft.request;
+        let route = &draft.route;
         if !draft.enabled
-            || !request
-                .selections
+            || !route
+                .channels
                 .iter()
-                .any(|s| s.data == Selection::Progress)
+                .any(|s| s.channel == Channel::Progress)
         {
             continue;
         }
-        if request.progress_counting != ProgressCounting::Contiguous {
-            lossy.extend(request.destinations.iter().copied().filter_map(&native));
+        if route.progress_counting != ProgressCounting::Contiguous {
+            lossy.extend(route.destinations.iter().copied().filter_map(&native));
         }
         if !draft.review {
-            consumed.extend(request.sources.iter().copied().filter_map(&native));
+            consumed.extend(route.sources.iter().copied().filter_map(&native));
         }
     }
     if !consumed.is_disjoint(&lossy) {
@@ -314,33 +314,42 @@ pub fn policy_contract() -> Value {
         Field::Finished,
         Field::Completions,
     ];
-    let selections = fields
+    let channels = fields
         .iter()
         .filter_map(channel)
-        .chain([Selection::History])
+        .chain([Channel::History])
         .collect::<BTreeSet<_>>();
-    let resolvers = selections
+    let resolvers = channels
         .iter()
         .map(|data| (*data, data.resolvers()))
         .collect::<BTreeMap<_, _>>();
     let mut routes = Vec::new();
     for output in &fields {
         for input in &fields {
-            if channel(output).is_some_and(|data| compatible(data, input, output)) {
-                routes.push(json!({"data":channel(output),"read":json!(input)["kind"],"write":json!(output)["kind"]}));
+            if let Some(channel) = channel(output)
+                && compatible(channel, input, output)
+            {
+                routes.push(json!({
+                    "channel": channel,
+                    "read": json!(input)["kind"],
+                    "write": json!(output)["kind"],
+                }));
             }
         }
     }
     let operations = |rules: Rules| {
-        selections
+        channels
             .iter()
             .map(|data| (*data, data.operations(&rules)))
             .collect::<BTreeMap<_, _>>()
     };
     json!({
-        "rules":Rules::default(), "selections":policy::selections(),
-        "progressCounting": ProgressCounting::default(), "resolvers":resolvers, "routes":routes,
-        "onCreate":operations(Rules{create_entries:true, ..Rules::default()}),
-        "onDerive":operations(Rules{derive_status:true, ..Rules::default()})
+        "rules": Rules::default(),
+        "channels": policy::channels(),
+        "progressCounting": ProgressCounting::default(),
+        "resolvers": resolvers,
+        "routes": routes,
+        "onCreate": operations(Rules { create_entries: true, ..Rules::default() }),
+        "onDerive": operations(Rules { derive_status: true, ..Rules::default() })
     })
 }

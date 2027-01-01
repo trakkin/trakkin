@@ -18,7 +18,7 @@ use trakkin::{
     adapters::{
         provider::{
             ProviderLauncher,
-            library::{Gateway, ProcessGateway, SourceTarget},
+            library::{Gateway, LibraryTarget, ProcessGateway},
         },
         sessions::ProcessSessionRegistry,
     },
@@ -215,7 +215,8 @@ pub(super) async fn exercise_authentication_admission() {
         "an old authentication cannot take its replacement"
     );
     sqlx::query(
-        "WITH installation AS (
+        r#"
+WITH installation AS (
     INSERT INTO provider_installations (
         artifact_id, provider_id, version, platform, index_digest,
         binary_digest, metadata, automatic, installed_at
@@ -230,7 +231,7 @@ pub(super) async fn exercise_authentication_admission() {
 
 UPDATE providers SET artifact_id = installation.artifact_id
 FROM installation WHERE providers.provider_id = installation.provider_id
-",
+"#,
     )
     .bind(target.artifact_id)
     .execute(pool)
@@ -377,7 +378,7 @@ FROM installation WHERE providers.provider_id = installation.provider_id
     );
     assert_eq!(sessions.len(), 1);
     let source: Uuid = sqlx::query_scalar(
-        "UPDATE sources SET included = TRUE WHERE connection_id = $1 RETURNING id",
+        "UPDATE libraries SET included = TRUE WHERE connection_id = $1 RETURNING id",
     )
     .bind(connection)
     .fetch_one(pool)
@@ -388,7 +389,7 @@ FROM installation WHERE providers.provider_id = installation.provider_id
             .bind(connection)
             .fetch_one(pool)
     };
-    let mut library = SourceTarget {
+    let mut library = LibraryTarget {
         id: source,
         connection,
         provider: target.provider_id.clone(),

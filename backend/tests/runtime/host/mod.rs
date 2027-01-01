@@ -311,7 +311,7 @@ async fn a_dump_of_a_running_instance_restores_in_a_new_or_existing_directory() 
     assert_eq!(status, 201);
     let publisher = &source["publisher"];
     assert_eq!(publisher, &provider_source()["publisher"]);
-    assert!(source["revokedAt"].is_string());
+    assert!(source["revokedAt"].is_number());
     let source_path = format!("{sources}/{}", source["id"].as_str().unwrap());
     let trust = async |host: &TestHost, trusted| {
         let (path, body) = (
@@ -433,9 +433,9 @@ async fn a_git_source_is_imported_in_the_background_and_managed_beside_local_map
     let host = TestHost::new();
     let child = host.start(&mut host.command_on(&database)).await;
     let mappings = "/api/v1/mappings";
-    let sources = "/api/v1/mappings/sources";
+    let sources = "/api/v1/mapping-sources";
     let initial = host.get("/api/v1/mappings/state").await;
-    assert_eq!(initial["records"], "0");
+    assert_eq!(initial["records"], 0);
     let page = host.get(sources).await;
     assert_eq!(page["fingerprint"], initial["fingerprint"]);
     let settings = |fingerprint: &Value, enabled: bool| {
@@ -450,7 +450,7 @@ async fn a_git_source_is_imported_in_the_background_and_managed_beside_local_map
     };
     let source = settings(&initial["fingerprint"], true);
     let created = host.request(Method::POST, sources, source).await;
-    assert_eq!(created.0, 200);
+    assert_eq!(created.0, 201);
     let imported = async {
         loop {
             let page = host.get(sources).await;
@@ -472,10 +472,10 @@ async fn a_git_source_is_imported_in_the_background_and_managed_beside_local_map
     let settings = settings(&fingerprint, false);
     let (status, disabled) = host.request(Method::PUT, &path, settings).await;
     assert_eq!(status, 200);
-    assert_eq!(disabled["records"], "0");
+    assert_eq!(disabled["records"], 0);
     let cached = host.get(sources).await;
     let cached = find(&cached["sources"], "id", id);
-    assert_eq!(cached["cachedRecords"], "1");
+    assert_eq!(cached["cachedRecords"], 1);
     assert_eq!(cached["revision"], revision);
 
     let invalid = host.request(Method::POST, mappings, None).await;
@@ -483,17 +483,17 @@ async fn a_git_source_is_imported_in_the_background_and_managed_beside_local_map
     let saved = host.save_mapping(RECORD).await;
     assert_eq!(
         (&saved["records"], &saved["active"]),
-        (&json!("1"), &json!("1"))
+        (&json!(1), &json!(1))
     );
     let outdated = json!({ "expectedFingerprint": fingerprint, "record": RECORD });
     let (status, outdated) = host.request(Method::POST, mappings, Some(outdated)).await;
     assert_eq!(status, 409);
     assert_eq!(outdated["code"], "mappings_changed");
-    let export = host.get("/api/v1/mappings/sources/local/export").await;
+    let export = host.get("/api/v1/mapping-sources/local/export").await;
     assert_eq!(export, format!("{RECORD}\n"));
     let page = host.get(sources).await;
     let local = find(&page["sources"], "id", "local");
-    assert_eq!(local["cachedRecords"], "1");
+    assert_eq!(local["cachedRecords"], 1);
 
     // Neither a disabled repository nor the local mappings can be refreshed.
     let current = || Some(json!({ "expectedFingerprint": saved["fingerprint"] }));
@@ -504,6 +504,6 @@ async fn a_git_source_is_imported_in_the_background_and_managed_beside_local_map
     }
     let (status, removed) = host.request(Method::DELETE, &path, current()).await;
     assert_eq!(status, 200);
-    assert_eq!(removed["records"], "1");
+    assert_eq!(removed["records"], 1);
     stop(child).await;
 }

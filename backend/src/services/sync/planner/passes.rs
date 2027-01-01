@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Field, Item, PreviewRequest, Resolution, Selection, Status, Uuid, Value};
+use super::{Channel, Field, Item, Resolution, Route, Status, Uuid, Value};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Pass {
@@ -18,7 +18,7 @@ pub(super) fn repeating(item: &Item) -> bool {
 }
 
 impl Pass {
-    pub fn select(request: &PreviewRequest, destination: &Item, matches: &[(Uuid, &Item)]) -> Self {
+    pub fn select(route: &Route, destination: &Item, matches: &[(Uuid, &Item)]) -> Self {
         if !repeating(destination) && !matches.iter().any(|(_, item)| repeating(item)) {
             return Self::Ordinary;
         }
@@ -34,24 +34,24 @@ impl Pass {
         let (Some(input), Some(current)) = (from.completed_passes(), to.completed_passes()) else {
             return Self::Blocked;
         };
-        let selected = |channel| request.selections.iter().any(|s| s.data == channel);
+        let selected = |channel| route.channels.iter().any(|s| s.channel == channel);
         if repeating(source) && repeating(destination) && input == current {
             return Self::Continue;
         }
-        if !selected(Selection::Progress) || !selected(Selection::Status) {
+        if !selected(Channel::Progress) || !selected(Channel::Status) {
             return Self::Blocked;
         }
         if repeating(source)
             && to.has_status(Status::Completed)
             && input == current
-            && request.rules.start_repeats
+            && route.rules.start_repeats
         {
             return Self::Start;
         }
         if from.has_status(Status::Completed)
             && repeating(destination)
             && current.checked_add(1) == Some(input)
-            && selected(Selection::Completions)
+            && selected(Channel::Completions)
         {
             return Self::Finish;
         }
@@ -62,11 +62,11 @@ impl Pass {
         matches!(self, Self::Start | Self::Continue)
     }
 
-    pub fn blocks(self, selection: Selection) -> bool {
+    pub fn blocks(self, selection: Channel) -> bool {
         self == Self::Blocked
             && matches!(
                 selection,
-                Selection::Progress | Selection::Status | Selection::Completions
+                Channel::Progress | Channel::Status | Channel::Completions
             )
     }
 

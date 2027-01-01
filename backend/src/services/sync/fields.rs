@@ -4,7 +4,7 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use super::{
-    Contributor, Resolver, Selection,
+    Channel, Contributor, Resolver,
     coverage::{Graph, UnitKey, item_units, source_units},
 };
 use crate::models::catalog::{Field, FieldValue, Item, ItemValue};
@@ -57,14 +57,14 @@ impl<'a> Observations<'a> {
     }
 }
 
-pub(super) fn scalar_fields(selection: Selection) -> &'static [Field] {
+pub(super) fn scalar_fields(selection: Channel) -> &'static [Field] {
     match selection {
-        Selection::Progress | Selection::History | Selection::Membership => &[],
-        Selection::Notes => &[Field::Note],
-        Selection::Rating => &[Field::Rating],
-        Selection::Status => &[Field::Status],
-        Selection::Dates => &[Field::Started, Field::Finished],
-        Selection::Completions => &[Field::Completions],
+        Channel::Progress | Channel::History | Channel::Membership => &[],
+        Channel::Notes => &[Field::Note],
+        Channel::Rating => &[Field::Rating],
+        Channel::Status => &[Field::Status],
+        Channel::Dates => &[Field::Started, Field::Finished],
+        Channel::Completions => &[Field::Completions],
     }
 }
 

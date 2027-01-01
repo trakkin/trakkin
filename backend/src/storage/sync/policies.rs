@@ -7,12 +7,12 @@ use uuid::Uuid;
 use super::{RunTrigger, SyncError, SyncStore};
 use crate::models::{
     catalog::Profile,
-    sync::{Policy, PolicyDraft, Selection, validate_routes},
+    sync::{Channel, Policy, PolicyDraft, validate_routes},
 };
 
 const POLICIES: &str = r#"
 SELECT
-    p.id, p.revision, p.name, p.enabled, p.review, p.request,
+    p.id, p.revision, p.name, p.enabled, p.review, p.route,
     p.pending_at AS next_run_at,
     (
         SELECT jsonb_build_object('id', r.id, 'status', r.status)
@@ -40,7 +40,7 @@ impl SyncStore {
         Ok(sqlx::query_as(POLICIES)
             .bind(user_id)
             .bind(None::<Uuid>)
-            .fetch_all(&self.0)
+            .fetch_all(&self.pool)
             .await?)
     }
 
@@ -48,7 +48,7 @@ impl SyncStore {
         sqlx::query_as(POLICIES)
             .bind(user_id)
             .bind(id)
-            .fetch_optional(&self.0)
+            .fetch_optional(&self.pool)
             .await?
             .ok_or(SyncError::Changed)
     }
@@ -62,24 +62,24 @@ impl SyncStore {
     ) -> Result<Policy, SyncError> {
         let now = OffsetDateTime::now_utc();
         let pending = draft.enabled.then(|| now + time::Duration::seconds(30));
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(34122)")
             .execute(&mut *tx)
             .await?;
         check_routes(&mut tx, user_id, existing.map(|entry| entry.0), &draft).await?;
         if draft.enabled {
             let required = draft
-                .request
+                .route
                 .sources
                 .iter()
-                .chain(&draft.request.destinations)
+                .chain(&draft.route.destinations)
                 .copied()
                 .collect::<Vec<_>>();
             let pending: bool = sqlx::query_scalar(
                 r#"
 SELECT EXISTS(
-    SELECT 1 FROM catalog_source_updates
-    WHERE source_id = ANY($1) AND restore_pending
+    SELECT 1 FROM catalog_library_updates
+    WHERE library_id = ANY($1) AND restore_pending
 )
 "#,
             )
@@ -100,7 +100,7 @@ SET
     name = $4,
     enabled = $5,
     review = $6,
-    request = $7,
+    route = $7,
     pending_at = $8,
     pending_review = FALSE,
     pending_trigger = $9
@@ -117,7 +117,7 @@ RETURNING id
             .bind(&draft.name)
             .bind(draft.enabled)
             .bind(draft.review)
-            .bind(Json(&draft.request))
+            .bind(Json(&draft.route))
             .bind(pending)
             .bind(draft.enabled.then_some(RunTrigger::PolicySave))
             .fetch_optional(&mut *tx)
@@ -128,7 +128,7 @@ RETURNING id
             sqlx::query(
                 r#"
 INSERT INTO sync_policies (
-    id, user_id, name, enabled, review, request, pending_at, pending_trigger
+    id, user_id, name, enabled, review, route, pending_at, pending_trigger
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 "#,
@@ -138,38 +138,38 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             .bind(&draft.name)
             .bind(draft.enabled)
             .bind(draft.review)
-            .bind(Json(&draft.request))
+            .bind(Json(&draft.route))
             .bind(pending)
             .bind(draft.enabled.then_some(RunTrigger::PolicySave))
             .execute(&mut *tx)
             .await?;
             id
         };
-        sqlx::query("DELETE FROM sync_policy_sources WHERE policy_id = $1")
+        sqlx::query("DELETE FROM sync_policy_libraries WHERE policy_id = $1")
             .bind(id)
             .execute(&mut *tx)
             .await?;
         for (role, sources) in [
-            ("source", &draft.request.sources),
-            ("destination", &draft.request.destinations),
+            ("source", &draft.route.sources),
+            ("destination", &draft.route.destinations),
         ] {
             sqlx::query(
                 r#"
-INSERT INTO sync_policy_sources (
+INSERT INTO sync_policy_libraries (
     policy_id,
-    source_id, role, position, approved_profile, requested, removal_baseline
+    library_id, role, position, approved_profile, requested, removal_baseline
 )
 SELECT
-    $1 AS policy_id, source_id, $2 AS role, position, approved_profile,
+    $1 AS policy_id, library_id, $2 AS role, position, approved_profile,
     CASE WHEN $2 = 'destination' THEN 1 ELSE 0 END AS requested,
     (
         SELECT revision
-        FROM catalog_source_updates u
-        WHERE u.source_id = members.source_id
+        FROM catalog_library_updates u
+        WHERE u.library_id = members.library_id
     ) AS removal_baseline
 FROM
     UNNEST($3::UUID[], $4::TEXT[]) WITH
-    ORDINALITY AS members (source_id, approved_profile, position)
+    ORDINALITY AS members (library_id, approved_profile, position)
 "#,
             )
             .bind(id)
@@ -197,7 +197,7 @@ FROM
         sqlx::query("DELETE FROM sync_policies WHERE user_id = $1 AND id = $2")
             .bind(user_id)
             .bind(id)
-            .execute(&self.0)
+            .execute(&self.pool)
             .await?;
         Ok(())
     }
@@ -218,7 +218,7 @@ FROM mapping_evaluation evaluation
 WHERE enabled AND mapping_revision IS DISTINCT FROM evaluation.revision
 "#,
         )
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         Ok(())
     }
@@ -227,12 +227,12 @@ WHERE enabled AND mapping_revision IS DISTINCT FROM evaluation.revision
         sqlx::query(
             r#"
 WITH changed AS (
-    UPDATE sync_policy_sources members
+    UPDATE sync_policy_libraries members
     SET input_revision = updates.revision
-    FROM catalog_source_updates updates
+    FROM catalog_library_updates updates
     WHERE
         members.role = 'source'
-        AND updates.source_id = members.source_id
+        AND updates.library_id = members.library_id
         AND members.input_revision < updates.revision
     RETURNING members.policy_id
 )
@@ -245,7 +245,7 @@ SET
 WHERE p.enabled AND p.id IN (SELECT policy_id FROM changed)
 "#,
         )
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         Ok(())
     }
@@ -258,8 +258,10 @@ pub(super) async fn check_routes(
     draft: &PolicyDraft,
 ) -> Result<(), SyncError> {
     let policies: Vec<Policy> = sqlx::query_as(
-        "SELECT id, revision, name, enabled, review, request
-FROM sync_policies WHERE enabled",
+        r#"
+SELECT id, revision, name, enabled, review, route
+FROM sync_policies WHERE enabled
+"#,
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -269,10 +271,10 @@ FROM sync_policies WHERE enabled",
         .chain(std::iter::once(draft))
         .flat_map(|policy| {
             policy
-                .request
+                .route
                 .sources
                 .iter()
-                .chain(&policy.request.destinations)
+                .chain(&policy.route.destinations)
         })
         .copied()
         .collect::<Vec<_>>();
@@ -281,7 +283,7 @@ FROM sync_policies WHERE enabled",
 SELECT
     s.id, c.user_id, u.profile, s.catalog
 FROM sync_catalogs s
-JOIN catalog_source_updates u ON u.source_id = s.id
+JOIN catalog_library_updates u ON u.library_id = s.id
 JOIN connections c ON c.id = s.connection_id
 WHERE s.removed_at IS NULL AND s.id = any($1)
 ORDER BY s.id FOR SHARE OF u, s, c
@@ -299,10 +301,10 @@ ORDER BY s.id FOR SHARE OF u, s, c
         .map(|row| (row.id, (row.user_id, &row.catalog)))
         .collect::<BTreeMap<_, _>>();
     if draft
-        .request
+        .route
         .sources
         .iter()
-        .chain(&draft.request.destinations)
+        .chain(&draft.route.destinations)
         .any(|source| {
             native
                 .get(source)
@@ -319,10 +321,10 @@ ORDER BY s.id FOR SHARE OF u, s, c
         let policy = &saved.draft;
         if Some(saved.id) != existing {
             for catalog in policy
-                .request
+                .route
                 .sources
                 .iter()
-                .chain(&policy.request.destinations)
+                .chain(&policy.route.destinations)
                 .copied()
                 .filter_map(identity)
             {
@@ -331,10 +333,10 @@ ORDER BY s.id FOR SHARE OF u, s, c
         }
     }
     let mut pending = draft
-        .request
+        .route
         .sources
         .iter()
-        .chain(&draft.request.destinations)
+        .chain(&draft.route.destinations)
         .copied()
         .collect::<Vec<_>>();
     let mut connected = std::collections::BTreeSet::new();
@@ -344,9 +346,9 @@ ORDER BY s.id FOR SHARE OF u, s, c
         {
             for index in indices {
                 if connected.insert(index) {
-                    let request = &policies[index].draft.request;
-                    pending.extend(&request.sources);
-                    pending.extend(&request.destinations);
+                    let route = &policies[index].draft.route;
+                    pending.extend(&route.sources);
+                    pending.extend(&route.destinations);
                 }
             }
         }
@@ -355,7 +357,7 @@ ORDER BY s.id FOR SHARE OF u, s, c
         .iter()
         .map(|&index| &policies[index].draft)
         .chain(std::iter::once(draft));
-    let mut effects = BTreeMap::<_, BTreeMap<Selection, Vec<Selection>>>::new();
+    let mut effects = BTreeMap::<_, BTreeMap<Channel, Vec<Channel>>>::new();
     for (id, profile) in &profiles {
         if let Some(key) = identity(*id) {
             let known = effects.entry(key).or_default();
@@ -364,20 +366,18 @@ ORDER BY s.id FOR SHARE OF u, s, c
             }
         }
     }
-    const UNKNOWN: &[Selection] = &[
-        Selection::Progress,
-        Selection::Rating,
-        Selection::Status,
-        Selection::Dates,
-        Selection::Completions,
-        Selection::History,
-        Selection::Membership,
-        Selection::Notes,
+    const UNKNOWN: &[Channel] = &[
+        Channel::Progress,
+        Channel::Rating,
+        Channel::Status,
+        Channel::Dates,
+        Channel::Completions,
+        Channel::History,
+        Channel::Membership,
+        Channel::Notes,
     ];
     validate_routes(
-        drafts
-            .clone()
-            .map(|policy| (&policy.request, policy.enabled)),
+        drafts.clone().map(|policy| (&policy.route, policy.enabled)),
         identity,
         |key, channel| {
             effects.get(key).map_or(UNKNOWN, |effect| {

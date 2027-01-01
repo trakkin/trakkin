@@ -8,13 +8,13 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
-    ContentEvidence, FindingKind, Findings, Preview, PreviewRequest, Selection,
+    Channel, ContentEvidence, FindingKind, Findings, Plan, Route,
     acquire::{self, Acquisition},
     content::{self, Matching},
     coverage::{Graph, item_units},
     history,
     planner::{build_graph, plan_with_graph},
-    policy::validate_request,
+    policy::validate_route,
 };
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
@@ -43,11 +43,11 @@ pub(super) struct Inputs {
 }
 
 fn interpret(
-    request: &PreviewRequest,
+    route: &Route,
     items: &mut [(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
 ) -> Result<(), ApplicationError> {
-    if request.sources.iter().any(|id| !profiles.contains_key(id)) {
+    if route.sources.iter().any(|id| !profiles.contains_key(id)) {
         return Err(crate::storage::catalog::CatalogError::Unavailable.into());
     }
     for (source, item) in items {
@@ -56,7 +56,7 @@ fn interpret(
         };
         let observed_scale = item.rating_scale.take();
         let capabilities = profile.apply_to(item);
-        if request.sources.contains(source)
+        if route.sources.contains(source)
             && let Some(state) = &mut item.state
         {
             state.fields.retain(|value| {
@@ -66,7 +66,7 @@ fn interpret(
             });
             if observed_scale != item.rating_scale
                 && state.fields.iter().any(|v| v.field == Field::Rating)
-                && selected(request, Selection::Rating)
+                && selected(route, Channel::Rating)
             {
                 return Err(ApplicationError::new(
                     ApplicationErrorCode::InvalidProviderData,
@@ -80,51 +80,47 @@ fn interpret(
     Ok(())
 }
 
-fn selected(request: &PreviewRequest, data: Selection) -> bool {
-    request.selections.iter().any(|s| s.data == data)
+fn selected(route: &Route, data: Channel) -> bool {
+    route.channels.iter().any(|s| s.channel == data)
 }
 
-fn libraries(request: &PreviewRequest) -> Vec<Uuid> {
-    request
+fn libraries(route: &Route) -> Vec<Uuid> {
+    route
         .sources
         .iter()
-        .chain(&request.destinations)
+        .chain(&route.destinations)
         .copied()
         .collect()
 }
 
 impl PreviewService {
-    pub async fn preview(
-        &self,
-        user_id: Uuid,
-        request: &PreviewRequest,
-    ) -> Result<Preview, ApplicationError> {
-        self.with_locks(user_id, request, &BTreeMap::new()).await
+    pub async fn preview(&self, user_id: Uuid, route: &Route) -> Result<Plan, ApplicationError> {
+        self.with_locks(user_id, route, &BTreeMap::new()).await
     }
 
     pub(super) async fn with_locks(
         &self,
         user_id: Uuid,
-        request: &PreviewRequest,
+        route: &Route,
         locks: &Locks,
-    ) -> Result<Preview, ApplicationError> {
-        self.capture(user_id, request, None, None)
+    ) -> Result<Plan, ApplicationError> {
+        self.capture(user_id, route, None, None)
             .await?
-            .plan(request, locks, None)
+            .plan(route, locks, None)
     }
 
     pub(super) async fn capture(
         &self,
         user_id: Uuid,
-        request: &PreviewRequest,
+        route: &Route,
         previous: Option<&ContentEvidence>,
         acquisition: Option<&Acquisition>,
     ) -> Result<Inputs, ApplicationError> {
-        validate_request(request)?;
+        validate_route(route)?;
         self.capture_scope(
             user_id,
-            request,
-            &libraries(request),
+            route,
+            &libraries(route),
             acquisition,
             previous.map_or(Scope::All, Scope::Since),
         )
@@ -134,21 +130,21 @@ impl PreviewService {
     pub(super) async fn capture_scope(
         &self,
         user_id: Uuid,
-        request: &PreviewRequest,
+        route: &Route,
         libraries: &[Uuid],
         acquisition: Option<&Acquisition>,
         mut scope: Scope<'_>,
     ) -> Result<Inputs, ApplicationError> {
-        let history = selected(request, Selection::History) && !matches!(scope, Scope::Related(_));
+        let history = selected(route, Channel::History) && !matches!(scope, Scope::Related(_));
         loop {
             let mut snapshot = self
                 .catalog
                 .store
-                .capture(user_id, libraries, &request.sources, history, scope)
+                .capture(user_id, libraries, &route.sources, history, scope)
                 .await?;
             if let Some(acquired) = acquisition {
                 snapshot.items.retain(|(id, item)| {
-                    !request.destinations.contains(id) || acquired.includes(*id, item)
+                    !route.destinations.contains(id) || acquired.includes(*id, item)
                 });
             }
             let mappings = self
@@ -163,7 +159,7 @@ impl PreviewService {
                 scope = Scope::All;
                 continue;
             }
-            return Inputs::new(request, snapshot, mappings, acquisition);
+            return Inputs::new(route, snapshot, mappings, acquisition);
         }
     }
 }
@@ -171,27 +167,27 @@ impl PreviewService {
 pub(crate) async fn replay(
     tx: &mut PgConnection,
     user_id: Uuid,
-    request: &PreviewRequest,
+    route: &Route,
     references: &[String],
-) -> Result<Preview, ApplicationError> {
+) -> Result<Plan, ApplicationError> {
     let snapshot = Snapshot::read(
         tx,
         user_id,
-        &libraries(request),
-        &request.sources,
-        selected(request, Selection::History),
+        &libraries(route),
+        &route.sources,
+        selected(route, Channel::History),
         Scope::Related(references),
     )
     .await?;
     let mappings = MappingStore::resolve_in(tx, &content::roots(&snapshot.items)).await?;
-    Inputs::new(request, snapshot, mappings, None)?.plan(request, &Locks::new(), None)
+    Inputs::new(route, snapshot, mappings, None)?.plan(route, &Locks::new(), None)
 }
 
 fn capture_candidates(
     evidence: &mut ContentEvidence,
     items: &[(Uuid, Item)],
     graph: &Graph,
-    preview: &Preview,
+    preview: &Plan,
 ) {
     if preview.writes.is_empty() {
         return;
@@ -239,15 +235,15 @@ fn capture_candidates(
 
 impl Inputs {
     fn new(
-        request: &PreviewRequest,
+        route: &Route,
         mut snapshot: Snapshot,
         mappings: ContentMappings,
         acquisition: Option<&Acquisition>,
     ) -> Result<Self, ApplicationError> {
         let mapping_revision = mappings.revision.clone();
-        interpret(request, &mut snapshot.items, &snapshot.profiles)?;
-        let mut matching = Matching::new(request, &snapshot.profiles, &snapshot.precedences);
-        if request.rules.create_entries {
+        interpret(route, &mut snapshot.items, &snapshot.profiles)?;
+        let mut matching = Matching::new(route, &snapshot.profiles, &snapshot.precedences);
+        if route.rules.create_entries {
             matching.lookups = acquisition.map(|a| &a.lookups);
         }
         let (relations, findings) = content::apply(mappings, &mut snapshot.items, &matching)?;
@@ -262,14 +258,14 @@ impl Inputs {
 
     pub(super) fn required(
         &self,
-        request: &PreviewRequest,
+        route: &Route,
     ) -> Result<BTreeMap<Uuid, Vec<String>>, ApplicationError> {
         acquire::required(
-            request,
+            route,
             &self.graph,
             &self.snapshot.items,
             &self.snapshot.profiles,
-            if selected(request, Selection::History) {
+            if selected(route, Channel::History) {
                 &self.snapshot.events
             } else {
                 &[]
@@ -279,17 +275,17 @@ impl Inputs {
 
     pub(super) fn plan(
         mut self,
-        request: &PreviewRequest,
+        route: &Route,
         locks: &Locks,
         acquisition: Option<Acquisition>,
-    ) -> Result<Preview, ApplicationError> {
+    ) -> Result<Plan, ApplicationError> {
         if let Some(acquisition) = acquisition {
             self.findings.merge(acquisition.findings);
             self.snapshot
                 .profiles
                 .retain(|id, _| !acquisition.unavailable.contains(id));
         } else {
-            for (id, refs) in self.required(request)? {
+            for (id, refs) in self.required(route)? {
                 let cached = self
                     .snapshot
                     .items
@@ -322,7 +318,7 @@ impl Inputs {
                 "The last scan was incomplete. Check the saved values before approving changes.",
             );
         }
-        let mut eligible = request.clone();
+        let mut eligible = route.clone();
         for route in &mut eligible.memberships {
             if basis.iter().any(|row| {
                 row.incomplete && (row.id == route.source || row.id == route.destination)
@@ -331,8 +327,8 @@ impl Inputs {
             }
         }
         let mut preview = plan_with_graph(&eligible, &items, &self.graph, Some(&profiles), locks)?;
-        if selected(request, Selection::History) {
-            let pending = history::plan(request, &self.graph, &items, &profiles, &events);
+        if selected(route, Channel::History) {
+            let pending = history::plan(route, &self.graph, &items, &profiles, &events);
             // Marking a title watched first would give it today's date and lose the original time.
             let first_watches = pending
                 .writes
@@ -364,8 +360,8 @@ impl Inputs {
             preview.writes.extend(pending.writes);
             findings.merge(pending.findings);
         }
-        if selected(request, Selection::Progress)
-            && request
+        if selected(route, Channel::Progress)
+            && route
                 .destinations
                 .iter()
                 .any(|id| profiles.get(id).is_some_and(|p| p.first_watch_only))
@@ -389,7 +385,7 @@ impl Inputs {
                 true
             });
         }
-        let mut evidence = ContentEvidence::for_preview(basis, request, self.mapping_revision);
+        let mut evidence = ContentEvidence::for_preview(basis, route, self.mapping_revision);
         evidence.coverage = Some(crate::models::sync::PlanCoverage {
             items: items.len(),
             incremental: scope_revision.is_some(),

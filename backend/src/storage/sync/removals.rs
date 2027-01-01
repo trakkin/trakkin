@@ -36,21 +36,23 @@ SELECT
     i.document AS source,
     prior.document AS previous,
     d.document AS destination, d.valid_from AS revision
-FROM sync_policy_sources p
-JOIN catalog_items i ON i.source_id = p.source_id
+FROM sync_policy_libraries p
+JOIN catalog_items i ON i.library_id = p.library_id
 JOIN catalog_item_versions prior
     ON
-        prior.source_id = i.source_id AND prior.item_key = i.item_key
+        prior.library_id = i.library_id AND prior.item_key = i.item_key
         AND prior.valid_until = i.valid_from
 JOIN
-    sync_policy_sources target
-    ON target.policy_id = p.policy_id AND target.source_id = $3
+    sync_policy_libraries target
+    ON target.policy_id = p.policy_id AND target.library_id = $3
 JOIN
     catalog_items d
-    ON d.source_id = target.source_id AND d.item_references && i.item_references
-JOIN sync_catalogs dest ON dest.id = d.source_id
+    ON
+        d.library_id = target.library_id
+        AND d.item_references && i.item_references
+JOIN sync_catalogs dest ON dest.id = d.library_id
 WHERE
-    p.policy_id = $1 AND p.source_id = $2 AND i.valid_from > p.removal_baseline
+    p.policy_id = $1 AND p.library_id = $2 AND i.valid_from > p.removal_baseline
     AND i.removed_at IS NULL
     AND NOT i.tracked
     AND i.document #>> '{state,tracked}' = 'false'
@@ -67,19 +69,19 @@ WHERE
     AND NOT EXISTS (
         SELECT
             1 FROM catalog_items x WHERE
-            x.source_id = ANY(ARRAY[$2, $3]::uuid[])
+            x.library_id = ANY(ARRAY[$2, $3]::uuid[])
             AND x.removed_at IS NULL AND x.item_references && i.item_references
-            AND (x.source_id, x.item_key) NOT IN (
-                (i.source_id, i.item_key), (d.source_id, d.item_key)
+            AND (x.library_id, x.item_key) NOT IN (
+                (i.library_id, i.item_key), (d.library_id, d.item_key)
             )
     )
     AND NOT EXISTS (
         SELECT 1
-        FROM sync_policy_sources l
+        FROM sync_policy_libraries l
         JOIN sync_policies other ON other.id = l.policy_id
         JOIN
             sync_catalogs c
-            ON c.id = l.source_id
+            ON c.id = l.library_id
         WHERE
             other.enabled AND other.id <> p.policy_id
             AND c.catalog = dest.catalog AND l.role = 'destination'
@@ -88,14 +90,14 @@ WHERE
         SELECT 1 FROM sync_writes w JOIN sync_runs r ON r.id = w.run_id
         WHERE
             r.policy_id = p.policy_id
-            AND w.source_id = $3
+            AND w.library_id = $3
             AND w.item_key = d.item_key
             AND w.status IN ('skipped', 'applied', 'uncertain')
             AND w.document #>> '{removalSource,revision}'
             = i.valid_from::text
     )
     AND NOT EXISTS (
-        SELECT 1 FROM sources s JOIN connections c ON c.id = s.connection_id
+        SELECT 1 FROM libraries s JOIN connections c ON c.id = s.connection_id
         JOIN providers provider ON provider.provider_id = c.provider_id
         WHERE s.id IN ($2, $3) AND (
             provider.artifact_id
@@ -108,7 +110,7 @@ WHERE
                     AND h.artifact_id = provider.artifact_id
                 FROM catalog_scans scan
                 LEFT JOIN catalog_checkpoints h ON h.scan_id = scan.id
-                WHERE scan.source_id = s.id ORDER BY scan.revision DESC LIMIT 1
+                WHERE scan.library_id = s.id ORDER BY scan.revision DESC LIMIT 1
             ), FALSE)
         )
     )
@@ -117,7 +119,7 @@ WHERE
         .bind(policy)
         .bind(source)
         .bind(destination)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?)
     }
 
@@ -127,12 +129,12 @@ WHERE
         destination: Uuid,
         removal: &Removal,
     ) -> Result<(), SyncError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let lock: Option<Json<Lock>> = sqlx::query_scalar(
             r#"
 SELECT l.document FROM catalog_locks l JOIN sync_catalogs c USING (catalog)
-JOIN catalog_items d ON d.source_id = c.id AND d.item_key = l.item_key
-JOIN catalog_items i ON i.source_id = $4 AND i.item_key = $5
+JOIN catalog_items d ON d.library_id = c.id AND d.item_key = l.item_key
+JOIN catalog_items i ON i.library_id = $4 AND i.item_key = $5
 WHERE
     c.id = $1 AND l.item_key = $2 AND l.field_key = $3
     AND i.valid_from = $6

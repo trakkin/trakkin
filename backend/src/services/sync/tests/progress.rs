@@ -8,10 +8,9 @@ use crate::{
         sync::{Lock, LockMode, Operation, WriteEffects},
     },
     services::sync::{
-        FindingKind, PreviewRequest, ProgressCounting, Resolver, Rules, Selection, plan, planner,
-        policy,
+        Channel, FindingKind, ProgressCounting, Resolver, Route, Rules, plan, planner, policy,
     },
-    testing::{capabilities, capability, request, selected, tracked, value},
+    testing::{capabilities, capability, route, selected, tracked, value},
 };
 
 #[test]
@@ -21,15 +20,15 @@ fn a_counter_is_one_measurement_not_an_unreported_tail() {
         (Resolver::Latest, 2),
         (Resolver::Union, 9),
     ] {
-        let mut request = decision_request();
-        request.rules.derive_status = false;
-        request.selections = vec![selected(Selection::Progress, resolver)];
+        let mut route = decision_request();
+        route.rules.derive_status = false;
+        route.channels = vec![selected(Channel::Progress, resolver)];
         let items = [
             (A, list_entry(2, Status::Active)),
             (B, list_entry(9, Status::Active)),
             (TRACKER, list_entry(0, Status::Active)),
         ];
-        let preview = plan(&request, &items, []);
+        let preview = plan(&route, &items, []);
         let write = &preview.writes[0];
         assert_eq!(
             write.fields[0].value,
@@ -77,8 +76,8 @@ fn gaps_never_create_or_change_status_and_counting_is_explicit() {
             })
             .collect::<Vec<_>>();
         items.push((TRACKER, list_entry(8, Status::Paused)));
-        let mut request = decision_request();
-        let result = plan(&request, &items, []);
+        let mut route = decision_request();
+        let result = plan(&route, &items, []);
         assert!(result.writes.is_empty(), "{:?}", result.writes);
         assert!(
             result
@@ -97,8 +96,8 @@ fn gaps_never_create_or_change_status_and_counting_is_explicit() {
         .into_iter()
         .zip(expected)
         {
-            request.progress_counting = mode;
-            let preview = plan(&request, &items, []);
+            route.progress_counting = mode;
+            let preview = plan(&route, &items, []);
             if count == 0 {
                 assert!(preview.writes.is_empty());
             } else {
@@ -117,23 +116,23 @@ fn gaps_never_create_or_change_status_and_counting_is_explicit() {
 
 #[test]
 fn disagreement_and_equal_progress_cannot_supply_inferred_status() {
-    let mut request = decision_request();
-    request
-        .selections
-        .push(selected(Selection::Status, Resolver::Unanimous));
+    let mut route = decision_request();
+    route
+        .channels
+        .push(selected(Channel::Status, Resolver::Unanimous));
     let items = [
         (A, list_entry(3, Status::Active)),
         (B, list_entry(3, Status::Dropped)),
         (TRACKER, list_entry(2, Status::Planning)),
     ];
-    let preview = plan(&request, &items, []);
+    let preview = plan(&route, &items, []);
     assert_eq!(preview.writes.len(), 1);
     assert_eq!(preview.writes[0].fields.len(), 1);
     assert_eq!(preview.writes[0].fields[0].value, Some(Value::Count(3)));
-    request.selections = policy::selections();
+    route.channels = policy::channels();
     assert!(
         plan(
-            &request,
+            &route,
             &[
                 (A, list_entry(3, Status::Active)),
                 (TRACKER, list_entry(3, Status::Planning))
@@ -169,14 +168,14 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
         ])),
         ..Default::default()
     };
-    let request = PreviewRequest {
+    let route = Route {
         rules: Rules {
             decrease_completions: true,
             ..Rules::default()
         },
-        ..request([A], [B])
+        ..route([A], [B])
     };
-    let preview = |from, to| plan(&request, &[(A, from), (B, to)], []);
+    let preview = |from, to| plan(&route, &[(A, from), (B, to)], []);
     let advanced = preview(counter(10, true), counter(2, true));
     assert_eq!(advanced.writes.len(), 1);
     assert_eq!(advanced.writes[0].fields.len(), 1);
@@ -200,12 +199,12 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
         .fields
         .retain(|field| field.field != Field::Completed);
     let items = [(A, finished), (B, unbound)];
-    assert!(plan(&request, &items, []).writes.is_empty());
+    assert!(plan(&route, &items, []).writes.is_empty());
     let explicit = plan(
-        &PreviewRequest {
+        &Route {
             memberships: Vec::new(),
-            selections: vec![selected(Selection::Status, Resolver::Precedence)],
-            ..request
+            channels: vec![selected(Channel::Status, Resolver::Precedence)],
+            ..route
         },
         &items,
         [],
@@ -233,11 +232,11 @@ fn inconsistent_aliases_never_promote_a_weaker_observation() {
         (TRACKER, list_entry(0, Status::Planning)),
     ];
     for resolver in [Resolver::Latest, Resolver::Precedence, Resolver::Union] {
-        let mut request = decision_request();
-        request.selections = vec![selected(Selection::Progress, resolver)];
+        let mut route = decision_request();
+        route.channels = vec![selected(Channel::Progress, resolver)];
         for _ in 0..2 {
             items.swap(0, 1);
-            let preview = plan(&request, &items, []);
+            let preview = plan(&route, &items, []);
             assert!(
                 preview.writes.is_empty(),
                 "{resolver:?}: {:?}",
@@ -259,8 +258,8 @@ fn no_status_depends_on_a_locked_progress_advance() {
         (A, list_entry(5, Status::Active)),
         (TRACKER, list_entry(0, Status::Planning)),
     ];
-    let mut request = decision_request();
-    request.selections = vec![selected(Selection::Progress, Resolver::Union)];
+    let mut route = decision_request();
+    route.channels = vec![selected(Channel::Progress, Resolver::Union)];
     let graph = planner::build_graph(&items, []);
     let lock = Lock {
         item_key: "media".into(),
@@ -270,7 +269,7 @@ fn no_status_depends_on_a_locked_progress_advance() {
     };
     let locks =
         std::collections::BTreeMap::from([((TRACKER, lock.item_key.clone()), vec![lock.clone()])]);
-    let preview = planner::plan_with_graph(&request, &items, &graph, None, &locks).unwrap();
+    let preview = planner::plan_with_graph(&route, &items, &graph, None, &locks).unwrap();
     assert!(preview.writes.is_empty());
     assert!(
         preview
@@ -278,7 +277,7 @@ fn no_status_depends_on_a_locked_progress_advance() {
             .groups()
             .any(|(group, _)| group.kind == FindingKind::Locked)
     );
-    let effects = WriteEffects::new(None, [Selection::History, Selection::Progress], false);
+    let effects = WriteEffects::new(None, [Channel::History, Channel::Progress], false);
     assert!(effects.blocked_by_lock(std::slice::from_ref(&lock), &[], true));
     assert!(effects.blocked_by_lock(std::slice::from_ref(&lock), &[], false));
     assert!(!effects.blocked_by_lock(
@@ -331,13 +330,13 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
             .fields
             .push(value(Field::Completed, None));
         let preview = plan(
-            &PreviewRequest {
+            &Route {
                 rules: Rules {
                     derive_status: false,
                     ..Default::default()
                 },
-                selections: vec![selected(Selection::Progress, resolver)],
-                ..request([A, B], [TRACKER])
+                channels: vec![selected(Channel::Progress, resolver)],
+                ..route([A, B], [TRACKER])
             },
             &items,
             [],
@@ -393,7 +392,7 @@ fn a_status_brings_the_known_watch_dates_for_services_that_would_enter_today() {
         entry
     };
     let field = |field| capability(field, true);
-    let profile = |affects: &[Selection]| Profile {
+    let profile = |affects: &[Channel]| Profile {
         capability_profiles: vec![CapabilityProfile {
             creatable: true,
             ..capabilities(
@@ -410,7 +409,7 @@ fn a_status_brings_the_known_watch_dates_for_services_that_would_enter_today() {
         }],
         maximum_writes: 1,
         write_effects: [(
-            Selection::Status,
+            Channel::Status,
             WriteEffect {
                 affects: affects.iter().copied().collect(),
                 description: String::new(),
@@ -419,7 +418,7 @@ fn a_status_brings_the_known_watch_dates_for_services_that_would_enter_today() {
         .into(),
         ..Profile::default()
     };
-    let dates = |watched: &[(i64, bool)], entry: Item, affects: &[Selection]| {
+    let dates = |watched: &[(i64, bool)], entry: Item, affects: &[Channel]| {
         let mut items = watched
             .iter()
             .map(|&(position, dated)| (A, episode(position, dated)))
@@ -450,7 +449,7 @@ fn a_status_brings_the_known_watch_dates_for_services_that_would_enter_today() {
     let started = || ("started", "2022-03-01".to_owned());
     let finished = || ("finished", "2022-03-03".to_owned());
     let whole = [(1, true), (2, true), (3, true)];
-    let sets_dates = [Selection::Dates];
+    let sets_dates = [Channel::Dates];
     assert_eq!(
         dates(&whole, entry(None), &sets_dates),
         [started(), finished()]

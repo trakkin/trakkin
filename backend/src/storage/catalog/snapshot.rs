@@ -30,19 +30,19 @@ pub(crate) struct Snapshot {
 impl CatalogStore {
     pub(crate) async fn observe_profile(
         &self,
-        target: &super::SourceTarget,
+        target: &super::LibraryTarget,
         profile: &crate::models::catalog::Profile,
     ) -> Result<(), CatalogError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         super::check_target(&mut tx, target).await?;
         sqlx::query(
             r#"
-UPDATE catalog_source_updates
+UPDATE catalog_library_updates
 SET
     profile = $2,
     profile_fingerprint = $3,
     revision = revision + (profile_fingerprint IS DISTINCT FROM $3)::integer
-WHERE source_id = $1 AND profile IS DISTINCT FROM $2
+WHERE library_id = $1 AND profile IS DISTINCT FROM $2
 "#,
         )
         .bind(target.id)
@@ -57,18 +57,18 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
     pub(crate) async fn basis(
         &self,
         user_id: Uuid,
-        sources: &[Uuid],
+        libraries: &[Uuid],
         inputs: &[Uuid],
     ) -> Result<Vec<LibraryRevision>, CatalogError> {
         let basis = revisions(
-            &mut *self.0.acquire().await?,
+            &mut *self.pool.acquire().await?,
             user_id,
-            sources,
+            libraries,
             inputs,
             false,
         )
         .await?;
-        if basis.len() != sources.len() {
+        if basis.len() != libraries.len() {
             return Err(CatalogError::Unavailable);
         }
         Ok(basis)
@@ -77,16 +77,16 @@ WHERE source_id = $1 AND profile IS DISTINCT FROM $2
     pub(crate) async fn capture(
         &self,
         user_id: Uuid,
-        sources: &[Uuid],
+        libraries: &[Uuid],
         inputs: &[Uuid],
         history: bool,
         scope: Scope<'_>,
     ) -> Result<Snapshot, CatalogError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             .execute(&mut *tx)
             .await?;
-        let snapshot = Snapshot::read(&mut tx, user_id, sources, inputs, history, scope).await?;
+        let snapshot = Snapshot::read(&mut tx, user_id, libraries, inputs, history, scope).await?;
         tx.commit().await?;
         Ok(snapshot)
     }
@@ -96,22 +96,22 @@ impl Snapshot {
     pub(crate) async fn read(
         tx: &mut PgConnection,
         user_id: Uuid,
-        sources: &[Uuid],
+        libraries: &[Uuid],
         inputs: &[Uuid],
         history: bool,
         selection: Scope<'_>,
     ) -> Result<Self, CatalogError> {
-        let basis = revisions(tx, user_id, sources, inputs, false).await?;
-        if basis.len() != sources.len() {
+        let basis = revisions(tx, user_id, libraries, inputs, false).await?;
+        if basis.len() != libraries.len() {
             return Err(CatalogError::Unavailable);
         }
         let profiles: BTreeMap<_, _> = sqlx::query_as::<_, (Uuid, Json<Profile>)>(
             r#"
-SELECT source_id, profile FROM catalog_source_updates
-WHERE source_id = any($1) AND profile IS NOT NULL
+SELECT library_id, profile FROM catalog_library_updates
+WHERE library_id = any($1) AND profile IS NOT NULL
 "#,
         )
-        .bind(sources)
+        .bind(libraries)
         .fetch_all(&mut *tx)
         .await?
         .into_iter()
@@ -120,11 +120,11 @@ WHERE source_id = any($1) AND profile IS NOT NULL
         let precedences = sqlx::query_as::<_, (Uuid, Vec<String>, Vec<String>)>(
             r#"
 SELECT id, preferred_identifiers, ignored_identifiers
-FROM sources
+FROM libraries
 WHERE id = any($1)
 "#,
         )
-        .bind(sources)
+        .bind(libraries)
         .fetch_all(&mut *tx)
         .await?
         .into_iter()
@@ -136,13 +136,13 @@ WHERE id = any($1)
         let (scope_revision, scope) = if history {
             None
         } else {
-            selection.resolve(tx, sources, &basis).await?
+            selection.resolve(tx, libraries, &basis).await?
         }
         .unzip();
-        let mut items = items(tx, sources, scope.as_deref()).await?;
+        let mut items = items(tx, libraries, scope.as_deref()).await?;
         restore_origins(tx, inputs, &mut items, scope.is_some()).await?;
         let events = if history {
-            history_snapshot(tx, sources, Some(inputs)).await?
+            history_snapshot(tx, libraries, Some(inputs)).await?
         } else if profiles
             .iter()
             .any(|(id, p)| !inputs.contains(id) && p.first_watch_only)
@@ -165,7 +165,7 @@ WHERE id = any($1)
 pub(crate) async fn revisions(
     tx: &mut PgConnection,
     user_id: Uuid,
-    sources: &[Uuid],
+    libraries: &[Uuid],
     inputs: &[Uuid],
     lock: bool,
 ) -> Result<Vec<LibraryRevision>, sqlx::Error> {
@@ -173,18 +173,18 @@ pub(crate) async fn revisions(
         sqlx::query(
             r#"
 SELECT s.id
-FROM sources s
+FROM libraries s
 JOIN accounts a ON a.id = s.account_id
 JOIN connections c ON c.id = s.connection_id
 JOIN providers p ON p.provider_id = c.provider_id
-JOIN catalog_source_updates u ON u.source_id = s.id
+JOIN catalog_library_updates u ON u.library_id = s.id
 WHERE s.id = ANY($1)
 ORDER BY s.id
 FOR SHARE OF s, a, c, u
 FOR KEY SHARE OF p
 "#,
         )
-        .bind(sources)
+        .bind(libraries)
         .fetch_all(&mut *tx)
         .await?;
     }
@@ -205,16 +205,16 @@ SELECT
     exists(
         SELECT 1 FROM (
             SELECT status FROM catalog_scans
-            WHERE source_id = s.id AND s.id = any($3) AND status <> 'queued'
+            WHERE library_id = s.id AND s.id = any($3) AND status <> 'queued'
             ORDER BY revision DESC LIMIT 1
         ) scan WHERE status IN ('running', 'partial', 'failed')
     ) AS incomplete,
     u.revision AS observations
-FROM sources s
+FROM libraries s
 JOIN accounts a ON a.id = s.account_id
 JOIN connections c ON c.id = s.connection_id
 JOIN providers p ON p.provider_id = c.provider_id
-JOIN catalog_source_updates u ON u.source_id = s.id
+JOIN catalog_library_updates u ON u.library_id = s.id
 WHERE
     c.user_id = $1 AND s.id = any($2)
     AND s.included AND s.availability = 'available'
@@ -224,7 +224,7 @@ ORDER BY s.id
 "#,
     )
     .bind(user_id)
-    .bind(sources)
+    .bind(libraries)
     .bind(inputs)
     .fetch_all(tx)
     .await
@@ -234,7 +234,7 @@ impl Scope<'_> {
     async fn resolve(
         self,
         tx: &mut PgConnection,
-        sources: &[Uuid],
+        libraries: &[Uuid],
         basis: &[LibraryRevision],
     ) -> Result<Option<(String, Vec<String>)>, CatalogError> {
         if matches!(self, Self::All) {
@@ -244,9 +244,9 @@ impl Scope<'_> {
             .fetch_one(&mut *tx)
             .await?;
         let roots = match self {
-            Self::Related(seeds) => related_roots(tx, sources, seeds).await?,
+            Self::Related(seeds) => related_roots(tx, libraries, seeds).await?,
             Self::Since(previous) if previous.mapping_revision == revision => {
-                changes_since(tx, sources, previous, basis).await?
+                changes_since(tx, libraries, previous, basis).await?
             }
             _ => None,
         };
@@ -256,7 +256,7 @@ impl Scope<'_> {
 
 async fn changes_since(
     tx: &mut PgConnection,
-    sources: &[Uuid],
+    libraries: &[Uuid],
     previous: &ContentEvidence,
     basis: &[LibraryRevision],
 ) -> Result<Option<Vec<String>>, CatalogError> {
@@ -278,8 +278,8 @@ async fn changes_since(
     let changes: Vec<Vec<String>> = sqlx::query_scalar(
         r#"
 SELECT item.address_roots
-FROM unnest($1::uuid[], $2::bigint[]) AS prior (source_id, revision)
-JOIN catalog_items item ON item.source_id = prior.source_id
+FROM unnest($1::uuid[], $2::bigint[]) AS prior (library_id, revision)
+JOIN catalog_items item ON item.library_id = prior.library_id
 WHERE item.removed_at IS NULL AND item.changed_revision > prior.revision
 LIMIT $3
 "#,
@@ -295,12 +295,12 @@ LIMIT $3
     let mut seeds = changes.into_iter().flatten().collect::<Vec<_>>();
     seeds.sort_unstable();
     seeds.dedup();
-    related_roots(tx, sources, &seeds).await
+    related_roots(tx, libraries, &seeds).await
 }
 
 async fn related_roots(
     tx: &mut PgConnection,
-    sources: &[Uuid],
+    libraries: &[Uuid],
     seeds: &[String],
 ) -> Result<Option<Vec<String>>, CatalogError> {
     if seeds.is_empty() || seeds.len() > MAX_SCOPE {
@@ -317,7 +317,7 @@ WITH RECURSIVE connected (reference) AS (
         SELECT unnest(i.address_roots) AS reference
         FROM catalog_items i
         WHERE
-            i.source_id = any($2) AND i.removed_at IS NULL
+            i.library_id = any($2) AND i.removed_at IS NULL
             AND i.address_roots @> ARRAY[root.reference]
         UNION ALL
         SELECT unnest(c.roots) AS reference
@@ -330,7 +330,7 @@ SELECT reference FROM connected LIMIT $3
 "#,
     )
     .bind(seeds)
-    .bind(sources)
+    .bind(libraries)
     .bind((MAX_SCOPE + 1) as i64)
     .fetch_all(tx)
     .await?;
@@ -339,21 +339,21 @@ SELECT reference FROM connected LIMIT $3
 
 pub(super) async fn items(
     tx: &mut PgConnection,
-    sources: &[Uuid],
+    libraries: &[Uuid],
     scope: Option<&[String]>,
 ) -> Result<Vec<(Uuid, Item)>, CatalogError> {
     let mut query = QueryBuilder::new(
-        "SELECT source_id, document FROM catalog_items WHERE removed_at IS NULL AND source_id = any(",
+        "SELECT library_id, document FROM catalog_items WHERE removed_at IS NULL AND library_id = any(",
     );
-    query.push_bind(sources).push(")");
+    query.push_bind(libraries).push(")");
     if let Some(roots) = scope {
         query.push(" AND address_roots && ").push_bind(roots);
     }
-    query.push(r#" ORDER BY source_id, item_key COLLATE "C""#);
+    query.push(r#" ORDER BY library_id, item_key COLLATE "C""#);
     let rows: Vec<(Uuid, Json<Item>)> = query.build_query_as().fetch_all(tx).await?;
     Ok(rows
         .into_iter()
-        .map(|(source, Json(item))| (source, item))
+        .map(|(library_id, Json(item))| (library_id, item))
         .collect())
 }
 
@@ -365,9 +365,11 @@ async fn restore_origins(
 ) -> Result<(), CatalogError> {
     use crate::models::{catalog::Field, sync::ProposedWrite};
     let mut query = QueryBuilder::new(
-        "SELECT o.source_id, o.item_key, o.field_key, w.document
-         FROM catalog_field_origins o JOIN sync_writes w ON w.id = o.write_id
-         WHERE w.outcome = 'changed' AND o.source_id = any(",
+        r#"
+SELECT o.library_id, o.item_key, o.field_key, w.document
+FROM catalog_field_origins o JOIN sync_writes w ON w.id = o.write_id
+WHERE w.outcome = 'changed' AND o.library_id = any(
+"#,
     );
     query.push_bind(inputs).push(")");
     if scoped {
@@ -377,7 +379,7 @@ async fn restore_origins(
             .map(|(id, item)| (*id, item.key.as_str()))
             .unzip();
         query
-            .push(" AND (o.source_id, o.item_key) IN (SELECT * FROM unnest(")
+            .push(" AND (o.library_id, o.item_key) IN (SELECT * FROM unnest(")
             .push_bind(ids)
             .push("::uuid[], ")
             .push_bind(keys)
@@ -385,8 +387,9 @@ async fn restore_origins(
     }
     let proofs: Vec<(Uuid, String, Json<Field>, Json<ProposedWrite>)> =
         query.build_query_as().fetch_all(tx).await?;
-    for (source, key, Json(field), Json(write)) in proofs {
-        let Ok(index) = items.binary_search_by(|(id, item)| (id, &item.key).cmp(&(&source, &key)))
+    for (library_id, key, Json(field), Json(write)) in proofs {
+        let Ok(index) =
+            items.binary_search_by(|(id, item)| (id, &item.key).cmp(&(&library_id, &key)))
         else {
             continue;
         };
@@ -418,42 +421,42 @@ async fn restore_origins(
 
 async fn history_snapshot(
     tx: &mut PgConnection,
-    sources: &[Uuid],
+    libraries: &[Uuid],
     inputs: Option<&[Uuid]>,
 ) -> Result<Vec<(Uuid, CatalogEvent)>, CatalogError> {
     let rows: Vec<(Uuid, Uuid, Json<Event>)> = if let Some(inputs) = inputs {
         sqlx::query_as(
             r#"
-SELECT source_id, id, document
+SELECT library_id, id, document
 FROM catalog_events
 WHERE
-    source_id = any($1) AND kind = 'completed' AND NOT deleted
-    AND (source_id = any($2) OR id IN (SELECT id FROM unattributed_events))
-ORDER BY occurred_at, source_id, event_key
+    library_id = any($1) AND kind = 'completed' AND NOT deleted
+    AND (library_id = any($2) OR id IN (SELECT id FROM unattributed_events))
+ORDER BY occurred_at, library_id, event_key
 "#,
         )
-        .bind(sources)
+        .bind(libraries)
         .bind(inputs)
         .fetch_all(tx)
         .await?
     } else {
         sqlx::query_as(
             r#"
-SELECT DISTINCT ON (source_id, item_key) source_id, id, document
+SELECT DISTINCT ON (library_id, item_key) library_id, id, document
 FROM catalog_events
 WHERE
-    source_id = ANY($1) AND item_key IS NOT NULL AND kind = 'completed'
+    library_id = ANY($1) AND item_key IS NOT NULL AND kind = 'completed'
     AND NOT deleted AND document #>> '{time,kind}' = 'instant'
-ORDER BY source_id, item_key, occurred_at, event_key
+ORDER BY library_id, item_key, occurred_at, event_key
 "#,
         )
-        .bind(sources)
+        .bind(libraries)
         .fetch_all(tx)
         .await?
     };
     Ok(rows
         .into_iter()
-        .map(|(source, id, Json(event))| (source, CatalogEvent { id, event }))
+        .map(|(library_id, id, Json(event))| (library_id, CatalogEvent { id, event }))
         .collect())
 }
 
@@ -461,7 +464,8 @@ ORDER BY source_id, item_key, occurred_at, event_key
 mod tests {
     use super::*;
     use crate::{
-        models::mappings::SaveMapping, storage::mappings::MappingStore, testing::TestDatabase,
+        models::mappings::SaveMappingRequest, storage::mappings::MappingStore,
+        testing::TestDatabase,
     };
 
     #[tokio::test]
@@ -472,7 +476,7 @@ mod tests {
             .await
             .unwrap();
         mappings
-            .save(SaveMapping {
+            .save(SaveMappingRequest {
                 expected_fingerprint: mappings.state().await.unwrap().fingerprint,
                 record: "a://1 <=> b://2\n\n# Different works\nc://3 !<=> d://4".into(),
                 replaces: None,
@@ -483,36 +487,36 @@ mod tests {
         sqlx::query(
             r#"
 CREATE TEMP TABLE catalog_items (
-    source_id UUID, address_roots TEXT[], removed_at TIMESTAMPTZ
+    library_id UUID, address_roots TEXT[], removed_at TIMESTAMPTZ
 ) ON COMMIT DROP
 "#,
         )
         .execute(&mut *tx)
         .await
         .unwrap();
-        let source = Uuid::new_v4();
+        let library_id = Uuid::new_v4();
         sqlx::query(
             r#"
-INSERT INTO catalog_items (source_id, address_roots, removed_at) VALUES
+INSERT INTO catalog_items (library_id, address_roots, removed_at) VALUES
 ($1, ARRAY['b://2', 'c://3'], NULL),
 ($1, ARRAY['c://3', 'gone://5'], current_timestamp),
 ($2, ARRAY['a://1', 'foreign://6'], NULL),
 ($1, ARRAY['unrelated://7'], NULL)
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(Uuid::new_v4())
         .execute(&mut *tx)
         .await
         .unwrap();
-        let mut roots = related_roots(&mut tx, &[source], &["a://1".into()])
+        let mut roots = related_roots(&mut tx, &[library_id], &["a://1".into()])
             .await
             .unwrap()
             .unwrap();
         roots.sort();
         assert_eq!(roots, ["a://1", "b://2", "c://3", "d://4"]);
         assert!(
-            related_roots(&mut tx, &[source], &[])
+            related_roots(&mut tx, &[library_id], &[])
                 .await
                 .unwrap()
                 .is_none()

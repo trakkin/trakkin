@@ -7,13 +7,14 @@ use axum::{
 };
 use serde::Serialize;
 use trakkin_provider_sdk::library::MAX_CALLBACK_BODY_BYTES;
+use trakkin_web::ApiPath;
 use uuid::Uuid;
 
 use crate::{
     adapters::provider::library::Callback,
     error::ApplicationError,
     http::{
-        error::{ApiPath, ErrorResponse, HttpError},
+        error::{HttpError, ProviderProblem},
         state::HttpState,
     },
     models::auth::User,
@@ -24,7 +25,7 @@ static CALLBACKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16)
 #[derive(Serialize, utoipa::ToSchema)]
 #[schema(description = "The private webhook address for a connection.")]
 pub(super) struct CallbackEndpoint {
-    #[doc = "This path includes the deployment prefix. Do not include it in public logs."]
+    /// This path includes the deployment prefix. Do not include it in public logs.
     path: String,
 }
 
@@ -34,23 +35,23 @@ pub(super) fn router() -> Router<HttpState> {
 
 pub(super) fn administration() -> Router<HttpState> {
     Router::new().route(
-        "/api/v1/connections/{id}/callback-endpoint",
+        "/api/v1/connections/{connection_id}/callback-endpoint",
         get(get_callback_endpoint),
     )
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/connections/{id}/callback-endpoint",
+    get, path = "/api/v1/connections/{connection_id}/callback-endpoint",
     tag = "connections",
     summary = "Get the callback path for a connection",
     description = "Resolve the returned path against the public origin of this Trakkin instance when \
         configuring a provider webhook. Treat the URL as a secret.",
     params(
-        ("id" = Uuid, Path, description = "Connection ID in your workspace.")
+        ("connection_id" = Uuid, Path, description = "Connection ID in your workspace.")
     ),
     responses(
         (status = 200, description = "A relative path for incoming provider callbacks.", body = CallbackEndpoint),
-        (status = 400, description = "The connection is unavailable.", body = ErrorResponse)
+        (status = 400, description = "The connection is unavailable.", body = ProviderProblem)
     )
 )]
 pub(super) async fn get_callback_endpoint(

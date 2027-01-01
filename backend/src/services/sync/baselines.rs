@@ -27,12 +27,12 @@ impl SyncService {
             .map(|row| (row.id, row.clone()))
             .collect::<BTreeMap<_, _>>();
         for policy in policies.iter().filter(|p| p.draft.enabled) {
-            let request = &policy.draft.request;
-            for &source in &request.destinations {
+            let route = &policy.draft.route;
+            for &source in &route.destinations {
                 let Some(roots) = destinations.get(&source) else {
                     continue;
                 };
-                let libraries = request
+                let libraries = route
                     .sources
                     .iter()
                     .copied()
@@ -40,7 +40,7 @@ impl SyncService {
                     .collect::<Vec<_>>();
                 let captured = self
                     .preview
-                    .capture_scope(user, request, &libraries, None, Scope::Related(roots))
+                    .capture_scope(user, route, &libraries, None, Scope::Related(roots))
                     .await?;
                 if !evidence.mapping_revision.is_empty()
                     && evidence.mapping_revision != captured.mapping_revision
@@ -51,7 +51,7 @@ impl SyncService {
                 evidence
                     .baseline_policies
                     .insert(policy.id, policy.revision);
-                inputs.extend(request.sources.iter().copied());
+                inputs.extend(route.sources.iter().copied());
                 for row in captured.snapshot.basis {
                     if row.incomplete
                         || basis
@@ -64,7 +64,7 @@ impl SyncService {
                     }
                 }
                 let values = planner::resolved_values(
-                    request,
+                    route,
                     &captured.snapshot.items,
                     &captured.graph,
                     source,

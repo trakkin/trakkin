@@ -23,7 +23,7 @@ impl SyncStore {
         user: Uuid,
         request: RecoveryRequest,
     ) -> Result<RunDetail, SyncError> {
-        let catalog = CatalogStore::new(self.0.clone());
+        let catalog = CatalogStore::new(self.pool.clone());
         let name = match &request.target {
             RecoveryTarget::Run { id } => {
                 let available: bool = sqlx::query_scalar(
@@ -37,7 +37,7 @@ SELECT EXISTS(
                 )
                 .bind(id)
                 .bind(user)
-                .fetch_one(&self.0)
+                .fetch_one(&self.pool)
                 .await?;
                 if !available {
                     return Err(SyncError::Invalid(
@@ -47,7 +47,7 @@ SELECT EXISTS(
                 "Undo changes"
             }
             RecoveryTarget::Item {
-                source,
+                library_id,
                 key,
                 revision,
                 fields,
@@ -62,22 +62,27 @@ SELECT EXISTS(
                         "Choose a saved item version and fields".into(),
                     ));
                 }
-                catalog.owns(user, *source).await?;
+                catalog.require_ownership(user, *library_id).await?;
                 "Restore item"
             }
-            RecoveryTarget::Library { source, checkpoint } => {
+            RecoveryTarget::Library {
+                library_id,
+                checkpoint,
+            } => {
                 catalog
-                    .checkpoint_revision(user, *source, *checkpoint)
+                    .checkpoint_revision(user, *library_id, *checkpoint)
                     .await?;
                 "Restore library"
             }
         };
         let id = crate::random_uuid()?;
         sqlx::query(
-            "INSERT INTO sync_runs (
-            id, user_id, name, status, trigger, plan_mode, recovery, rules
-        )
-        VALUES ($1, $2, $3, 'queued', 'recovery', 'review', $4, $5)",
+            r#"
+INSERT INTO sync_runs (
+    id, user_id, name, status, trigger, plan_mode, recovery, rules
+)
+VALUES ($1, $2, $3, 'queued', 'recovery', 'review', $4, $5)
+"#,
         )
         .bind(id)
         .bind(user)
@@ -87,7 +92,7 @@ SELECT EXISTS(
             create_entries: true,
             ..Rules::default()
         }))
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         self.run(user, id).await
     }
@@ -102,7 +107,7 @@ SELECT EXISTS(
             r#"
 SELECT w.id, w.document, w.before_revision, w.after_revision, w.outcome
 FROM sync_writes w JOIN sync_runs r ON r.id = w.run_id
-JOIN sources s ON s.id = w.source_id
+JOIN libraries s ON s.id = w.library_id
 JOIN connections c ON c.id = s.connection_id
 WHERE
     r.id = $1 AND r.user_id = $2 AND c.user_id = $2
@@ -114,7 +119,7 @@ ORDER BY w.id LIMIT 256
         .bind(run)
         .bind(user)
         .bind(after)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?)
     }
 }
@@ -127,7 +132,7 @@ pub(super) async fn guard_approval(
     let catalogs: Vec<String> = sqlx::query_scalar(
         r#"
 SELECT DISTINCT s.catalog FROM sync_writes w
-JOIN sync_catalogs s ON s.id = w.source_id
+JOIN sync_catalogs s ON s.id = w.library_id
 WHERE
     w.run_id = $1 AND w.status = 'review'
     AND ($2::uuid[] IS NULL OR w.id = ANY($2))
@@ -147,8 +152,8 @@ SELECT EXISTS(
     WHERE
         w.run_id <> $2 AND w.status IN ('dispatching', 'reading_back')
         AND (w.dispatch_catalog = ANY($1) OR EXISTS (
-            SELECT 1 FROM sync_policy_sources p
-            JOIN sync_catalogs s ON s.id = p.source_id
+            SELECT 1 FROM sync_policy_libraries p
+            JOIN sync_catalogs s ON s.id = p.library_id
             WHERE p.policy_id = r.policy_id AND s.catalog = ANY($1)
         ))
     UNION ALL
@@ -156,8 +161,8 @@ SELECT EXISTS(
     FROM sync_deliveries d
     WHERE expires_at > CURRENT_TIMESTAMP AND (d.catalog = ANY($1) OR EXISTS (
         SELECT 1 FROM sync_writes w JOIN sync_runs r ON r.id = w.run_id
-        JOIN sync_policy_sources p ON p.policy_id = r.policy_id
-        JOIN sync_catalogs s ON s.id = p.source_id
+        JOIN sync_policy_libraries p ON p.policy_id = r.policy_id
+        JOIN sync_catalogs s ON s.id = p.library_id
         WHERE w.delivery_lease = d.lease AND s.catalog = ANY($1)
     ))
 )
@@ -183,8 +188,8 @@ WITH affected AS (
         enabled AND p.user_id = (SELECT user_id FROM sync_runs WHERE id = $2)
         AND EXISTS (
             SELECT 1
-            FROM sync_policy_sources l
-            JOIN sync_catalogs s ON s.id = l.source_id
+            FROM sync_policy_libraries l
+            JOIN sync_catalogs s ON s.id = l.library_id
             WHERE p.id = l.policy_id AND s.catalog = any($1)
         )
     RETURNING p.id

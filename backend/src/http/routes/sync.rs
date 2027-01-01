@@ -5,21 +5,20 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
+use trakkin_web::{ApiPath, ApiQuery, JsonBody};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     http::{
-        dto::sync::{
-            AttemptAction, Policy, PolicyDraft, Preview, PreviewRequest, RunDetail, WritePage,
-        },
-        error::{ApiPath, ApiQuery, ErrorResponse, HttpError, JsonBody},
+        dto::sync::{Plan, Policy, RunDetail, WritePage},
+        error::{HttpError, ProviderProblem},
         state::HttpState,
     },
     models::{
         auth::User,
-        sync::{RecoveryRequest, ReviewDecision},
+        sync::{AttemptAction, PolicyDraft, RecoveryRequest, ReviewDecision, Route},
     },
     storage::sync::{FindingItemPage, FindingPage, RunPage, RunStatus},
 };
@@ -29,7 +28,7 @@ use crate::{
 #[schema(
     description = "A replacement draft and the revision it was based on. A stale revision returns HTTP 409."
 )]
-pub(super) struct UpdatePolicy {
+pub(super) struct UpdatePolicyRequest {
     #[schema(minimum = 1)]
     revision: i64,
     policy: PolicyDraft,
@@ -40,8 +39,8 @@ pub(super) struct UpdatePolicy {
     description = "Controls whether the saved run can proceed to delivery without review.",
     examples(json!({"preview": true}))
 )]
-pub(super) struct Start {
-    #[doc = "Set to true to stop after planning. False follows the policy's review rules."]
+pub(super) struct StartRunRequest {
+    /// Set to true to stop after planning. False follows the policy's review rules.
     preview: bool,
 }
 
@@ -56,10 +55,10 @@ pub(super) struct Start {
         })
     )
 )]
-pub(super) struct ResolveAttempt {
-    #[doc = "The ID of the uncertain write."]
+pub(super) struct ResolveWriteRequest {
+    /// The ID of the uncertain write.
     write: Uuid,
-    #[doc = "The `attempts` count on the write you reviewed."]
+    /// The `attempts` count on the write you reviewed.
     #[schema(minimum = 1)]
     attempt: i32,
     action: AttemptAction,
@@ -82,11 +81,11 @@ pub(super) struct ResolveAttempt {
         })
     )
 )]
-pub(super) struct Review {
-    #[doc = "Select between 1 and 1,000 pending write IDs. Omit to approve all pending changes only when none are entry removals."]
+pub(super) struct ReviewRunRequest {
+    /// Select between 1 and 1,000 pending write IDs. Omit to approve all pending changes only when none are entry removals.
     #[schema(min_items = 1, max_items = 1000)]
     writes: Option<Vec<Uuid>>,
-    #[doc = "The reviewToken of the run containing the proposals you reviewed."]
+    /// The reviewToken of the run containing the proposals you reviewed.
     review_token: Uuid,
     decision: ReviewDecision,
 }
@@ -95,11 +94,11 @@ pub(super) struct Review {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub(super) struct RunsQuery {
-    #[doc = "Limit results to runs of this policy."]
+    /// Limit results to runs of this policy.
     policy_id: Option<Uuid>,
-    #[doc = "Only return runs currently in this state."]
+    /// Only return runs currently in this state.
     status: Option<RunStatus>,
-    #[doc = "Use `nextCursor` from the previous page to read older runs."]
+    /// Use `nextCursor` from the previous page to read older runs.
     cursor: Option<Uuid>,
 }
 
@@ -108,7 +107,7 @@ pub(super) struct RunsQuery {
 pub(super) struct PageQuery {
     destination: Option<Uuid>,
     parent: Option<String>,
-    #[doc = "Write ID from `nextWriteCursor` on the run or `nextCursor` on the previous page."]
+    /// Write ID from `nextWriteCursor` on the run or `nextCursor` on the previous page.
     cursor: Option<Uuid>,
 }
 
@@ -116,63 +115,69 @@ pub(super) struct PageQuery {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub(super) struct FindingsQuery {
-    #[doc = "Show findings from this run instead of the latest results across policies."]
+    /// Show findings from this run instead of the latest results across policies.
     run_id: Option<Uuid>,
-    #[doc = "Group ID from the previous page's `nextCursor`."]
+    /// Group ID from the previous page's `nextCursor`.
     cursor: Option<Uuid>,
 }
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(super) struct ItemPageQuery {
-    #[doc = "Continue after the position returned as `nextCursor`."]
+    /// Continue after the position returned as `nextCursor`.
     cursor: Option<i32>,
 }
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
-        .route("/api/v1/sync/preview", post(preview))
-        .route("/api/v1/sync/policies", get(policies).post(create_policy))
+        .route("/api/v1/sync/preview", post(preview_sync))
         .route(
-            "/api/v1/sync/policies/{id}",
-            axum::routing::put(update_policy).delete(remove_policy),
+            "/api/v1/sync/policies",
+            get(list_policies).post(create_policy),
         )
-        .route("/api/v1/sync/policies/{id}/runs", post(start))
-        .route("/api/v1/sync/runs", get(runs))
-        .route("/api/v1/sync/runs/{id}", get(run))
-        .route("/api/v1/sync/runs/{id}/writes", get(run_writes))
-        .route("/api/v1/sync/findings", get(findings))
-        .route("/api/v1/sync/findings/{id}/items", get(finding_items))
-        .route("/api/v1/sync/recoveries", post(recover))
-        .route("/api/v1/sync/runs/{id}/review", post(review))
-        .route("/api/v1/sync/runs/{id}/resolve", post(resolve_attempt))
-        .route("/api/v1/sync/runs/{id}/cancel", post(cancel))
+        .route(
+            "/api/v1/sync/policies/{policy_id}",
+            axum::routing::put(update_policy).delete(delete_policy),
+        )
+        .route("/api/v1/sync/policies/{policy_id}/runs", post(start_run))
+        .route("/api/v1/sync/runs", get(list_runs))
+        .route("/api/v1/sync/runs/{run_id}", get(get_run))
+        .route("/api/v1/sync/runs/{run_id}/writes", get(list_run_writes))
+        .route("/api/v1/sync/findings", get(list_findings))
+        .route(
+            "/api/v1/sync/findings/{finding_id}/items",
+            get(list_finding_items),
+        )
+        .route("/api/v1/sync/recoveries", post(start_recovery))
+        .route("/api/v1/sync/runs/{run_id}/review", post(review_run))
+        .route("/api/v1/sync/runs/{run_id}/resolve", post(resolve_write))
+        .route("/api/v1/sync/runs/{run_id}/cancel", post(cancel_run))
 }
 
 #[utoipa::path(
     post, path = "/api/v1/sync/preview",
     tag = "synchronization",
-    summary = "Preview synchronization without starting a run",
+    summary = "Plan synchronization without starting a run",
     description = "Uses the saved catalog, mappings and locks. It does not contact providers or save a \
         run for later approval. To review a saved plan, start a policy run with `preview` set to \
         `true`.",
-    request_body = PreviewRequest,
+    request_body = Route,
     responses(
-        (status = 200, description = "Proposed writes and a summary of findings.", body = Preview),
-        (status = 400, description = "The route or field selections are invalid.", body = ErrorResponse),
-        (status = 404, description = "A required library is unavailable.", body = ErrorResponse)
+        (status = 200, description = "Proposed writes and a summary of findings.", body = Plan),
+        (status = 400, description = "The route or field channels are invalid.", body = ProviderProblem),
+        (status = 404, description = "A required library is unavailable.", body = ProviderProblem)
     )
 )]
-pub(super) async fn preview(
+pub(super) async fn preview_sync(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
-    JsonBody(request): JsonBody<PreviewRequest>,
-) -> Result<Json<Preview>, HttpError> {
+    JsonBody(request): JsonBody<Route>,
+) -> Result<Json<Plan>, HttpError> {
     Ok(Json(
         state
             .application
             .sync
-            .preview_request(user.id, &request.into())
+            .preview_sync(user.id, &request)
             .await?
             .into(),
     ))
@@ -187,7 +192,7 @@ pub(super) async fn preview(
         (status = 200, description = "Policies in this workspace.", body = [Policy]),
     )
 )]
-pub(super) async fn policies(
+pub(super) async fn list_policies(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
 ) -> Result<Json<Vec<Policy>>, HttpError> {
@@ -213,68 +218,71 @@ pub(super) async fn policies(
         compete to write the same data to a destination.",
     request_body = PolicyDraft,
     responses(
-        (status = 200, description = "The saved policy and its initial revision.", body = Policy),
-        (status = 400, description = "The schedule, route or field selections are invalid.", body = ErrorResponse)
+        (status = 201, description = "The saved policy and its initial revision.", body = Policy),
+        (status = 400, description = "The schedule, route or field channels are invalid.", body = ProviderProblem)
     )
 )]
 pub(super) async fn create_policy(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     JsonBody(policy): JsonBody<PolicyDraft>,
-) -> Result<Json<Policy>, HttpError> {
-    Ok(Json(
-        state
-            .application
-            .sync
-            .save_policy(user.id, None, policy.into())
-            .await?
-            .into(),
+) -> Result<(StatusCode, Json<Policy>), HttpError> {
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            state
+                .application
+                .sync
+                .save_policy(user.id, None, policy)
+                .await?
+                .into(),
+        ),
     ))
 }
 
 #[utoipa::path(
-    put, path = "/api/v1/sync/policies/{id}",
+    put, path = "/api/v1/sync/policies/{policy_id}",
     tag = "synchronization",
     summary = "Replace a synchronization policy",
     description = "Send the full draft with the revision you read. If someone else saved changes first, \
         reload the policy before submitting a new draft.",
-    params(("id" = Uuid, Path, description = "Policy ID.")),
-    request_body = UpdatePolicy,
+    params(("policy_id" = Uuid, Path, description = "Policy ID.")),
+    request_body = UpdatePolicyRequest,
     responses(
         (status = 200, description = "The saved policy with its new revision.", body = Policy),
-        (status = 400, description = "The schedule, route or field selections are invalid.", body = ErrorResponse),
-        (status = 409, description = "The policy changed or is no longer available.", body = ErrorResponse)
+        (status = 400, description = "The schedule, route or field channels are invalid.", body = ProviderProblem),
+        (status = 409, description = "The policy changed or is no longer available.", body = ProviderProblem)
     )
 )]
 pub(super) async fn update_policy(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
-    JsonBody(update): JsonBody<UpdatePolicy>,
+    JsonBody(update): JsonBody<UpdatePolicyRequest>,
 ) -> Result<Json<Policy>, HttpError> {
     Ok(Json(
         state
             .application
             .sync
-            .save_policy(user.id, Some((id, update.revision)), update.policy.into())
+            .save_policy(user.id, Some((id, update.revision)), update.policy)
             .await?
             .into(),
     ))
 }
 
 #[utoipa::path(
-    delete, path = "/api/v1/sync/policies/{id}",
+    delete, path = "/api/v1/sync/policies/{policy_id}",
     tag = "synchronization",
     summary = "Delete a synchronization policy",
     description = "Stops future runs of this policy. Existing run records remain in the workspace \
         history.",
-    params(("id" = Uuid, Path, description = "Policy ID.")),
+    params(("policy_id" = Uuid, Path, description = "Policy ID.")),
     responses(
         (status = 204, description = "The policy has been removed."),
-        (status = 400, description = "The policy ID is invalid.", body = ErrorResponse)
+        (status = 400, description = "The policy ID is invalid.", body = ProviderProblem)
     )
 )]
-pub(super) async fn remove_policy(
+pub(super) async fn delete_policy(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
@@ -290,37 +298,40 @@ pub(super) async fn remove_policy(
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/sync/policies/{id}/runs",
+    post, path = "/api/v1/sync/policies/{policy_id}/runs",
     tag = "synchronization",
     summary = "Start a policy run",
     description = "Queues planning, which may look up missing items through providers. Set `preview` to \
         `true` to hold the writes for approval regardless of the policy's review setting.",
-    params(("id" = Uuid, Path, description = "Policy ID.")),
-    request_body = Start,
+    params(("policy_id" = Uuid, Path, description = "Policy ID.")),
+    request_body = StartRunRequest,
     responses(
         (
-            status = 200,
+            status = 202,
             description = "The queued run. Poll its ID for the plan and delivery results.",
             body = RunDetail
         ),
-        (status = 400, description = "Expected a policy UUID and a boolean `preview` value.", body = ErrorResponse),
-        (status = 409, description = "The policy is unavailable or already has an active run.", body = ErrorResponse)
+        (status = 400, description = "Expected a policy UUID and a boolean `preview` value.", body = ProviderProblem),
+        (status = 409, description = "The policy is unavailable or already has an active run.", body = ProviderProblem)
     )
 )]
-pub(super) async fn start(
+pub(super) async fn start_run(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
-    JsonBody(start): JsonBody<Start>,
-) -> Result<Json<RunDetail>, HttpError> {
-    Ok(Json(RunDetail::from_run(
-        state
-            .application
-            .sync
-            .start(user.id, id, start.preview)
-            .await?,
-        state.public_url(),
-    )))
+    JsonBody(start): JsonBody<StartRunRequest>,
+) -> Result<(StatusCode, Json<RunDetail>), HttpError> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(RunDetail::from_run(
+            state
+                .application
+                .sync
+                .start(user.id, id, start.preview)
+                .await?,
+            state.public_url(),
+        )),
+    ))
 }
 
 #[utoipa::path(
@@ -331,10 +342,10 @@ pub(super) async fn start(
     params(RunsQuery),
     responses(
         (status = 200, description = "Up to 25 runs in this workspace.", body = RunPage),
-        (status = 400, description = "The policy ID, status filter or cursor is invalid.", body = ErrorResponse)
+        (status = 400, description = "The policy ID, status filter or cursor is invalid.", body = ProviderProblem)
     )
 )]
-pub(super) async fn runs(
+pub(super) async fn list_runs(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiQuery(query): ApiQuery<RunsQuery>,
@@ -351,19 +362,19 @@ pub(super) async fn runs(
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/sync/runs/{id}",
+    get, path = "/api/v1/sync/runs/{run_id}",
     tag = "synchronization",
     summary = "Get a synchronization run",
     description = "Review counts cover the whole run. Each group has its own pages of writes. Pass \
         `nextWriteCursor` to the writes endpoint for more ungrouped writes.",
-    params(("id" = Uuid, Path, description = "Synchronization run ID.")),
+    params(("run_id" = Uuid, Path, description = "Synchronization run ID.")),
     responses(
         (status = 200, description = "Run status, groups and up to 25 ungrouped writes.", body = RunDetail),
-        (status = 400, description = "The run ID is invalid.", body = ErrorResponse),
-        (status = 409, description = "The run is no longer available in this workspace.", body = ErrorResponse)
+        (status = 400, description = "The run ID is invalid.", body = ProviderProblem),
+        (status = 409, description = "The run is no longer available in this workspace.", body = ProviderProblem)
     )
 )]
-pub(super) async fn run(
+pub(super) async fn get_run(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
@@ -381,21 +392,21 @@ pub(super) async fn run(
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/sync/runs/{id}/writes",
+    get, path = "/api/v1/sync/runs/{run_id}/writes",
     tag = "synchronization",
     summary = "Page through a run's writes",
     description = "Pass a group's `destination` and `parent` together or omit both for ungrouped writes. \
         Use `nextCursor` from each page to continue within the same selection.",
     params(
-        ("id" = Uuid, Path, description = "Synchronization run ID."),
+        ("run_id" = Uuid, Path, description = "Synchronization run ID."),
         PageQuery
     ),
     responses(
         (status = 200, description = "Up to 25 proposed writes and their delivery outcomes.", body = WritePage),
-        (status = 400, description = "The run ID, group or write cursor is invalid.", body = ErrorResponse)
+        (status = 400, description = "The run ID, group or write cursor is invalid.", body = ProviderProblem)
     )
 )]
-pub(super) async fn run_writes(
+pub(super) async fn list_run_writes(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
@@ -433,10 +444,10 @@ pub(super) async fn run_writes(
     params(FindingsQuery),
     responses(
         (status = 200, description = "Up to 25 groups of related findings.", body = FindingPage),
-        (status = 400, description = "The run ID or cursor is invalid.", body = ErrorResponse)
+        (status = 400, description = "The run ID or cursor is invalid.", body = ProviderProblem)
     )
 )]
-pub(super) async fn findings(
+pub(super) async fn list_findings(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiQuery(query): ApiQuery<FindingsQuery>,
@@ -453,17 +464,17 @@ pub(super) async fn findings(
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/sync/findings/{id}/items",
+    get, path = "/api/v1/sync/findings/{finding_id}/items",
     tag = "synchronization",
     summary = "List items behind a finding",
     description = "Use the group ID from the findings list. The cursor is a position within that group.",
-    params(("id" = Uuid, Path, description = "Finding group ID."), ItemPageQuery),
+    params(("finding_id" = Uuid, Path, description = "Finding group ID."), ItemPageQuery),
     responses(
         (status = 200, description = "Up to 30 affected items in position order.", body = FindingItemPage),
-        (status = 400, description = "Expected a group UUID and an integer cursor.", body = ErrorResponse)
+        (status = 400, description = "Expected a group UUID and an integer cursor.", body = ProviderProblem)
     )
 )]
-pub(super) async fn finding_items(
+pub(super) async fn list_finding_items(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
@@ -481,37 +492,31 @@ pub(super) async fn finding_items(
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/sync/runs/{id}/resolve",
+    post, path = "/api/v1/sync/runs/{run_id}/resolve",
     tag = "synchronization",
     summary = "Resolve an uncertain write",
     description = "Choose `check_again` to read the provider's current state or `acknowledge` to record \
         that the outcome is unknown. Neither action resends the write.",
-    params(("id" = Uuid, Path, description = "Synchronization run ID.")),
-    request_body = ResolveAttempt,
+    params(("run_id" = Uuid, Path, description = "Synchronization run ID.")),
+    request_body = ResolveWriteRequest,
     responses(
         (status = 200, description = "The run after recording the decision.", body = RunDetail),
-        (status = 400, description = "The run ID or attempt details are invalid.", body = ErrorResponse),
-        (status = 409, description = "The attempt number or write status has changed.", body = ErrorResponse)
+        (status = 400, description = "The run ID or attempt details are invalid.", body = ProviderProblem),
+        (status = 409, description = "The attempt number or write status has changed.", body = ProviderProblem)
     )
 )]
-pub(super) async fn resolve_attempt(
+pub(super) async fn resolve_write(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
-    JsonBody(request): JsonBody<ResolveAttempt>,
+    JsonBody(request): JsonBody<ResolveWriteRequest>,
 ) -> Result<Json<RunDetail>, HttpError> {
     Ok(Json(RunDetail::from_run(
         state
             .application
             .sync
             .store
-            .resolve_attempt(
-                user.id,
-                id,
-                request.write,
-                request.attempt,
-                request.action.into(),
-            )
+            .resolve_attempt(user.id, id, request.write, request.attempt, request.action)
             .await
             .map_err(ApplicationError::from)?,
         state.public_url(),
@@ -519,28 +524,28 @@ pub(super) async fn resolve_attempt(
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/sync/runs/{id}/review",
+    post, path = "/api/v1/sync/runs/{run_id}/review",
     tag = "synchronization",
     summary = "Review selected writes",
     description = "Review up to 1,000 writes together. Confirm each entry removal separately. Approval fails for the \
         entire selection if any target is missing, locked or has changed since planning.",
-    params(("id" = Uuid, Path, description = "Synchronization run ID.")),
-    request_body = Review,
+    params(("run_id" = Uuid, Path, description = "Synchronization run ID.")),
+    request_body = ReviewRunRequest,
     responses(
         (status = 200, description = "The updated run. Approved writes are queued for delivery.", body = RunDetail),
         (
             status = 400,
             description = "The selection is invalid or the plan needs a fresh review.",
-            body = ErrorResponse
+            body = ProviderProblem
         ),
-        (status = 409, description = "The run is no longer open for review.", body = ErrorResponse)
+        (status = 409, description = "The run is no longer open for review.", body = ProviderProblem)
     )
 )]
-pub(super) async fn review(
+pub(super) async fn review_run(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,
-    JsonBody(review): JsonBody<Review>,
+    JsonBody(review): JsonBody<ReviewRunRequest>,
 ) -> Result<Json<RunDetail>, HttpError> {
     Ok(Json(RunDetail::from_run(
         state
@@ -562,45 +567,48 @@ pub(super) async fn review(
 
 #[utoipa::path(
     post, path = "/api/v1/sync/recoveries", tag = "synchronization",
-    summary = "Preview an undo or restore",
+    summary = "Plan an undo or restore",
     description = "Queues a fresh comparison. Every proposed recovery requires review.",
     request_body = RecoveryRequest,
     responses(
-        (status = 200, description = "The queued comparison.", body = RunDetail),
-        (status = 400, description = "The recovery target is unavailable.", body = ErrorResponse)
+        (status = 202, description = "The queued comparison.", body = RunDetail),
+        (status = 400, description = "The recovery target is unavailable.", body = ProviderProblem)
     )
 )]
-pub(super) async fn recover(
+pub(super) async fn start_recovery(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     JsonBody(request): JsonBody<RecoveryRequest>,
-) -> Result<Json<RunDetail>, HttpError> {
-    Ok(Json(RunDetail::from_run(
-        state
-            .application
-            .sync
-            .store
-            .queue_recovery(user.id, request)
-            .await
-            .map_err(ApplicationError::from)?,
-        state.public_url(),
-    )))
+) -> Result<(StatusCode, Json<RunDetail>), HttpError> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(RunDetail::from_run(
+            state
+                .application
+                .sync
+                .store
+                .queue_recovery(user.id, request)
+                .await
+                .map_err(ApplicationError::from)?,
+            state.public_url(),
+        )),
+    ))
 }
 
 #[utoipa::path(
-    post, path = "/api/v1/sync/runs/{id}/cancel",
+    post, path = "/api/v1/sync/runs/{run_id}/cancel",
     tag = "synchronization",
     summary = "Cancel a run",
     description = "Stops planning and cancels unsent writes. Requests already sent to providers may \
         still take effect.",
-    params(("id" = Uuid, Path, description = "Synchronization run ID.")),
+    params(("run_id" = Uuid, Path, description = "Synchronization run ID.")),
     responses(
         (status = 204, description = "The run was cancelled."),
-        (status = 400, description = "The run ID is invalid.", body = ErrorResponse),
-        (status = 409, description = "The run cannot be cancelled in its current state.", body = ErrorResponse)
+        (status = 400, description = "The run ID is invalid.", body = ProviderProblem),
+        (status = 409, description = "The run cannot be cancelled in its current state.", body = ProviderProblem)
     )
 )]
-pub(super) async fn cancel(
+pub(super) async fn cancel_run(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     ApiPath(id): ApiPath<Uuid>,

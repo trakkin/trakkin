@@ -92,21 +92,21 @@ async fn replace(
         .await?;
     let restored = load(engine, directory, input, master_key).await;
     if restored.is_ok() {
-        let mut transaction = server.begin().await?;
+        let mut tx = server.begin().await?;
         let replaces: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)")
                 .bind(DATABASE_NAME)
-                .fetch_one(&mut *transaction)
+                .fetch_one(&mut *tx)
                 .await?;
         if replaces {
             sqlx::raw_sql("ALTER DATABASE trakkin RENAME TO trakkin_replaced")
-                .execute(&mut *transaction)
+                .execute(&mut *tx)
                 .await?;
         }
         sqlx::raw_sql("ALTER DATABASE trakkin_restore RENAME TO trakkin")
-            .execute(&mut *transaction)
+            .execute(&mut *tx)
             .await?;
-        transaction.commit().await?;
+        tx.commit().await?;
     }
     let dropped = drop_leftovers(&server).await;
     server.close().await;
@@ -213,14 +213,11 @@ pub async fn secure(
     pool: &PgPool,
     master_key: &ConnectionMasterKey,
 ) -> Result<RemovedCredentials, DumpError> {
-    let mut transaction = pool.begin().await?;
-    sqlx::query(
-        "UPDATE provider_sources SET restore_quarantined = TRUE, last_error = $1
-",
-    )
-    .bind(RESTORE_REFRESH_REQUIRED)
-    .execute(&mut *transaction)
-    .await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE provider_sources SET restore_quarantined = TRUE, last_error = $1")
+        .bind(RESTORE_REFRESH_REQUIRED)
+        .execute(&mut *tx)
+        .await?;
     sqlx::raw_sql(
         r#"
 DELETE FROM login_sessions;
@@ -234,7 +231,7 @@ UPDATE catalog_scans
 SET status = 'failed', finished_at = current_timestamp,
     error = 'Restore interrupted the scan. Reconnect and scan again.'
 WHERE status IN ('running', 'queued');
-UPDATE catalog_source_updates SET restore_pending = TRUE;
+UPDATE catalog_library_updates SET restore_pending = TRUE;
 UPDATE sync_policies
 SET enabled = FALSE, revision = revision + 1,
     pending_at = NULL, pending_trigger = NULL
@@ -253,13 +250,13 @@ SET status = 'failed', planning_lease = NULL, planning_until = NULL
 WHERE status IN ('queued', 'planning', 'previewed', 'awaiting_review', 'applying');
 "#,
     )
-    .execute(&mut *transaction)
+    .execute(&mut *tx)
     .await?;
     let removed = RemovedCredentials {
-        connections: remove_unreadable_secrets(&mut transaction, master_key).await?,
-        openid_connect: remove_unreadable_oidc(&mut transaction, master_key).await?,
+        connections: remove_unreadable_secrets(&mut tx, master_key).await?,
+        openid_connect: remove_unreadable_oidc(&mut tx, master_key).await?,
     };
-    transaction.commit().await?;
+    tx.commit().await?;
     Ok(removed)
 }
 
@@ -294,16 +291,13 @@ mod tests {
             b"{}",
         )
         .unwrap();
-        sqlx::query(
-            "INSERT INTO login_oidc (id, nonce, ciphertext) VALUES ($1, $2, $3)
-",
-        )
-        .bind(provider)
-        .bind(nonce)
-        .bind(ciphertext)
-        .execute(pool)
-        .await
-        .unwrap();
+        sqlx::query("INSERT INTO login_oidc (id, nonce, ciphertext) VALUES ($1, $2, $3)")
+            .bind(provider)
+            .bind(nonce)
+            .bind(ciphertext)
+            .execute(pool)
+            .await
+            .unwrap();
         credential
     }
 

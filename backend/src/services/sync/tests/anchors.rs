@@ -11,14 +11,13 @@ use crate::{
         ContentAddress, Field, IdentifierPrecedence, Item, ItemValue as Value, Profile, State,
     },
     services::sync::{
-        FindingKind, MembershipRoute, PreviewRequest, ProgressCounting, Resolver, Rules, Selection,
-        acquire,
+        Channel, FindingKind, MembershipRoute, ProgressCounting, Resolver, Route, Rules, acquire,
         content::{self, Matching},
         coverage::Graph,
         plan,
     },
     storage::mappings::ContentMappings,
-    testing::{request, selected, tracked, value},
+    testing::{route, selected, tracked, value},
 };
 
 const C: Uuid = Uuid::from_u128(4);
@@ -75,8 +74,8 @@ fn tracker() -> BTreeMap<Uuid, Profile> {
     ])
 }
 
-fn listed_in(destinations: &[Uuid]) -> PreviewRequest {
-    PreviewRequest {
+fn listed_in(destinations: &[Uuid]) -> Route {
+    Route {
         sources: vec![A],
         destinations: destinations.to_vec(),
         memberships: destinations
@@ -91,18 +90,18 @@ fn listed_in(destinations: &[Uuid]) -> PreviewRequest {
             .collect(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules::default(),
-        selections: Vec::new(),
+        channels: Vec::new(),
     }
 }
 
 fn anchored(
-    request: &PreviewRequest,
+    route: &Route,
     items: &mut [(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
     precedences: &BTreeMap<Uuid, IdentifierPrecedence>,
     records: &[&str],
 ) -> Vec<FindingKind> {
-    let matching = Matching::new(request, profiles, precedences);
+    let matching = Matching::new(route, profiles, precedences);
     for (_, item) in items.iter_mut() {
         item.anchors.clear();
         item.trusted.clear();
@@ -117,16 +116,16 @@ fn progressed(
     items: &mut [(Uuid, Item)],
     context: ContentMappings,
 ) -> (Vec<(String, u32)>, Vec<FindingKind>) {
-    let request = request([source], [destination]);
+    let route = route([source], [destination]);
     let profiles = BTreeMap::from([
         (A, profile("example.list", true)),
         (B, profile("example.tracker", true)),
         (C, profile("example.series", true)),
     ]);
     let precedences = BTreeMap::new();
-    let matching = Matching::new(&request, &profiles, &precedences);
+    let matching = Matching::new(&route, &profiles, &precedences);
     let (meanings, findings) = content::apply(context, items, &matching).unwrap();
-    let progress = plan(&request, items, meanings.iter().map(Arc::as_ref))
+    let progress = plan(&route, items, meanings.iter().map(Arc::as_ref))
         .writes
         .into_iter()
         .flat_map(|write| {
@@ -163,8 +162,8 @@ fn the_most_native_connected_alternate_anchors_and_disagreements_are_reported() 
         (B, item("first", ENTRY, &[])),
         (B, item("second", "example.tracker://media/2", &[])),
     ];
-    let request = listed_in(&[B]);
-    let findings = anchored(&request, &mut items, &tracker(), &BTreeMap::new(), &text);
+    let route = listed_in(&[B]);
+    let findings = anchored(&route, &mut items, &tracker(), &BTreeMap::new(), &text);
     assert_eq!(via(&items[0].1), [(B, SERIES)]);
     assert!(items[1].1.anchors.is_empty());
     assert_eq!(findings, [FindingKind::IdentifierConflict]);
@@ -176,7 +175,7 @@ fn the_most_native_connected_alternate_anchors_and_disagreements_are_reported() 
             ignored: Default::default(),
         },
     )]);
-    anchored(&request, &mut items, &tracker(), &preferred, &text);
+    anchored(&route, &mut items, &tracker(), &preferred, &text);
     assert_eq!(via(&items[0].1), [(B, SHOW)]);
 
     let ignored = BTreeMap::from([(
@@ -186,7 +185,7 @@ fn the_most_native_connected_alternate_anchors_and_disagreements_are_reported() 
             ignored: ["example.series".into(), "example.show".into()].into(),
         },
     )]);
-    assert!(anchored(&request, &mut items, &tracker(), &ignored, &text).is_empty());
+    assert!(anchored(&route, &mut items, &tracker(), &ignored, &text).is_empty());
     assert!(items[0].1.anchors.is_empty());
 }
 
@@ -215,8 +214,8 @@ fn shared_alternates_connect_items_without_mappings() {
             (A, item("show", "local.media://item/1", &[SHOW])),
             (B, item("entry", other, &[SHOW])),
         ];
-        let request = listed_in(&[B]);
-        anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
+        let route = listed_in(&[B]);
+        anchored(&route, &mut items, &profiles, &BTreeMap::new(), &[]);
         assert_eq!(via(&items[0].1), [(B, SHOW)], "{other}");
         assert_eq!(via(&items[1].1), [(A, SHOW)], "{other}");
     }
@@ -281,9 +280,9 @@ fn an_identifier_that_reaches_another_entry_never_anchors_for_any_destination() 
 #[test]
 fn quarantined_items_lose_their_anchors() {
     let mut items = [(A, item("show", "local.media://item/1", &[ENTRY]))];
-    let request = listed_in(&[B]);
+    let route = listed_in(&[B]);
     let (profiles, precedences) = (tracker(), BTreeMap::new());
-    let matching = Matching::new(&request, &profiles, &precedences);
+    let matching = Matching::new(&route, &profiles, &precedences);
     let context =
         mappings(&["# Different releases\nlocal.media://item/1 !<=> example.tracker://media/1"]);
     let (_, findings) = content::apply(context, &mut items, &matching).unwrap();
@@ -308,7 +307,7 @@ fn writes_name_the_identifier_used_for_their_destination() {
         state: Some(tracked(vec![membership(list, member)])),
         ..item
     };
-    let request = listed_in(&[B, C]);
+    let route = listed_in(&[B, C]);
     let mut items = [
         (
             A,
@@ -322,9 +321,9 @@ fn writes_name_the_identifier_used_for_their_destination() {
         (C, tracked(item("listed", LISTED, &[]), "weekend", false)),
     ];
     let precedences = BTreeMap::new();
-    let matching = Matching::new(&request, &profiles, &precedences);
+    let matching = Matching::new(&route, &profiles, &precedences);
     let (meanings, _) = content::apply(mappings(&[]), &mut items, &matching).unwrap();
-    let writes = plan(&request, &items, meanings.iter().map(Arc::as_ref)).writes;
+    let writes = plan(&route, &items, meanings.iter().map(Arc::as_ref)).writes;
     let matched = writes
         .iter()
         .flat_map(|write| {
@@ -406,10 +405,10 @@ fn rows_denials_and_conflicting_identifiers_override_counter_alternates() {
 
 #[test]
 fn lookup_resolves_a_played_position_without_treating_the_whole_series_as_played() {
-    let mut request = listed_in(&[B]);
-    request.memberships.clear();
-    request.rules.create_entries = true;
-    request.selections = vec![selected(Selection::Progress, Resolver::Union)];
+    let mut route = listed_in(&[B]);
+    route.memberships.clear();
+    route.rules.create_entries = true;
+    route.channels = vec![selected(Channel::Progress, Resolver::Union)];
     let profiles = BTreeMap::from([
         (A, profile("local.media", false)),
         (B, profile("example.series", true)),
@@ -431,8 +430,8 @@ fn lookup_resolves_a_played_position_without_treating_the_whole_series_as_played
         ..state(false)
     });
     let mut items = vec![(A, played), (A, unwatched)];
-    anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
-    let required = acquire::required(&request, &Graph::default(), &items, &profiles, &[]).unwrap();
+    anchored(&route, &mut items, &profiles, &BTreeMap::new(), &[]);
+    let required = acquire::required(&route, &Graph::default(), &items, &profiles, &[]).unwrap();
     assert_eq!(required, [(B, vec![SERIES.to_owned()])].into());
     assert!(!acquire::lookup_roots(&items[0].1).any(|r| r == SERIES));
     let mut result = item("part", ENTRY, &[]);
@@ -442,15 +441,15 @@ fn lookup_resolves_a_played_position_without_treating_the_whole_series_as_played
     let mut whole = item("whole", SERIES, &[]);
     whole.state = Some(state(false));
     items.extend([(B, result), (B, whole)]);
-    anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
-    let preview = plan(&request, &items, []);
+    anchored(&route, &mut items, &profiles, &BTreeMap::new(), &[]);
+    let preview = plan(&route, &items, []);
     assert_eq!(preview.writes.len(), 1);
     assert_eq!(preview.writes[0].item_key, "part");
 }
 
 #[test]
 fn cached_fallback_uses_the_first_exact_match_and_respects_ignored_identifiers() {
-    let request = listed_in(&[B]);
+    let route = listed_in(&[B]);
     let mut profiles = tracker();
     profiles
         .get_mut(&B)
@@ -466,7 +465,7 @@ fn cached_fallback_uses_the_first_exact_match_and_respects_ignored_identifiers()
         (A, item("show", "local.media://item/1", &[SERIES, ENTRY])),
         (B, item("entry", ENTRY, &[])),
     ];
-    let findings = anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
+    let findings = anchored(&route, &mut items, &profiles, &BTreeMap::new(), &[]);
     assert_eq!(via(&items[0].1), [(B, ENTRY)]);
     assert!(findings.is_empty());
     let ignored = BTreeMap::from([(
@@ -476,13 +475,13 @@ fn cached_fallback_uses_the_first_exact_match_and_respects_ignored_identifiers()
             ..Default::default()
         },
     )]);
-    anchored(&request, &mut items, &profiles, &ignored, &[]);
+    anchored(&route, &mut items, &profiles, &ignored, &[]);
     assert_eq!(via(&items[0].1), [(B, SERIES)]);
 }
 
 #[test]
 fn a_blocked_position_in_one_destination_cannot_use_another_destinations_fallback() {
-    let request = listed_in(&[B, C]);
+    let route = listed_in(&[B, C]);
     let profiles = BTreeMap::from([
         (A, profile("local.media", false)),
         (B, profile("example.tracker", true)),
@@ -506,10 +505,10 @@ fn a_blocked_position_in_one_destination_cannot_use_another_destinations_fallbac
         (B, tracked(item("fallback", LISTED, &[]), "weekend", false)),
         (C, tracked(item("wanted", LISTED, &[]), "weekend", false)),
     ];
-    let findings = anchored(&request, &mut items, &profiles, &BTreeMap::new(), &[]);
+    let findings = anchored(&route, &mut items, &profiles, &BTreeMap::new(), &[]);
     assert!(findings.contains(&FindingKind::IdentifierConflict));
     assert_eq!(via(&items[0].1), [(C, LISTED)]);
-    let preview = plan(&request, &items, []);
+    let preview = plan(&route, &items, []);
     assert_eq!(preview.writes.len(), 1);
     assert_eq!(preview.writes[0].destination, C);
     assert_eq!(preview.writes[0].item_key, "wanted");
@@ -517,10 +516,10 @@ fn a_blocked_position_in_one_destination_cannot_use_another_destinations_fallbac
 
 #[test]
 fn a_denied_identifier_cannot_be_bypassed_by_a_cached_fallback() {
-    let request = listed_in(&[B]);
+    let route = listed_in(&[B]);
     let profiles = tracker();
     let precedences = BTreeMap::new();
-    let matching = Matching::new(&request, &profiles, &precedences);
+    let matching = Matching::new(&route, &profiles, &precedences);
     for (left, right) in [("local.media://item/1", ENTRY), (ENTRY, LISTED)] {
         let mut items = [
             (A, item("show", "local.media://item/1", &[ENTRY, LISTED])),

@@ -36,7 +36,8 @@ impl MappingUpdates {
         shutdown: Option<&watch::Receiver<bool>>,
     ) -> Result<(), ApplicationError> {
         let ids = sqlx::query_scalar::<_, String>(
-            "SELECT id
+            r#"
+SELECT id
 FROM mapping_sources
 WHERE
     enabled AND kind = 'git' AND next_check_at <= $1
@@ -46,7 +47,7 @@ WHERE
     )
 ORDER BY next_check_at, id
 LIMIT 32
-",
+"#,
         )
         .bind(now)
         .fetch_all(&self.store.pool)
@@ -79,7 +80,8 @@ LIMIT 32
             return Ok(());
         }
         let source = sqlx::query_as::<_, DueSource>(
-            "UPDATE mapping_sources
+            r#"
+UPDATE mapping_sources
 SET generation = generation + 1, check_started_at = NOW()
 WHERE
     id = $1 AND enabled AND kind = 'git' AND next_check_at <= $2
@@ -95,7 +97,7 @@ RETURNING
     check_interval_minutes,
     revision,
     consecutive_failures
-",
+"#,
         )
         .bind(id)
         .bind(now)
@@ -119,9 +121,10 @@ RETURNING
 
     async fn release_claim(&self, source: &DueSource) -> Result<(), ApplicationError> {
         sqlx::query(
-            "UPDATE mapping_sources SET check_started_at = NULL
+            r#"
+UPDATE mapping_sources SET check_started_at = NULL
 WHERE id = $1 AND generation = $2
-",
+"#,
         )
         .bind(&source.id)
         .bind(source.generation)
@@ -161,18 +164,18 @@ impl MappingStore {
         mut update: Update,
         now: OffsetDateTime,
     ) -> Result<(), ApplicationError> {
-        let mut transaction = self.pool.begin().await.map_err(database_error)?;
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
         tokio::select! {
-            staged = install::stage(&mut transaction, &mut update) => staged?,
+            staged = install::stage(&mut tx, &mut update) => staged?,
             never = self.renew_claim(source) => match never {},
         }
-        lock_write(&mut transaction).await?;
-        if !self.is_current(&mut transaction, source).await? {
+        lock_write(&mut tx).await?;
+        if !self.is_current(&mut tx, source).await? {
             return Ok(());
         }
-        install::apply(&mut transaction, &source.id, &update).await?;
-        record_check(&mut transaction, source, now, None).await?;
-        self.commit_write(transaction).await?;
+        install::apply(&mut tx, &source.id, &update).await?;
+        record_check(&mut tx, source, now, None).await?;
+        self.commit_write(tx).await?;
         tracing::info!(
             source = %source.id,
             revision = %update.revision,
@@ -188,8 +191,8 @@ impl MappingStore {
         now: OffsetDateTime,
         failure: Option<ApplicationError>,
     ) -> Result<(), ApplicationError> {
-        let mut transaction = self.begin_write(None).await?;
-        if !self.is_current(&mut transaction, source).await? {
+        let mut tx = self.begin_write(None).await?;
+        if !self.is_current(&mut tx, source).await? {
             return Ok(());
         }
         if let Some(error) = &failure {
@@ -199,14 +202,8 @@ impl MappingStore {
                 "mapping Git update failed; retaining last valid mappings"
             );
         }
-        record_check(
-            &mut transaction,
-            source,
-            now,
-            failure.map(|error| error.message),
-        )
-        .await?;
-        transaction.commit().await.map_err(database_error)
+        record_check(&mut tx, source, now, failure.map(|error| error.message)).await?;
+        tx.commit().await.map_err(database_error)
     }
 
     async fn renew_claim(&self, source: &DueSource) -> Infallible {
@@ -215,16 +212,17 @@ impl MappingStore {
         loop {
             renewal.tick().await;
             let renewed = sqlx::query(
-                "UPDATE mapping_sources SET check_started_at = now()
+                r#"
+UPDATE mapping_sources SET check_started_at = now()
 WHERE id = $1 AND generation = $2
-",
+"#,
             )
             .bind(&source.id)
             .bind(source.generation)
             .execute(&self.pool)
             .await;
             if let Err(error) = renewed {
-                tracing::warn!(source = %source.id, %error, "mapping check claim renewal failed");
+                tracing::warn!(source.id = %source.id, %error, "mapping check claim renewal failed");
             }
         }
     }
@@ -235,11 +233,12 @@ WHERE id = $1 AND generation = $2
         source: &DueSource,
     ) -> Result<bool, ApplicationError> {
         let current: Option<bool> = sqlx::query_scalar(
-            "SELECT generation = $2 AND enabled
+            r#"
+SELECT generation = $2 AND enabled
 FROM mapping_sources
 WHERE id = $1
 FOR UPDATE
-",
+"#,
         )
         .bind(&source.id)
         .bind(source.generation)
@@ -265,7 +264,8 @@ async fn record_check(
     };
     let error = error.map(|error| error.chars().take(2048).collect::<String>());
     sqlx::query(
-        "UPDATE mapping_sources SET
+        r#"
+UPDATE mapping_sources SET
     last_checked_at = $2,
     next_check_at = $3,
     consecutive_failures = $4,
@@ -274,7 +274,7 @@ async fn record_check(
     last_successful_check_at
     = CASE WHEN $5 IS NULL THEN $2 ELSE last_successful_check_at END
 WHERE id = $1
-",
+"#,
     )
     .bind(&source.id)
     .bind(now)

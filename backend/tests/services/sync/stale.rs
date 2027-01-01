@@ -71,7 +71,7 @@ async fn a_repair_does_not_hide_the_failed_scan_and_runs_wait_for_it() {
         .await
         .unwrap();
     assert!(attention.events.iter().any(|event| {
-        event.source_id == Some(SOURCE) && event.summary.as_deref() == Some("fixture interrupted")
+        event.library_id == Some(SOURCE) && event.summary.as_deref() == Some("fixture interrupted")
     }));
     let run = service.start(ADMIN_ID, saved.id, false).await.unwrap();
     assert!(!service.plan_next().await.unwrap());
@@ -88,7 +88,7 @@ async fn sources_that_commit_in_reverse_order_are_both_noticed() {
     let store = &harness.service.store;
     catalog::seed_library(pool, SECOND_SOURCE).await;
     let mut draft = policy(true);
-    draft.request.sources.push(SECOND_SOURCE);
+    draft.route.sources.push(SECOND_SOURCE);
     let saved = harness.save(draft).await;
     let noticed = async || {
         store.schedule_source_changes().await.unwrap();
@@ -100,7 +100,7 @@ async fn sources_that_commit_in_reverse_order_are_both_noticed() {
     };
     noticed().await;
     let mut earlier = pool.begin().await.unwrap();
-    sqlx::query("UPDATE catalog_source_updates SET revision = revision + 1 WHERE source_id = $1")
+    sqlx::query("UPDATE catalog_library_updates SET revision = revision + 1 WHERE library_id = $1")
         .bind(SOURCE)
         .execute(&mut *earlier)
         .await
@@ -137,7 +137,7 @@ async fn an_outdated_change_is_planned_again_without_stopping_the_policy() {
             .execute("UPDATE sync_policies SET pending_at = NULL, pending_trigger = NULL")
             .await;
         harness
-            .execute("UPDATE sync_policy_sources SET retry_at = current_timestamp")
+            .execute("UPDATE sync_policy_libraries SET retry_at = current_timestamp")
             .await;
         let store = &harness.service.store;
         assert!(store.queue_due().await.unwrap());
@@ -182,8 +182,8 @@ async fn a_source_change_replans_only_the_affected_items() {
     let changes = [(DESTINATION, item("20", 0)), (SOURCE, item("10", 7))];
     let (coverage, delta) = replan(&changes).await;
     assert_eq!(coverage, (4, true));
-    let request = &saved.draft.request;
-    let full = harness.service.preview_request(ADMIN_ID, request).await;
+    let request = &saved.draft.route;
+    let full = harness.service.preview_sync(ADMIN_ID, request).await;
     let full = full.unwrap();
     assert_eq!((delta.writes.len(), full.writes.len()), (2, 2));
     for write in delta.writes {
@@ -262,7 +262,7 @@ async fn approving_everything_skips_an_item_that_left_the_destination() {
     let run = harness.plan(&saved, true).await;
     assert_eq!(run.writes.len(), 4);
     let missing = &run.writes[0];
-    sqlx::query("DELETE FROM catalog_items WHERE source_id = $1 AND item_key = $2")
+    sqlx::query("DELETE FROM catalog_items WHERE library_id = $1 AND item_key = $2")
         .bind(DESTINATION)
         .bind(&missing.document.item_key)
         .execute(&harness.database.pool)
@@ -328,7 +328,7 @@ async fn a_change_to_what_was_reviewed_is_never_sent() {
                     .unwrap();
             }
             "excluded" => {
-                sqlx::query("UPDATE sources SET included = FALSE WHERE id = $1")
+                sqlx::query("UPDATE libraries SET included = FALSE WHERE id = $1")
                     .bind(SOURCE)
                     .execute(pool)
                     .await
@@ -368,12 +368,12 @@ async fn a_source_that_stopped_reporting_a_field_gives_a_lock_no_baseline() {
     harness.save(policy(true)).await;
     sqlx::query(
         r#"
-UPDATE catalog_source_updates
+UPDATE catalog_library_updates
 SET
     profile
     = jsonb_set(profile, '{capabilityProfiles,0,fields}', '[]'),
     revision = revision + 1
-WHERE source_id = $1
+WHERE library_id = $1
 "#,
     )
     .bind(SOURCE)
@@ -390,7 +390,7 @@ WHERE source_id = $1
 async fn progress_made_before_delivery_revokes_the_status_derived_from_it() {
     let harness = Harness::scanned().await;
     let mut draft = policy(true);
-    draft.request.rules.derive_status = true;
+    draft.route.rules.derive_status = true;
     let policy = harness.save(draft).await;
     let run = harness.plan(&policy, false).await;
     for write in &run.writes {

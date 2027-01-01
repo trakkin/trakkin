@@ -73,7 +73,7 @@ async fn a_change_without_a_reply_is_read_back_and_never_sent_twice() {
 SELECT write_id
 FROM catalog_field_origins
 WHERE
-    source_id = $1
+    library_id = $1
     AND item_key = $2
     AND field_key ->> 'kind' = 'progress'
 "#,
@@ -100,7 +100,11 @@ async fn a_replaced_item_cannot_confirm_an_earlier_change_even_with_the_same_val
     let lease = store.claim_delivery().await.unwrap().unwrap();
     let writes = store.claim_writes(&lease, 2).await.unwrap();
     let ids = writes.iter().map(|write| write.id).collect::<Vec<_>>();
-    let started = store.mark_dispatched(&lease, &ids, &[]).await.unwrap();
+    let started = harness
+        .service
+        .mark_dispatched(&lease, &ids, &[])
+        .await
+        .unwrap();
     assert_eq!(started.attempts.len(), 2);
 
     let keys = writes.iter().map(|write| write.document.item_key.as_str());

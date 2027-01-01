@@ -14,8 +14,11 @@ pub struct MappingState {
     pub rejected: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(
+    description = "Equivalence works in both directions. Implication works from the left side of a statement to the right."
+)]
 pub enum MappingOperator {
     Equivalence,
     Implication,
@@ -28,7 +31,7 @@ pub struct QueryMappings {
     pub source: Option<String>,
     pub search: Option<String>,
     pub canonical_statement: Option<String>,
-    pub claim_id: Option<String>,
+    pub mapping_id: Option<String>,
     pub operator: Option<MappingOperator>,
     pub endpoint: Option<String>,
     pub catalog_only: bool,
@@ -39,7 +42,7 @@ pub struct QueryMappings {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MappingResult {
-    pub claim_id: String,
+    pub mapping_id: String,
     pub canonical_statement: String,
     pub canonical_record: String,
     pub form: StatementForm,
@@ -57,8 +60,8 @@ pub struct MappingCatalogItem {
     pub direct: bool,
     pub connection_id: uuid::Uuid,
     pub connection_name: String,
-    pub source_id: uuid::Uuid,
-    pub source_name: String,
+    pub library_id: uuid::Uuid,
+    pub library_name: String,
     pub item_key: String,
     pub title: String,
     pub artwork: super::catalog::Artwork,
@@ -89,10 +92,14 @@ pub struct MappingCheck {
     pub diagnostics: Vec<MappingDiagnostic>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A problem found while checking a mapping.")]
 pub struct MappingDiagnostic {
     pub severity: Severity,
     pub message: String,
+    /// The selection the problem belongs to, when it belongs to one.
+    #[schema(required = true)]
     pub location: Option<Location>,
 }
 
@@ -100,14 +107,14 @@ pub struct MappingDiagnostic {
 pub struct SearchMappingEntries {
     pub user_id: uuid::Uuid,
     pub query: String,
-    pub source_id: Option<uuid::Uuid>,
+    pub library_id: Option<uuid::Uuid>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MappingEntry {
     pub reference: String,
     pub title: String,
-    pub source_id: uuid::Uuid,
+    pub library_id: uuid::Uuid,
     pub item_key: String,
     pub libraries: Vec<MappingLibrary>,
     pub artwork: super::catalog::Artwork,
@@ -117,29 +124,39 @@ pub struct MappingEntry {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MappingLibrary {
-    pub source_name: String,
+    pub library_name: String,
     pub connection_name: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "An identifier a mapping can use for a catalog item.")]
 pub struct MappingIdentifier {
     pub reference: String,
     pub parts: Vec<MappingPart>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A part of an entry and the fields that select positions within it.")]
 pub struct MappingPart {
     pub target: String,
     pub fields: Vec<MappingField>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A field that selects positions within an entry part.")]
 pub struct MappingField {
     pub name: String,
     pub role: MappingFieldRole,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "Segment fields group positions. The ordinal field counts positions within a segment."
+)]
 pub enum MappingFieldRole {
     Segment,
     Ordinal,
@@ -153,45 +170,62 @@ pub struct ListMappingPositions {
     pub cursor: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MappingPositions {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A page of positions within an entry part, from your catalog.")]
+pub struct MappingPositionPage {
     pub rows: Vec<MappingPosition>,
-    pub next: Option<String>,
+    /// Pass this value as `cursor` to read the next page.
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+    /// Whether your catalog holds every position that the entry counts.
     pub complete: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(description = "A position within an entry part that your catalog holds.")]
 pub struct MappingPosition {
+    /// The ordinal field and its value.
     pub coordinates: BTreeMap<String, String>,
+    /// Segment fields and their values.
     pub context: BTreeMap<String, String>,
     pub label: String,
+    /// Title of a catalog item at this position.
     pub detail: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SaveMapping {
+#[schema(description = "A mapping document to save in the local source.")]
+pub struct SaveMappingRequest {
+    /// Copy `fingerprint` from the last mapping page or state you read.
     pub expected_fingerprint: String,
+    /// Up to 1,000 distinct mapping records in a single document.
     pub record: String,
+    /// Mapping ID to replace. Supply only one record when replacing a claim.
     pub replaces: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DecideMapping {
     pub expected_fingerprint: String,
-    pub claim_id: String,
+    pub mapping_id: String,
     pub rejected: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TargetMapping {
     pub expected_fingerprint: String,
-    pub claim_id: String,
+    pub mapping_id: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, sqlx::Type)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, sqlx::Type, utoipa::ToSchema)]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+#[schema(
+    description = "`local` holds edits made on this instance. `git` tracks a branch of a remote repository."
+)]
 pub enum MappingSourceKind {
     Local,
     Git,
@@ -249,10 +283,13 @@ pub struct SetMappingSourceEnabled {
     pub enabled: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OrderMappingSources {
+#[schema(description = "Sets precedence for all mapping sources.")]
+pub struct OrderMappingSourcesRequest {
+    /// Copy `fingerprint` from the last mapping page or state you read.
     pub expected_fingerprint: String,
+    /// Every source ID, in order of highest to lowest priority.
     pub source_ids: Vec<String>,
 }
 
@@ -267,8 +304,8 @@ pub struct ResolveMappingUnits {
 #[schema(description = "Mapping claims that relate to one of the item's addresses.")]
 pub struct ItemMapping {
     pub unit_key: String,
-    #[doc = "Use each ID as `claimId` in a mapping query to get the record."]
-    pub claim_ids: Vec<String>,
+    /// Use each ID as `mappingId` in a mapping query to get the record.
+    pub mapping_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

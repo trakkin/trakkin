@@ -23,8 +23,8 @@ use std::{
 
 use trakkin::{
     adapters::provider::library::{
-        Callback, ChangeSignal, Gateway, GatewayError as Error, ItemPage, ItemResult, Lookup,
-        SourceTarget, Write, WriteOutcome,
+        Callback, ChangeSignal, Gateway, GatewayError as Error, ItemPage, ItemResult,
+        LibraryTarget, Lookup, Write, WriteOutcome,
     },
     models::{
         auth::ADMIN_ID,
@@ -35,8 +35,8 @@ use trakkin::{
         sync::{AttemptAction, Operation, ReviewDecision},
     },
     services::sync::{
-        Edit, FindingKind, MembershipRoute, Policy, PolicyDraft, PreviewRequest, Resolver, Rules,
-        Selection, SyncService,
+        Channel, Edit, FindingKind, MembershipRoute, Policy, PolicyDraft, Resolver, Route, Rules,
+        SyncService,
     },
     storage::{
         activity::{ActivityStore, TimelineFilter},
@@ -51,7 +51,7 @@ use trakkin_provider_sdk::{
 use uuid::Uuid;
 
 use crate::support::{
-    builders::{capabilities, capability, request, selected, tracked, value},
+    builders::{capabilities, capability, route, selected, tracked, value},
     catalog::{self, DESTINATION, SOURCE},
     database::TestDatabase,
     mappings, providers, sync,
@@ -114,7 +114,7 @@ impl Fixture {
 impl Gateway for Fixture {
     async fn callback(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         _: Callback,
     ) -> Result<(u16, Vec<ChangeSignal>), Error> {
         let signal = ChangeSignal {
@@ -129,7 +129,7 @@ impl Gateway for Fixture {
 
     async fn list_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         _: Option<String>,
         _: u32,
     ) -> Result<ItemPage, Error> {
@@ -155,7 +155,7 @@ impl Gateway for Fixture {
 
     async fn get_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         mut keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
         assert!(target.id == DESTINATION || *self.removals.lock().unwrap());
@@ -187,7 +187,7 @@ impl Gateway for Fixture {
             .collect())
     }
 
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+    async fn describe(&self, target: &LibraryTarget) -> Result<Profile, Error> {
         self.descriptions.fetch_add(1, Ordering::Relaxed);
         if target.id == SOURCE && *self.unavailable.lock().unwrap() {
             return Err(Error::Admission("input offline".into()));
@@ -195,10 +195,10 @@ impl Gateway for Fixture {
         let removable = *self.removals.lock().unwrap();
         let drift = self.drift.lock().unwrap().then(|| {
             let effect = WriteEffect {
-                affects: [Selection::Status].into(),
+                affects: [Channel::Status].into(),
                 description: String::new(),
             };
-            (Selection::Progress, effect)
+            (Channel::Progress, effect)
         });
         let list = FieldProfile {
             list: Some(ListProfile {
@@ -234,14 +234,14 @@ impl Gateway for Fixture {
         })
     }
 
-    async fn lookup(&self, _: &SourceTarget, keys: Vec<String>) -> Result<Vec<Lookup>, Error> {
+    async fn lookup(&self, _: &LibraryTarget, keys: Vec<String>) -> Result<Vec<Lookup>, Error> {
         self.lookups.lock().unwrap().extend(keys);
         Ok(Vec::new())
     }
 
     async fn write_batch(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
         assert!(matches!(target.id, DESTINATION | SECOND_DESTINATION));
@@ -329,9 +329,13 @@ impl<G: Gateway + 'static> Harness<G> {
     }
 
     async fn plan(&self, policy: &Policy, preview: bool) -> RunDetail {
-        let started = self.service.start(ADMIN_ID, policy.id, preview).await;
+        let started = self
+            .service
+            .start(ADMIN_ID, policy.id, preview)
+            .await
+            .unwrap();
         assert!(self.service.plan_next().await.unwrap());
-        self.run(started.unwrap().run.id).await
+        self.run(started.run.id).await
     }
 
     async fn run(&self, id: Uuid) -> RunDetail {
@@ -373,13 +377,13 @@ fn policy(enabled: bool) -> PolicyDraft {
         name: "Queue fixture".into(),
         enabled,
         review: false,
-        request: PreviewRequest {
+        route: Route {
             rules: Rules {
                 create_entries: false,
                 derive_status: false,
                 ..Default::default()
             },
-            ..request([SOURCE], [DESTINATION])
+            ..route([SOURCE], [DESTINATION])
         },
     }
 }

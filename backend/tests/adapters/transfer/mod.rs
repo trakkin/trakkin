@@ -22,11 +22,11 @@ use trakkin::{
         auth::ADMIN_ID,
         catalog::{Field, ItemValue},
         providers::{ProviderFuture, ProviderLaunchResolver, ProviderLaunchTarget},
-        sync::{PreviewRequest, ProposedWrite, ReviewDecision},
+        sync::{ProposedWrite, ReviewDecision, Route},
     },
     services::{
         connections::{ConnectionCoordinator, DiscoveryWorker},
-        sync::{FindingKind, PolicyDraft, Resolver, Selection, SyncService},
+        sync::{Channel, FindingKind, PolicyDraft, Resolver, SyncService},
     },
     storage::{
         connections::{ConnectionMasterKey, ConnectionStore},
@@ -38,7 +38,7 @@ use uuid::Uuid;
 
 use self::services::{EPISODES, Service, anilist, myanimelist, plex, simkl};
 use crate::support::{
-    builders::{request, selected},
+    builders::{route, selected},
     database::TestDatabase,
     mappings, providers, sync,
 };
@@ -116,7 +116,7 @@ impl Transfer {
         assert_eq!(job.unwrap().unwrap().error, None, "{id}");
         sqlx::query_scalar(
             r#"
-UPDATE sources SET included = TRUE
+UPDATE libraries SET included = TRUE
 WHERE connection_id = $1 AND provider_key_value = $2
 RETURNING id
 "#,
@@ -128,15 +128,15 @@ RETURNING id
         .unwrap()
     }
 
-    async fn sync(&self, request: PreviewRequest) -> ProposedWrite {
+    async fn sync(&self, route: Route) -> ProposedWrite {
         let (service, store) = (&self.service, &self.service.store);
-        let libraries = [request.sources[0], request.destinations[0]];
+        let libraries = [route.sources[0], route.destinations[0]];
         sync::scan(&service.catalog, libraries).await;
         let draft = PolicyDraft {
             name: "Transfer".into(),
             enabled: true,
             review: true,
-            request: request.clone(),
+            route: route.clone(),
         };
         let policy = service.save_policy(ADMIN_ID, None, draft).await.unwrap();
         let run = service.start(ADMIN_ID, policy.id, false).await.unwrap();
@@ -154,7 +154,7 @@ RETURNING id
         assert_eq!(write.status, WriteStatus::Applied, "{:?}", write.error);
         // A successful write must survive a fresh scan without being proposed again.
         sync::scan(&service.catalog, libraries).await;
-        let next = service.preview_request(ADMIN_ID, &request).await.unwrap();
+        let next = service.preview_sync(ADMIN_ID, &route).await.unwrap();
         assert!(next.writes.is_empty());
         applied.writes.remove(0).document
     }
@@ -176,7 +176,7 @@ async fn an_episode_played_in_plex_becomes_progress_in_anilist_and_myanimelist()
              org.themoviedb://tv/290154 :: episode(episode=1..{EPISODES}, season=1)"
         );
         mappings::save(&transfer.service.preview.mappings, record).await;
-        let write = transfer.sync(request([source], [destination])).await;
+        let write = transfer.sync(route([source], [destination])).await;
         assert_eq!(write.item_key, "16021");
         assert_eq!(write.fields.len(), 1);
         assert!(matches!(write.fields[0].field, Field::Progress { .. }));
@@ -185,8 +185,8 @@ async fn an_episode_played_in_plex_becomes_progress_in_anilist_and_myanimelist()
         assert_eq!(tracker.progress.load(Ordering::SeqCst), 1);
 
         // Plex only knows single episodes, so a counter can't go back.
-        let reverse = request([destination], [source]);
-        let reverse = transfer.service.preview_request(ADMIN_ID, &reverse).await;
+        let reverse = route([destination], [source]);
+        let reverse = transfer.service.preview_sync(ADMIN_ID, &reverse).await;
         let reverse = reverse.unwrap();
         assert!(reverse.writes.is_empty());
         let mut findings = reverse.findings.summaries();
@@ -209,7 +209,7 @@ async fn plex_and_simkl_match_an_episode_that_they_number_differently() {
         if !played_in_plex {
             libraries.reverse();
         }
-        let mut request = request([libraries[0]], [libraries[1]]);
+        let mut request = route([libraries[0]], [libraries[1]]);
         request.rules.create_entries = true;
         let write = transfer.sync(request).await;
         let key = if played_in_plex { "18:1:2" } else { "21" };
@@ -235,10 +235,10 @@ async fn a_repeat_started_in_anilist_starts_once_in_myanimelist() {
          co.anilist://media/16021 :: {episodes} <=> net.myanimelist://anime/16021 :: {episodes}"
     );
     mappings::save(&transfer.service.preview.mappings, record).await;
-    let mut request = request([source], [destination]);
+    let mut request = route([source], [destination]);
     request.rules.start_repeats = true;
-    let status = selected(Selection::Status, Resolver::Precedence);
-    request.selections.push(status);
+    let status = selected(Channel::Status, Resolver::Precedence);
+    request.channels.push(status);
     let write = transfer.sync(request).await;
     assert_eq!(write.fields.len(), 2);
     assert_eq!(tracker.progress.load(Ordering::SeqCst), 1);
@@ -289,13 +289,13 @@ async fn a_plex_callback_only_updates_the_included_library_of_its_account() {
     assert!(items().await.len() > 1);
 
     for change in [
-        "UPDATE sources SET included = FALSE",
+        "UPDATE libraries SET included = FALSE",
         "UPDATE connections SET execution_revision = execution_revision + 1",
     ] {
         sqlx::query(change).execute(pool).await.unwrap();
         assert_eq!(callback(7).await, 404, "{change}");
         assert!(catalog.gateway.describe(&target).await.is_err(), "{change}");
-        sqlx::query("UPDATE sources SET included = TRUE")
+        sqlx::query("UPDATE libraries SET included = TRUE")
             .execute(pool)
             .await
             .unwrap();

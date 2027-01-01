@@ -3,8 +3,9 @@ use std::{collections::BTreeSet, fs, time::Duration};
 use time::OffsetDateTime;
 use trakkin::{
     models::mappings::{
-        DecideMapping, LOCAL_SOURCE, OrderMappingSources, QueryMappings, ResolveMappingUnits,
-        SaveMappingSource, SetMappingSourceEnabled, TargetMapping, TargetMappingSource,
+        DecideMapping, LOCAL_SOURCE, OrderMappingSourcesRequest, QueryMappings,
+        ResolveMappingUnits, SaveMappingSource, SetMappingSourceEnabled, TargetMapping,
+        TargetMappingSource,
     },
     storage::mappings::{MappingStore, MappingUpdates},
 };
@@ -23,14 +24,14 @@ const CORRECTION: &str = "a://1 <=> b://2";
 async fn reject(store: &MappingStore, statement: &str) {
     let command = DecideMapping {
         expected_fingerprint: store.state().await.unwrap().fingerprint,
-        claim_id: assertion_id(statement),
+        mapping_id: assertion_id(statement),
         rejected: true,
     };
     store.decide(command).await.unwrap();
 }
 
 async fn prefer(followed: &Followed) {
-    let command = OrderMappingSources {
+    let command = OrderMappingSourcesRequest {
         expected_fingerprint: followed.store.state().await.unwrap().fingerprint,
         source_ids: vec![followed.source.clone(), LOCAL_SOURCE.into()],
     };
@@ -99,14 +100,19 @@ async fn a_check_is_released_on_shutdown_and_recovered_after_a_crash() {
     let pause = &followed.server.service.pause;
     pause.send_replace(true);
     let (stop, shutdown) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(MappingUpdates::new(store.clone()).run(shutdown));
+    let updates = MappingUpdates::new(store.clone());
+    let worker = tokio::spawn(async move {
+        updates
+            .poll_due(OffsetDateTime::now_utc(), Some(&shutdown))
+            .await
+    });
     followed.server.wait_for_fetch().await;
     let in_flight = followed.state().await;
     assert!(in_flight.check_started_at.is_some());
 
     stop.send_replace(true);
     let stopped = tokio::time::timeout(Duration::from_secs(5), worker).await;
-    stopped.unwrap().unwrap();
+    stopped.unwrap().unwrap().unwrap();
     let cancelled = followed.state().await;
     assert!(cancelled.check_started_at.is_none());
     assert_eq!(cancelled.last_checked_at, in_flight.last_checked_at);
@@ -123,7 +129,7 @@ SET check_started_at = current_timestamp - INTERVAL '16 minutes'
     .await
     .unwrap();
     MappingUpdates::new(store)
-        .poll_due(OffsetDateTime::now_utc())
+        .poll_due(OffsetDateTime::now_utc(), None)
         .await
         .unwrap();
     let source = followed.state().await;
@@ -166,7 +172,7 @@ async fn a_failed_import_keeps_the_last_good_commit_and_local_exclusions() {
     );
     let revert = TargetMapping {
         expected_fingerprint: store.state().await.unwrap().fingerprint,
-        claim_id: assertion_id(ORIGINAL),
+        mapping_id: assertion_id(ORIGINAL),
     };
     let after = store.revert(revert).await.unwrap();
     assert_eq!((after.active, after.rejected), (2, 0));
@@ -187,7 +193,7 @@ async fn a_lost_cache_can_move_forward_but_rewritten_history_needs_a_new_source(
     followed.check_after(2).await;
     assert_eq!(followed.state().await.revision.as_ref(), Some(&forward));
     let accepted = store.query(mapping_query()).await.unwrap();
-    assert_eq!(accepted.items[0].claim_id, assertion_id(CORRECTION));
+    assert_eq!(accepted.items[0].mapping_id, assertion_id(CORRECTION));
 
     followed.server.rewind(&original).await;
     for (minutes, clears_cache) in [(3, false), (10, true)] {
@@ -254,7 +260,7 @@ async fn sources_win_in_their_order_and_local_exclusions_stay() {
     let restored = store
         .revert(TargetMapping {
             expected_fingerprint: disabled.fingerprint,
-            claim_id: row.claim_id,
+            mapping_id: row.mapping_id,
         })
         .await
         .unwrap();
@@ -283,7 +289,7 @@ async fn an_import_after_a_restart_equals_a_first_import_with_the_same_local_cha
     let restarted = mappings::open(&database).await;
     assert_eq!(restarted.query(mapping_query()).await.unwrap(), installed);
     MappingUpdates::new(restarted.clone())
-        .poll_due(OffsetDateTime::now_utc() + time::Duration::minutes(2))
+        .poll_due(OffsetDateTime::now_utc() + time::Duration::minutes(2), None)
         .await
         .unwrap();
     let state = mapping_source(&restarted, &followed.source).await;
@@ -399,7 +405,7 @@ async fn a_mapping_keeps_its_meaning_between_shards_and_cannot_be_in_two() {
     publish(&[&first]).await;
     followed.check_after(0).await;
     let before = followed.store.query(mapping_query()).await.unwrap();
-    assert_eq!(before.items[0].claim_id, assertion_id(record));
+    assert_eq!(before.items[0].mapping_id, assertion_id(record));
     let meaning = followed.store.state().await.unwrap().evaluation_revision;
 
     let relocated = publish(&[&split]).await;

@@ -40,7 +40,7 @@ async fn a_restore_cancels_old_plans_but_keeps_changes_that_may_have_been_sent()
     let store = &service.store;
     let lease = store.claim_delivery().await.unwrap().unwrap();
     let sent = store.claim_writes(&lease, 1).await.unwrap().remove(0);
-    let dispatched = store.mark_dispatched(&lease, &[sent.id], &[]).await;
+    let dispatched = service.mark_dispatched(&lease, &[sent.id], &[]).await;
     assert_eq!(dispatched.unwrap().attempts.len(), 1);
     let scans = &service.catalog.store;
     let scan = scans.queue(ADMIN_ID, SOURCE).await.unwrap();
@@ -70,7 +70,7 @@ async fn a_restore_cancels_old_plans_but_keeps_changes_that_may_have_been_sent()
 
     let operations = OperationsStore::new(pool.clone());
     let mut libraries = operations.libraries(ADMIN_ID).await.unwrap().into_iter();
-    let destination = libraries.find(|library| library.source_id == DESTINATION);
+    let destination = libraries.find(|library| library.library_id == DESTINATION);
     let destination = destination.unwrap();
     assert!(destination.restore_pending);
     assert!(destination.last_complete_at.is_some());

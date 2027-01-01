@@ -1,4 +1,4 @@
-use trakkin::services::sync::{Preview, plan};
+use trakkin::services::sync::{Plan, plan};
 
 use super::*;
 
@@ -7,7 +7,7 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
     let harness = Harness::start().await;
     let store = &harness.service.store;
     let policy = harness.save(policy(false)).await;
-    let request = &policy.draft.request;
+    let request = &policy.draft.route;
     let replan = async |library: &[(Uuid, Item)]| {
         let started = harness.service.start(ADMIN_ID, policy.id, true).await;
         let claim = store.claim_plan().await.unwrap().unwrap();
@@ -29,7 +29,7 @@ async fn findings_group_thousands_of_items_and_page_their_evidence() {
         panic!("expected one finding group")
     };
     assert_eq!(group.kind, FindingKind::EntryCreationDisabled);
-    assert_eq!(group.source_id, Some(SOURCE));
+    assert_eq!(group.library_id, Some(SOURCE));
     assert_eq!(group.count, 2051);
 
     let items = async |user, cursor| {
@@ -98,14 +98,14 @@ async fn list_removals_and_notes_need_review_and_an_incomplete_scan_removes_noth
         harness.record(library, &entry).await;
     }
     let mut draft = policy(true);
-    draft.request.memberships = vec![MembershipRoute {
+    draft.route.memberships = vec![MembershipRoute {
         source: SOURCE,
         source_list: "planned".into(),
         destination: DESTINATION,
         destination_list: "weekend".into(),
         mirror: true,
     }];
-    draft.request.selections = vec![selected(Selection::Notes, Resolver::Unanimous)];
+    draft.route.channels = vec![selected(Channel::Notes, Resolver::Unanimous)];
     let policy = harness.save(draft).await;
     let run = harness.plan(&policy, false).await;
     assert_eq!(run.run.status, RunStatus::AwaitingReview);
@@ -115,13 +115,13 @@ async fn list_removals_and_notes_need_review_and_an_incomplete_scan_removes_noth
     assert_eq!(run.impact.note_changes, 1);
     assert!(harness.gateway.batches().is_empty());
 
-    sqlx::query("UPDATE catalog_scans SET status = 'partial' WHERE source_id = $1")
+    sqlx::query("UPDATE catalog_scans SET status = 'partial' WHERE library_id = $1")
         .bind(SOURCE)
         .execute(&harness.database.pool)
         .await
         .unwrap();
-    let request = &policy.draft.request;
-    let preview = harness.service.preview_request(ADMIN_ID, request).await;
+    let request = &policy.draft.route;
+    let preview = harness.service.preview_sync(ADMIN_ID, request).await;
     let writes = preview.unwrap().writes;
     assert_eq!(writes.len(), 1);
     let note = value(Field::Note, ItemValue::Text("  new  ".into()));
@@ -148,7 +148,7 @@ async fn review_shows_the_destinations_artwork_or_else_the_contributing_librarys
         let mut writes = harness.run(run.run.id).await.writes.into_iter();
         let change = writes.find(|write| write.document.item_key == "10");
         let change = change.unwrap();
-        assert_eq!(change.artwork_source_id, library);
+        assert_eq!(change.artwork_library_id, library);
         assert_eq!(change.artwork_item_key, shown.key);
         assert_eq!(change.artwork, shown.artwork);
     }
@@ -230,7 +230,7 @@ async fn the_impact_counts_unseen_pages_but_not_what_is_already_decided() {
             value(Field::Rating, None),
             value(Field::Completed, ItemValue::Flag(true)),
         ]);
-        let channels = [Selection::History, Selection::Rating];
+        let channels = [Channel::History, Channel::Rating];
         write.effects.channels.extend(channels);
     })
     .await;
@@ -263,14 +263,14 @@ async fn the_impact_counts_unseen_pages_but_not_what_is_already_decided() {
 async fn plan_copies(
     harness: &Harness,
     keys: impl Iterator<Item = u32>,
-    change: impl FnOnce(&mut Preview),
+    change: impl FnOnce(&mut Plan),
 ) -> RunDetail {
     let (service, store) = (&harness.service, &harness.service.store);
     let saved = harness.save(policy(false)).await;
     let started = service.start(ADMIN_ID, saved.id, true).await.unwrap();
     let claim = store.claim_plan().await.unwrap().unwrap();
-    let request = &saved.draft.request;
-    let mut plan = service.preview_request(ADMIN_ID, request).await.unwrap();
+    let request = &saved.draft.route;
+    let mut plan = service.preview_sync(ADMIN_ID, request).await.unwrap();
     plan.writes.truncate(1);
     change(&mut plan);
     let example = plan.writes.remove(0);
@@ -293,7 +293,7 @@ async fn an_effect_the_policy_did_not_know_needs_review_and_cannot_override_anot
         if contested {
             let mut status = policy(true);
             status.name = "Protect independent status writer".into();
-            status.request.selections = vec![selected(Selection::Status, Resolver::Precedence)];
+            status.route.channels = vec![selected(Channel::Status, Resolver::Precedence)];
             harness.save(status).await;
         }
         *harness.gateway.drift.lock().unwrap() = true;

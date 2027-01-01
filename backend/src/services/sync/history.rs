@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use super::{
-    Contributor, FindingKind, Preview, PreviewRequest, ProposedWrite,
+    Contributor, FindingKind, Plan, ProposedWrite, Route,
     coverage::{Graph, UnitKey, item_units, source_units, whole},
 };
 use crate::models::{
@@ -14,13 +14,13 @@ use crate::models::{
 pub const HISTORY_TOLERANCE: i64 = 2_000;
 
 pub(super) fn plan(
-    request: &PreviewRequest,
+    route: &Route,
     graph: &Graph,
     items: &[(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
     events: &[(Uuid, CatalogEvent)],
-) -> Preview {
-    let mut preview = Preview {
+) -> Plan {
+    let mut preview = Plan {
         writes: Vec::new(),
         findings: Default::default(),
         evidence: None,
@@ -32,20 +32,20 @@ pub(super) fn plan(
         if let (EventKind::Completed, Moment::Instant(time), Some(item)) =
             (event.kind, &event.time, &event.item)
         {
-            if request.destinations.contains(&source) {
+            if route.destinations.contains(&source) {
                 destination_times
                     .entry((source, item.clone()))
                     .or_default()
                     .insert(*time);
             }
-            if request.sources.contains(&source)
+            if route.sources.contains(&source)
                 && profiles
                     .get(&source)
                     .is_some_and(|profile| profile.list_events)
             {
                 source_events.push((source, record));
             }
-        } else if request.sources.contains(&source) {
+        } else if route.sources.contains(&source) {
             preview.findings.note(
                 FindingKind::HistoryUnsupported,
                 Some(source),
@@ -59,7 +59,7 @@ pub(super) fn plan(
         .collect();
     let mut targets = BTreeMap::<UnitKey, Vec<(Uuid, &Item)>>::new();
     for (destination, item) in items {
-        if !request.destinations.contains(destination) {
+        if !route.destinations.contains(destination) {
             continue;
         }
         if profiles.get(destination).is_some_and(|profile| {
@@ -76,7 +76,7 @@ pub(super) fn plan(
             }
         }
     }
-    for &destination in &request.destinations {
+    for &destination in &route.destinations {
         if profiles
             .get(&destination)
             .is_some_and(|profile| !profile.write_events)
@@ -106,7 +106,7 @@ pub(super) fn plan(
         {
             continue;
         }
-        for &destination in &request.destinations {
+        for &destination in &route.destinations {
             let units = origin.map_or_else(
                 || {
                     event
@@ -152,7 +152,7 @@ pub(super) fn plan(
             let profile = &profiles[&destination];
             let create = item.state.as_ref().is_some_and(|state| !state.tracked);
             if create
-                && (!request.rules.create_entries
+                && (!route.rules.create_entries
                     || !profile
                         .capabilities_for(item)
                         .is_some_and(|caps| caps.creatable))
@@ -206,7 +206,7 @@ pub(super) fn plan(
             translated.item = Some(item.key.clone());
             translated.references.clear();
             let effects =
-                super::WriteEffects::new(Some(profile), [super::Selection::History], create);
+                super::WriteEffects::new(Some(profile), [super::Channel::History], create);
             preview.writes.push(ProposedWrite {
                 mutation: profile.mutation.clone(),
                 interpretation: item.interpretation(),
@@ -237,7 +237,7 @@ pub(super) fn plan(
 }
 
 pub(super) fn date_completions(
-    preview: &mut Preview,
+    preview: &mut Plan,
     items: &[(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
     events: &[(Uuid, CatalogEvent)],
@@ -323,7 +323,7 @@ pub(super) fn date_completions(
             .retain(|c| c.destination_field == Some(Field::Completed));
         write.effects = super::WriteEffects::new(
             Some(&profiles[&write.destination]),
-            [super::Selection::History],
+            [super::Channel::History],
             create,
         );
         write.before = write.effects.before(item, &[]);

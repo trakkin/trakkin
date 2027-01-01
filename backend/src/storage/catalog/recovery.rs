@@ -54,7 +54,7 @@ impl CatalogStore {
     pub async fn checkpoints(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         before: Option<Uuid>,
         limit: i64,
     ) -> Result<Vec<Checkpoint>, CatalogError> {
@@ -66,7 +66,7 @@ SELECT
     (extract(EPOCH FROM h.captured_at) * 1000)::bigint AS captured_at,
     p.version AS provider_version, h.complete, h.scan_id, h.run_id
 FROM catalog_checkpoints h
-JOIN sources s ON s.id = h.source_id
+JOIN libraries s ON s.id = h.library_id
 JOIN connections c ON c.id = s.connection_id
 LEFT JOIN provider_installations p ON p.artifact_id = h.artifact_id
 WHERE
@@ -74,29 +74,29 @@ WHERE
     AND ($3::uuid IS NULL OR (h.captured_at, h.id) < (
         SELECT captured_at, id
         FROM catalog_checkpoints
-        WHERE id = $3 AND source_id = $2
+        WHERE id = $3 AND library_id = $2
     ))
 ORDER BY h.captured_at DESC, h.id DESC LIMIT $4
 "#,
         )
         .bind(user)
-        .bind(source)
+        .bind(library_id)
         .bind(before)
         .bind(limit)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?)
     }
 
     pub async fn checkpoint_revision(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         checkpoint: Uuid,
     ) -> Result<i64, CatalogError> {
         sqlx::query_scalar(
             r#"
 SELECT h.revision FROM catalog_checkpoints h
-JOIN sources s ON s.id = h.source_id
+JOIN libraries s ON s.id = h.library_id
 JOIN connections c ON c.id = s.connection_id
 WHERE
     c.user_id = $1
@@ -106,9 +106,9 @@ WHERE
 "#,
         )
         .bind(user)
-        .bind(source)
+        .bind(library_id)
         .bind(checkpoint)
-        .fetch_optional(&self.0)
+        .fetch_optional(&self.pool)
         .await?
         .ok_or_else(|| CatalogError::Invalid("The checkpoint is incomplete or unavailable".into()))
     }
@@ -116,7 +116,7 @@ WHERE
     pub async fn versions(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         key: &str,
         before: Option<i64>,
         limit: i64,
@@ -125,24 +125,24 @@ WHERE
             r#"
 SELECT * FROM catalog_versions
 WHERE
-    user_id = $1 AND source_id = $2 AND item_key = $3
+    user_id = $1 AND library_id = $2 AND item_key = $3
     AND ($4::bigint IS NULL OR valid_from < $4)
 ORDER BY valid_from DESC LIMIT $5
 "#,
         )
         .bind(user)
-        .bind(source)
+        .bind(library_id)
         .bind(key)
         .bind(before)
         .bind(limit)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?)
     }
 
     pub async fn retained_entries(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         search: &str,
         after: &str,
         limit: i64,
@@ -152,9 +152,9 @@ ORDER BY valid_from DESC LIMIT $5
 SELECT * FROM (
     SELECT DISTINCT ON (v.item_key) v.*
     FROM catalog_versions v
-    JOIN catalog_items i USING (source_id, item_key)
+    JOIN catalog_items i USING (library_id, item_key)
     WHERE
-        v.user_id = $1 AND v.source_id = $2 AND v.item_key > $3
+        v.user_id = $1 AND v.library_id = $2 AND v.item_key > $3
         AND v.document #>> '{state,tracked}' = 'true'
         AND (
             NOT v.available OR i.removed_at IS NOT NULL
@@ -167,18 +167,18 @@ ORDER BY item_key LIMIT $5
 "#,
         )
         .bind(user)
-        .bind(source)
+        .bind(library_id)
         .bind(after)
         .bind(search)
         .bind(limit)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?)
     }
 
     pub(crate) async fn checkpoint_counts(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         revision: i64,
     ) -> Result<CheckpointCounts, CatalogError> {
         Ok(sqlx::query_as(
@@ -191,14 +191,14 @@ SELECT
         AND NOT EXISTS (
             SELECT 1 FROM catalog_item_versions v
             WHERE
-                v.source_id = i.source_id AND v.item_key = i.item_key
+                v.library_id = i.library_id AND v.item_key = i.item_key
                 AND v.valid_from <= $3 AND v.valid_until > $3
                 AND v.removed_at IS NULL
                 AND v.document #>> '{state,tracked}' IS NOT NULL
         )
     ) AS unknown
 FROM catalog_items i
-JOIN sources s ON s.id = i.source_id
+JOIN libraries s ON s.id = i.library_id
 JOIN connections c ON c.id = s.connection_id
 WHERE
     c.user_id = $1
@@ -207,16 +207,16 @@ WHERE
 "#,
         )
         .bind(user)
-        .bind(source)
+        .bind(library_id)
         .bind(revision)
-        .fetch_one(&self.0)
+        .fetch_one(&self.pool)
         .await?)
     }
 
     pub(crate) async fn item_change(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         key: &str,
         revision: i64,
     ) -> Result<CheckpointChange, CatalogError> {
@@ -224,17 +224,17 @@ WHERE
             r#"
 SELECT live.*, saved.document AS saved
 FROM catalog_versions saved
-JOIN catalog_versions live USING (source_id, item_key)
+JOIN catalog_versions live USING (library_id, item_key)
 WHERE
-    live.user_id = $1 AND live.source_id = $2 AND live.valid_until IS NULL
+    live.user_id = $1 AND live.library_id = $2 AND live.valid_until IS NULL
     AND saved.item_key = $3 AND saved.valid_from = $4 AND NOT saved.retired
 "#,
         )
         .bind(user)
-        .bind(source)
+        .bind(library_id)
         .bind(key)
         .bind(revision)
-        .fetch_optional(&self.0)
+        .fetch_optional(&self.pool)
         .await?
         .ok_or_else(|| CatalogError::Invalid("This version is unavailable or expired.".into()))
     }
@@ -242,7 +242,7 @@ WHERE
     pub(crate) async fn checkpoint_changes(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         revision: i64,
         after: &str,
         limit: i64,
@@ -251,9 +251,9 @@ WHERE
             r#"
 SELECT live.*, saved.document AS saved
 FROM catalog_item_versions saved
-JOIN catalog_versions live USING (source_id, item_key)
+JOIN catalog_versions live USING (library_id, item_key)
 WHERE
-    live.user_id = $1 AND live.source_id = $2 AND live.valid_until IS NULL
+    live.user_id = $1 AND live.library_id = $2 AND live.valid_until IS NULL
     AND saved.item_key > $3
     AND saved.valid_from <= $4
     AND saved.valid_until > $4
@@ -262,18 +262,18 @@ ORDER BY saved.item_key LIMIT $5
 "#,
         )
         .bind(user)
-        .bind(source)
+        .bind(library_id)
         .bind(after)
         .bind(revision)
         .bind(limit)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?)
     }
 
     pub(crate) async fn versions_since(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         starts: &BTreeMap<&str, i64>,
     ) -> Result<BTreeMap<String, Vec<Version>>, CatalogError> {
         let rows: Vec<Version> = sqlx::query_as(
@@ -281,15 +281,15 @@ ORDER BY saved.item_key LIMIT $5
 SELECT v.* FROM catalog_versions v
 JOIN unnest($3::text[], $4::bigint[]) AS requested (item_key, revision)
     ON v.item_key = requested.item_key AND v.valid_from >= requested.revision
-WHERE v.user_id = $1 AND v.source_id = $2
+WHERE v.user_id = $1 AND v.library_id = $2
 ORDER BY v.item_key, v.valid_from
 "#,
         )
         .bind(user)
-        .bind(source)
+        .bind(library_id)
         .bind(starts.keys().copied().collect::<Vec<_>>())
         .bind(starts.values().copied().collect::<Vec<_>>())
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?;
         let mut versions = BTreeMap::<_, Vec<_>>::new();
         for row in rows {
@@ -305,30 +305,32 @@ ORDER BY v.item_key, v.valid_from
     pub(crate) async fn versions_from(
         &self,
         user: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         starts: &BTreeMap<&str, i64>,
     ) -> Result<BTreeMap<String, Vec<Version>>, CatalogError> {
         let mut current = BTreeMap::new();
         for (key, start) in starts {
             let revision: Option<i64> = sqlx::query_scalar(
-                "SELECT max(valid_from) FROM catalog_versions
-WHERE user_id = $1 AND source_id = $2 AND item_key = $3 AND valid_from <= $4",
+                r#"
+SELECT max(valid_from) FROM catalog_versions
+WHERE user_id = $1 AND library_id = $2 AND item_key = $3 AND valid_from <= $4
+"#,
             )
             .bind(user)
-            .bind(source)
+            .bind(library_id)
             .bind(key)
             .bind(start)
-            .fetch_one(&self.0)
+            .fetch_one(&self.pool)
             .await?;
             current.insert(*key, revision.unwrap_or(*start));
         }
-        self.versions_since(user, source, &current).await
+        self.versions_since(user, library_id, &current).await
     }
 
     /// Finds titles with finished episodes that the given run didn't write.
     pub(crate) async fn watched_outside(
         &self,
-        source: Uuid,
+        library_id: Uuid,
         run: Uuid,
         titles: &[&str],
     ) -> Result<BTreeSet<String>, CatalogError> {
@@ -337,27 +339,27 @@ WHERE user_id = $1 AND source_id = $2 AND item_key = $3 AND valid_from <= $4",
 SELECT DISTINCT i.parent_key
 FROM catalog_items i
 WHERE
-    i.source_id = $1 AND i.parent_key = any($3)
+    i.library_id = $1 AND i.parent_key = any($3)
     AND i.completed AND i.removed_at IS NULL
     AND NOT EXISTS (
         SELECT 1 FROM sync_writes w
         WHERE
-            w.run_id = $2 AND w.source_id = i.source_id
+            w.run_id = $2 AND w.library_id = i.library_id
             AND w.item_key = i.item_key
     )
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(run)
         .bind(titles)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?
         .into_iter()
         .collect())
     }
 
     pub async fn prune_history(&self, days: i32) -> Result<(), CatalogError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query(
             r#"
 DELETE FROM catalog_checkpoints WHERE id IN (
@@ -377,20 +379,20 @@ DELETE FROM catalog_checkpoints WHERE id IN (
         .await?;
         sqlx::query(
             r#"
-DELETE FROM catalog_item_versions WHERE (source_id, item_key, valid_from) IN (
-    SELECT v.source_id, v.item_key, v.valid_from FROM catalog_item_versions v
+DELETE FROM catalog_item_versions WHERE (library_id, item_key, valid_from) IN (
+    SELECT v.library_id, v.item_key, v.valid_from FROM catalog_item_versions v
     WHERE
         v.superseded_at < current_timestamp - make_interval(days => $1)
         AND NOT EXISTS (
             SELECT
                 1 FROM catalog_checkpoints c WHERE
-                c.source_id = v.source_id
+                c.library_id = v.library_id
                 AND c.revision >= v.valid_from AND c.revision < v.valid_until
         )
         AND NOT EXISTS (
             SELECT 1 FROM sync_writes w JOIN sync_runs r ON r.id = w.run_id
             WHERE
-                w.source_id = v.source_id
+                w.library_id = v.library_id
                 AND w.item_key = v.item_key
                 AND w.before_revision <= v.valid_from
                 AND (

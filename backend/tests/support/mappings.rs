@@ -5,7 +5,7 @@ use trakkin::{
     models::{
         auth::ADMIN_ID,
         mappings::{
-            MappingSource, MappingState, QueryMappings, ResolveMappingUnits, SaveMapping,
+            MappingSource, MappingState, QueryMappings, ResolveMappingUnits, SaveMappingRequest,
             SaveMappingSource,
         },
     },
@@ -56,7 +56,7 @@ impl Followed {
     /// Checks the repository as if this many minutes had passed since the import.
     pub async fn check_after(&self, minutes: i64) {
         let now = self.started + Duration::seconds(61 * minutes);
-        self.updates.poll_due(now).await.unwrap();
+        self.updates.poll_due(now, None).await.unwrap();
     }
 
     pub async fn state(&self) -> MappingSource {
@@ -71,7 +71,7 @@ pub async fn open(database: &TestDatabase) -> Arc<MappingStore> {
 }
 
 pub async fn save(store: &MappingStore, record: impl Into<String>) -> MappingState {
-    let command = SaveMapping {
+    let command = SaveMappingRequest {
         expected_fingerprint: store.state().await.unwrap().fingerprint,
         record: record.into(),
         replaces: None,
@@ -92,7 +92,7 @@ pub async fn claims<const N: usize>(
     resolved
         .units
         .into_iter()
-        .map(|unit| unit.claim_ids)
+        .map(|unit| unit.mapping_ids)
         .collect()
 }
 
@@ -133,7 +133,7 @@ pub fn mapping_query() -> QueryMappings {
         source: None,
         search: None,
         canonical_statement: None,
-        claim_id: None,
+        mapping_id: None,
         operator: None,
         endpoint: None,
         catalog_only: false,

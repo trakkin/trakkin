@@ -89,7 +89,7 @@ async fn the_timeline_shows_the_series_poster_and_the_evidence_of_each_event() {
     let event = events(&activity, TimelineFilter::Highlights)
         .await
         .remove(0);
-    assert_eq!(event.source_name.as_deref(), Some("Source"));
+    assert_eq!(event.library_name.as_deref(), Some("Source"));
     assert_eq!(event.title, "First light");
     assert_eq!(event.provider_id.as_deref(), Some(catalog::PROVIDER));
     assert!(event.provider_icon);

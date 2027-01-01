@@ -8,16 +8,16 @@ use uuid::Uuid;
 
 use crate::{
     adapters::provider::library::{
-        Callback, ChangeSignal, Gateway, ItemPage, ItemResult, SourceTarget,
+        Callback, ChangeSignal, Gateway, ItemPage, ItemResult, LibraryTarget,
     },
     error::{ApplicationError, ApplicationErrorCode},
     models::catalog::Profile,
     storage::catalog::{CatalogStore, Scan, ScanStatus},
 };
 
-const MAXIMUM_PAGES: usize = 10_000;
-const MAXIMUM_WAITS: usize = 3;
-const MAXIMUM_WAIT: Duration = Duration::from_secs(120);
+const MAX_PAGES: usize = 10_000;
+const MAX_WAITS: usize = 3;
+const MAX_WAIT: Duration = Duration::from_secs(120);
 
 // Providers may need a request for each of these, so batches stay small.
 const BATCH_SIZE: u32 = 70;
@@ -29,7 +29,7 @@ pub struct CatalogService {
 }
 
 impl CatalogService {
-    pub async fn profile(&self, target: &SourceTarget) -> Result<Profile, ApplicationError> {
+    pub async fn profile(&self, target: &LibraryTarget) -> Result<Profile, ApplicationError> {
         let profile = self
             .gateway
             .describe(target)
@@ -50,12 +50,12 @@ impl CatalogService {
     }
 
     pub(crate) async fn scan(&self, scan: &Scan) -> Result<(), ApplicationError> {
-        let target = self.store.target(scan.source_id).await?;
+        let target = self.store.target(scan.library_id).await?;
         let profile = self.profile(&target).await?;
         let mut seen = BTreeSet::new();
         let mut cursor = None;
         let mut keys = BTreeSet::new();
-        for _ in 0..MAXIMUM_PAGES {
+        for _ in 0..MAX_PAGES {
             let page = self.list_page(&target, cursor).await?;
             let status = match (page.complete, &page.cursor) {
                 (true, None) => Some(ScanStatus::Complete),
@@ -122,7 +122,7 @@ impl CatalogService {
                     self.store
                         .history_retry(scan.id, Some(reason), delay)
                         .await?;
-                    tracing::debug!(source = %target.id, reason, "catalog history could not be refreshed");
+                    tracing::debug!(library.id = %target.id, reason, "catalog history could not be refreshed");
                 }
                 return Ok(());
             }
@@ -136,14 +136,14 @@ impl CatalogService {
 
     async fn list_page(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         cursor: Option<String>,
     ) -> Result<ItemPage, ApplicationError> {
         // Release the worker on early throttling. Later pages may be expensive to replay.
         let limit = if cursor.is_none() {
             Duration::from_secs(5)
         } else {
-            MAXIMUM_WAIT
+            MAX_WAIT
         };
         let mut waits = 0;
         loop {
@@ -157,25 +157,25 @@ impl CatalogService {
             };
             let Some(delay) = error
                 .retry_after()
-                .filter(|delay| waits < MAXIMUM_WAITS && *delay <= limit)
+                .filter(|delay| waits < MAX_WAITS && *delay <= limit)
             else {
                 return Err(provider_error(error));
             };
             waits += 1;
-            tracing::debug!(source = %target.id, ?delay, "library scan is waiting for the provider");
+            tracing::debug!(library.id = %target.id, ?delay, "library scan is waiting for the provider");
             tokio::time::sleep(delay).await;
         }
     }
 
     async fn confirm_unseen(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         scan: Uuid,
         profile: &Profile,
     ) -> Result<bool, ApplicationError> {
         let mut after = None;
         let mut complete = true;
-        for _ in 0..MAXIMUM_PAGES {
+        for _ in 0..MAX_PAGES {
             let keys = self
                 .store
                 .unseen_items(target.id, scan, after.as_deref(), BATCH_SIZE)
@@ -190,7 +190,7 @@ impl CatalogService {
             let mut outcomes = match self.gateway.get_items(target, keys.clone()).await {
                 Ok(outcomes) => outcomes,
                 Err(error) => {
-                    tracing::debug!(source = %target.id, %error, "unseen catalog items could not be confirmed");
+                    tracing::debug!(library.id = %target.id, %error, "unseen catalog items could not be confirmed");
                     return Ok(false);
                 }
             };
@@ -215,7 +215,7 @@ impl CatalogService {
 
     async fn collect_history(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         profile: &Profile,
         scan: Uuid,
     ) -> Result<(), ApplicationError> {
@@ -261,8 +261,12 @@ impl CatalogService {
         Ok(())
     }
 
-    async fn follow_source(&self, user_id: Uuid, source: Uuid) -> Result<(), ApplicationError> {
-        let target = self.target(user_id, source).await?;
+    async fn follow_library(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+    ) -> Result<(), ApplicationError> {
+        let target = self.target(user_id, library_id).await?;
         let profile = self.profile(&target).await?;
         if profile.follow.is_none() {
             return Err(ApplicationError::new(
@@ -279,8 +283,8 @@ impl CatalogService {
     }
 
     pub async fn callback(&self, key: Uuid, callback: Callback) -> Result<u16, ApplicationError> {
-        let sources = self.store.callback_sources(key).await?;
-        let Some(target) = sources.first() else {
+        let libraries = self.store.callback_libraries(key).await?;
+        let Some(target) = libraries.first() else {
             return Ok(404);
         };
         let (status, signals) = self
@@ -290,7 +294,7 @@ impl CatalogService {
             .map_err(provider_error)?;
         if (200..300).contains(&status) {
             for signal in signals {
-                if let Some(target) = sources
+                if let Some(target) = libraries
                     .iter()
                     .find(|target| target.namespace == signal.namespace && target.key == signal.key)
                 {
@@ -303,7 +307,7 @@ impl CatalogService {
 
     async fn signal(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         signal: ChangeSignal,
     ) -> Result<(), ApplicationError> {
         if signal.namespace != target.namespace || signal.key != target.key {
@@ -318,7 +322,7 @@ impl CatalogService {
             match self.refresh_items(target, signal.items).await {
                 Ok(complete) => complete,
                 Err(error) => {
-                    tracing::debug!(source = %target.id, %error, "item refresh deferred to a scan");
+                    tracing::debug!(library.id = %target.id, %error, "item refresh deferred to a scan");
                     false
                 }
             }
@@ -331,7 +335,7 @@ impl CatalogService {
 
     async fn refresh_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         keys: Vec<String>,
     ) -> Result<bool, ApplicationError> {
         let profile = self.profile(target).await?;
@@ -357,10 +361,10 @@ impl CatalogService {
     pub async fn target(
         &self,
         user_id: Uuid,
-        source: Uuid,
-    ) -> Result<SourceTarget, ApplicationError> {
-        self.store.owns(user_id, source).await?;
-        Ok(self.store.target(source).await?)
+        library_id: Uuid,
+    ) -> Result<LibraryTarget, ApplicationError> {
+        self.store.require_ownership(user_id, library_id).await?;
+        Ok(self.store.target(library_id).await?)
     }
 }
 

@@ -18,7 +18,7 @@ use crate::{
         mappings::{
             CheckMapping, ListMappingPositions, MappingCheck, MappingDiagnostic, MappingEntry,
             MappingField, MappingFieldRole, MappingIdentifier, MappingLibrary, MappingPart,
-            MappingPosition, MappingPositions, SearchMappingEntries,
+            MappingPosition, MappingPositionPage, SearchMappingEntries,
         },
     },
     storage::escape_like,
@@ -32,8 +32,8 @@ const POSITIONS_SCANNED: i64 = 10_000;
 #[derive(FromRow)]
 struct EntryRow {
     reference: String,
-    source_id: Uuid,
-    source_name: String,
+    library_id: Uuid,
+    library_name: String,
     connection_name: String,
     #[sqlx(json)]
     document: Item,
@@ -41,8 +41,8 @@ struct EntryRow {
 
 #[derive(FromRow)]
 struct CandidateRow {
-    source_id: Uuid,
-    source_name: String,
+    library_id: Uuid,
+    library_name: String,
     connection_name: String,
     #[sqlx(json)]
     document: Item,
@@ -71,14 +71,14 @@ impl MappingStore {
             return Ok(checked);
         };
         let references = form.references().collect::<Vec<_>>();
-        let mut transaction = self.begin_read().await?;
+        let mut tx = self.begin_read().await?;
         let rows = sqlx::query_as::<_, EntryRow>(
             r#"
             SELECT DISTINCT ON (reference)
-                reference, i.source_id, s.display_name AS source_name,
+                reference, i.library_id, s.display_name AS library_name,
                 c.display_name AS connection_name, i.document
             FROM catalog_items i
-            JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
+            JOIN libraries s ON s.id = i.library_id AND s.removed_at IS NULL
             JOIN connections c ON c.id = s.connection_id AND c.user_id = $1
             CROSS JOIN LATERAL UNNEST(i.address_roots) AS reference
             WHERE
@@ -88,23 +88,23 @@ impl MappingStore {
                 reference,
                 i.item_references @> ARRAY[reference] DESC,
                 i.parent_key IS NOT NULL,
-                i.source_id,
+                i.library_id,
                 i.item_key
             "#,
         )
         .bind(command.user_id)
         .bind(references)
-        .fetch_all(&mut *transaction)
+        .fetch_all(&mut *tx)
         .await
         .map_err(database_error)?;
-        checked.entries = entries(&mut transaction, command.user_id, rows)
+        checked.entries = entries(&mut tx, command.user_id, rows)
             .await?
             .into_iter()
             .map(|entry| (entry.reference.clone(), entry))
             .collect();
         if let Some(record) = &checked.record
             && checked.diagnostics.is_empty()
-            && is_denied(&mut transaction, record).await?
+            && is_denied(&mut tx, record).await?
         {
             checked.diagnostics.push(diagnostic(
                 Severity::Warning,
@@ -113,7 +113,7 @@ impl MappingStore {
                 None,
             ));
         }
-        transaction.commit().await.map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
         Ok(checked)
     }
 
@@ -125,20 +125,20 @@ impl MappingStore {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let mut transaction = self.begin_read().await?;
+        let mut tx = self.begin_read().await?;
         let rows = sqlx::query_as::<_, CandidateRow>(
             r#"
             SELECT
-                i.source_id, s.display_name AS source_name,
+                i.library_id, s.display_name AS library_name,
                 c.display_name AS connection_name, i.document, u.profile,
                 s.preferred_identifiers, s.ignored_identifiers
             FROM catalog_items i
-            JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
+            JOIN libraries s ON s.id = i.library_id AND s.removed_at IS NULL
             JOIN connections c ON c.id = s.connection_id AND c.user_id = $1
-            LEFT JOIN catalog_source_updates u ON u.source_id = i.source_id
+            LEFT JOIN catalog_library_updates u ON u.library_id = i.library_id
             WHERE
                 i.tracked AND i.removed_at IS NULL
-                AND ($5::UUID IS NULL OR i.source_id = $5)
+                AND ($5::UUID IS NULL OR i.library_id = $5)
                 AND (
                     i.parent_key IS NULL
                     AND (i.title ILIKE '%' || $3 || '%' OR i.address_roots @> ARRAY[$2])
@@ -150,7 +150,7 @@ impl MappingStore {
                 i.title ILIKE $3 || '%' DESC,
                 i.parent_key IS NULL DESC,
                 LOWER(i.title),
-                i.source_id,
+                i.library_id,
                 i.item_key
             LIMIT $4
             "#,
@@ -159,8 +159,8 @@ impl MappingStore {
         .bind(query)
         .bind(escape_like(query))
         .bind(SEARCH_CANDIDATES)
-        .bind(command.source_id)
-        .fetch_all(&mut *transaction)
+        .bind(command.library_id)
+        .fetch_all(&mut *tx)
         .await
         .map_err(database_error)?;
         let mut groups = Vec::<(String, Vec<CandidateRow>)>::new();
@@ -169,7 +169,7 @@ impl MappingStore {
             let key = item
                 .references()
                 .next()
-                .map_or_else(|| format!("{}/{}", row.source_id, item.key), str::to_owned);
+                .map_or_else(|| format!("{}/{}", row.library_id, item.key), str::to_owned);
             if let Some(index) = groups.iter().position(|(group, _)| *group == key) {
                 groups[index].1.push(row);
             } else if groups.len() < SEARCH_RESULTS {
@@ -189,9 +189,9 @@ impl MappingStore {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let mapped = self.mapped_in(&mut transaction, &references).await?;
-        let samples = samples(&mut transaction, command.user_id, references).await?;
-        transaction.commit().await.map_err(database_error)?;
+        let mapped = self.mapped_in(&mut tx, &references).await?;
+        let samples = samples(&mut tx, command.user_id, references).await?;
+        tx.commit().await.map_err(database_error)?;
         Ok(groups
             .into_iter()
             .map(|(rows, identifiers)| {
@@ -202,12 +202,12 @@ impl MappingStore {
                 let libraries = rows
                     .iter()
                     .map(|row| MappingLibrary {
-                        source_name: row.source_name.clone(),
+                        library_name: row.library_name.clone(),
                         connection_name: row.connection_name.clone(),
                     })
                     .collect();
                 let CandidateRow {
-                    source_id,
+                    library_id,
                     document: item,
                     ..
                 } = rows.into_iter().next().expect("groups are not empty");
@@ -222,7 +222,7 @@ impl MappingStore {
                         .collect(),
                     reference,
                     title: item.title,
-                    source_id,
+                    library_id,
                     item_key: item.key,
                     libraries,
                     artwork: item.artwork,
@@ -255,16 +255,16 @@ WHERE c.enabled
         &self,
         references: &[String],
     ) -> Result<BTreeSet<String>, ApplicationError> {
-        let mut transaction = self.begin_read().await?;
-        let mapped = self.mapped_in(&mut transaction, references).await?;
-        transaction.commit().await.map_err(database_error)?;
+        let mut tx = self.begin_read().await?;
+        let mapped = self.mapped_in(&mut tx, references).await?;
+        tx.commit().await.map_err(database_error)?;
         Ok(mapped)
     }
 
     pub async fn positions(
         &self,
         command: ListMappingPositions,
-    ) -> Result<MappingPositions, ApplicationError> {
+    ) -> Result<MappingPositionPage, ApplicationError> {
         let offset = command
             .cursor
             .as_deref()
@@ -272,25 +272,25 @@ WHERE c.enabled
             .transpose()
             .map_err(|_| invalid_request("invalid position cursor"))?
             .unwrap_or_default();
-        let mut transaction = self.begin_read().await?;
+        let mut tx = self.begin_read().await?;
         let items = sqlx::query_scalar::<_, Json<Item>>(
             r#"
             SELECT i.document
             FROM catalog_items i
-            JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
+            JOIN libraries s ON s.id = i.library_id AND s.removed_at IS NULL
             JOIN connections c ON c.id = s.connection_id AND c.user_id = $1
             WHERE i.tracked AND i.removed_at IS NULL AND i.address_roots @> ARRAY[$2]
-            ORDER BY i.sort_order, i.source_id, i.item_key
+            ORDER BY i.sort_order, i.library_id, i.item_key
             LIMIT $3
             "#,
         )
         .bind(command.user_id)
         .bind(&command.reference)
         .bind(POSITIONS_SCANNED)
-        .fetch_all(&mut *transaction)
+        .fetch_all(&mut *tx)
         .await
         .map_err(database_error)?;
-        transaction.commit().await.map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
         let items = items.into_iter().map(|item| item.0).collect::<Vec<_>>();
         Ok(positions(
             &command.reference,
@@ -415,10 +415,10 @@ async fn entries(
                 parts: parts(&row.reference, samples),
                 reference: row.reference,
                 title: item.title,
-                source_id: row.source_id,
+                library_id: row.library_id,
                 item_key: item.key,
                 libraries: vec![MappingLibrary {
-                    source_name: row.source_name,
+                    library_name: row.library_name,
                     connection_name: row.connection_name,
                 }],
                 artwork: item.artwork,
@@ -435,7 +435,7 @@ async fn samples(
 ) -> Result<BTreeMap<String, Vec<Item>>, ApplicationError> {
     let samples = sqlx::query_as::<_, SampleRow>(
         r#"
-        SELECT DISTINCT ON (reference, i.source_id, i.parent_key) reference, i.document
+        SELECT DISTINCT ON (reference, i.library_id, i.parent_key) reference, i.document
         FROM UNNEST($2::TEXT[]) AS reference
         JOIN
             catalog_items i
@@ -443,9 +443,9 @@ async fn samples(
                 i.address_roots @> ARRAY[reference]
                 AND i.tracked
                 AND i.removed_at IS NULL
-        JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
+        JOIN libraries s ON s.id = i.library_id AND s.removed_at IS NULL
         JOIN connections c ON c.id = s.connection_id AND c.user_id = $1
-        ORDER BY reference, i.source_id, i.parent_key, i.sort_order, i.item_key
+        ORDER BY reference, i.library_id, i.parent_key, i.sort_order, i.item_key
         "#,
     )
     .bind(user_id)
@@ -551,7 +551,7 @@ fn parts(reference: &str, items: &[Item]) -> Vec<MappingPart> {
     parts
 }
 
-fn positions(reference: &str, target: &str, items: &[Item], offset: usize) -> MappingPositions {
+fn positions(reference: &str, target: &str, items: &[Item], offset: usize) -> MappingPositionPage {
     let mut positions = items
         .iter()
         .flat_map(|item| {
@@ -619,8 +619,8 @@ fn positions(reference: &str, target: &str, items: &[Item], offset: usize) -> Ma
         })
     });
     let end = offset.saturating_add(POSITIONS_PAGE);
-    MappingPositions {
-        next: (positions.len() > end).then(|| end.to_string()),
+    MappingPositionPage {
+        next_cursor: (positions.len() > end).then(|| end.to_string()),
         rows: positions
             .into_iter()
             .skip(offset)

@@ -23,24 +23,26 @@ use uuid::Uuid;
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::{
-        catalog::{Item, SourceTarget},
+        catalog::{Item, LibraryTarget},
         cron,
     },
 };
 use observations::{Observation, ScanStamp, record_items};
 
 #[derive(Clone)]
-pub struct CatalogStore(PgPool);
+pub struct CatalogStore {
+    pool: PgPool,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
-    #[error("catalog source is unavailable")]
+    #[error("The library is unavailable.")]
     Unavailable,
-    #[error("catalog scan scope changed")]
+    #[error("The library changed during the scan.")]
     Changed,
-    #[error("invalid catalog query: {0}")]
+    #[error("{0}")]
     Invalid(String),
 }
 
@@ -51,26 +53,26 @@ pub enum CatalogError {
 )]
 pub struct Scan {
     pub id: Uuid,
-    pub source_id: Uuid,
+    pub library_id: Uuid,
     pub status: ScanStatus,
     pub item_count: i32,
     pub error: Option<String>,
     #[sqlx(default)]
-    #[doc = "Next automatic retry for this library, in Unix milliseconds."]
+    /// Next automatic retry for this library, in Unix milliseconds.
     pub retry_at: Option<i64>,
     #[sqlx(default)]
-    #[doc = "Completion time of the last successful full scan, in Unix milliseconds."]
+    /// Completion time of the last successful full scan, in Unix milliseconds.
     pub last_complete_at: Option<i64>,
     #[sqlx(default)]
-    #[doc = "History checkpoint time in Unix milliseconds."]
+    /// History checkpoint time in Unix milliseconds.
     pub history_through: Option<i64>,
     #[sqlx(default)]
-    #[doc = "The provider has another page of history to read."]
+    /// The provider has another page of history to read.
     pub history_pending: Option<bool>,
     #[sqlx(default)]
     pub history_error: Option<String>,
     #[sqlx(default)]
-    #[doc = "Trakkin is checking whether previously seen items missing from the listing still exist."]
+    /// Trakkin is checking whether previously seen items missing from the listing still exist.
     pub confirmations_pending: Option<bool>,
 }
 
@@ -90,7 +92,7 @@ pub enum ScanStatus {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, FromRow)]
 pub struct FollowKey {
-    pub source: Uuid,
+    pub library_id: Uuid,
     pub user_id: Uuid,
     pub connection: Uuid,
     pub revision: i64,
@@ -109,6 +111,7 @@ struct TargetRow {
 }
 
 impl From<CatalogError> for ApplicationError {
+    #[track_caller]
     fn from(error: CatalogError) -> Self {
         match error {
             CatalogError::Unavailable => {
@@ -117,15 +120,12 @@ impl From<CatalogError> for ApplicationError {
             CatalogError::Invalid(_) | CatalogError::Changed => {
                 Self::new(ApplicationErrorCode::InvalidRequest, error.to_string())
             }
-            CatalogError::Database(error) => {
-                tracing::error!(%error, "catalog storage failed");
-                Self::internal("catalog storage failed")
-            }
+            CatalogError::Database(error) => error.into(),
         }
     }
 }
 
-impl From<TargetRow> for SourceTarget {
+impl From<TargetRow> for LibraryTarget {
     fn from(row: TargetRow) -> Self {
         Self {
             id: row.id,
@@ -141,23 +141,27 @@ impl From<TargetRow> for SourceTarget {
 
 impl CatalogStore {
     pub fn new(pool: PgPool) -> Self {
-        Self(pool)
+        Self { pool }
     }
 
-    pub async fn owns(&self, user_id: Uuid, source: Uuid) -> Result<(), CatalogError> {
-        Self::require_owned(&self.0, user_id, source).await
-    }
-
-    async fn require_owned<'a>(
-        db: impl sqlx::PgExecutor<'a>,
+    pub async fn require_ownership(
+        &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
+    ) -> Result<(), CatalogError> {
+        Self::require_ownership_in(&self.pool, user_id, library_id).await
+    }
+
+    async fn require_ownership_in<'a>(
+        tx: impl sqlx::PgExecutor<'a>,
+        user_id: Uuid,
+        library_id: Uuid,
     ) -> Result<(), CatalogError> {
         let owned: bool = sqlx::query_scalar(
             r#"
 SELECT EXISTS(
     SELECT 1
-    FROM sources s
+    FROM libraries s
     JOIN connections c ON c.id = s.connection_id
     WHERE
         s.id = $1
@@ -167,21 +171,21 @@ SELECT EXISTS(
 )
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(user_id)
-        .fetch_one(db)
+        .fetch_one(tx)
         .await?;
         owned.then_some(()).ok_or(CatalogError::Unavailable)
     }
 
-    pub async fn target(&self, source: Uuid) -> Result<SourceTarget, CatalogError> {
+    pub async fn target(&self, library_id: Uuid) -> Result<LibraryTarget, CatalogError> {
         let row: TargetRow = sqlx::query_as(
             r#"
 SELECT
     s.id, c.id AS connection, c.provider_id AS provider,
     p.artifact_id AS artifact, s.provider_key_namespace AS namespace,
     s.provider_key_value AS key, c.execution_revision AS revision
-FROM sources s
+FROM libraries s
 JOIN connections c ON c.id = s.connection_id
 JOIN providers p ON p.provider_id = c.provider_id
 WHERE
@@ -191,41 +195,45 @@ WHERE
     AND c.status = 'ready'
 "#,
         )
-        .bind(source)
-        .fetch_optional(&self.0)
+        .bind(library_id)
+        .fetch_optional(&self.pool)
         .await?
         .ok_or(CatalogError::Unavailable)?;
         Ok(row.into())
     }
 
-    pub async fn queue(&self, user_id: Uuid, source: Uuid) -> Result<Scan, CatalogError> {
-        self.owns(user_id, source).await?;
+    pub async fn queue(&self, user_id: Uuid, library_id: Uuid) -> Result<Scan, CatalogError> {
+        self.require_ownership(user_id, library_id).await?;
         sqlx::query(
             r#"
 INSERT INTO catalog_scans (
     id,
-    source_id, status
+    library_id, status
 )
 VALUES (gen_random_uuid(), $1, 'queued') ON CONFLICT DO NOTHING
 "#,
         )
-        .bind(source)
-        .execute(&self.0)
+        .bind(library_id)
+        .execute(&self.pool)
         .await?;
-        self.latest(user_id, source)
+        self.latest(user_id, library_id)
             .await?
             .ok_or(CatalogError::Unavailable)
     }
 
-    pub async fn latest(&self, user_id: Uuid, source: Uuid) -> Result<Option<Scan>, CatalogError> {
-        self.owns(user_id, source).await?;
+    pub async fn latest(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+    ) -> Result<Option<Scan>, CatalogError> {
+        self.require_ownership(user_id, library_id).await?;
         Ok(sqlx::query_as(
             r#"
 SELECT
-    scan.id, scan.source_id, scan.status, scan.item_count, scan.error,
+    scan.id, scan.library_id, scan.status, scan.item_count, scan.error,
     (
         SELECT (extract(EPOCH FROM max(finished_at)) * 1000)::bigint
-        FROM catalog_scans WHERE source_id = $1 AND status = 'complete'
+        FROM catalog_scans WHERE library_id = $1 AND status = 'complete'
     ) AS last_complete_at,
     scan.confirmations_pending, scan.history_error,
     CASE
@@ -239,33 +247,33 @@ SELECT
         AS history_through,
     checkpoint.cursor IS NOT NULL AS history_pending
 FROM catalog_scans AS scan
-JOIN sources s ON s.id = scan.source_id
+JOIN libraries s ON s.id = scan.library_id
 JOIN connections c ON c.id = s.connection_id
 LEFT JOIN providers p ON p.provider_id = c.provider_id
 LEFT JOIN
     catalog_event_cursors AS checkpoint
     ON
-        scan.source_id = checkpoint.source_id
+        scan.library_id = checkpoint.library_id
         AND checkpoint.connection_revision = c.execution_revision
         AND checkpoint.artifact_id = p.artifact_id
-WHERE scan.source_id = $1
+WHERE scan.library_id = $1
 ORDER BY scan.revision DESC
 LIMIT 1
 "#,
         )
-        .bind(source)
-        .fetch_optional(&self.0)
+        .bind(library_id)
+        .fetch_optional(&self.pool)
         .await?)
     }
 
     /// Only libraries that an automatic policy reads from. Nothing else reacts to a change.
-    pub async fn followed_sources(&self) -> Result<Vec<FollowKey>, CatalogError> {
+    pub async fn followed_libraries(&self) -> Result<Vec<FollowKey>, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 SELECT
-    s.id AS source, c.user_id, c.id AS connection,
+    s.id AS library_id, c.user_id, c.id AS connection,
     c.execution_revision AS revision, p.artifact_id AS artifact
-FROM sources s
+FROM libraries s
 JOIN connections c ON c.id = s.connection_id
 JOIN providers p ON p.provider_id = c.provider_id
 WHERE
@@ -273,19 +281,19 @@ WHERE
     AND s.availability = 'available'
     AND c.status = 'ready' AND c.follow
     AND EXISTS (
-        SELECT 1 FROM sync_policy_sources m
+        SELECT 1 FROM sync_policy_libraries m
         JOIN sync_policies y ON y.id = m.policy_id
-        WHERE m.source_id = s.id AND m.role = 'source' AND y.enabled
+        WHERE m.library_id = s.id AND m.role = 'source' AND y.enabled
     )
 ORDER BY s.id
 "#,
         )
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?)
     }
 
     async fn start_timed_scans(&self) -> Result<bool, CatalogError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let now = OffsetDateTime::now_utc();
         let due: Vec<(Uuid, String)> = sqlx::query_as(
             r#"
@@ -318,7 +326,7 @@ FOR UPDATE SKIP LOCKED
         let timed = self.start_timed_scans().await?;
         let queued = sqlx::query(
             r#"
-INSERT INTO catalog_scans (id, source_id, status, retries)
+INSERT INTO catalog_scans (id, library_id, status, retries)
 SELECT
     gen_random_uuid() AS scan_id, s.id, 'queued' AS status,
     CASE
@@ -328,13 +336,13 @@ SELECT
             THEN last_scan.retries + 1
         ELSE 0
     END AS retries
-FROM sources s
+FROM libraries s
 JOIN connections c ON c.id = s.connection_id
 LEFT JOIN connection_discoveries d ON d.connection_id = c.id
 LEFT JOIN LATERAL (
     SELECT status, finished_at, retry_at, retries, history_error
     FROM catalog_scans
-    WHERE source_id = s.id
+    WHERE library_id = s.id
     ORDER BY revision DESC LIMIT 1
 ) last_scan ON TRUE
 WHERE
@@ -350,7 +358,7 @@ ORDER BY last_scan.finished_at NULLS FIRST, s.id
 LIMIT 32 ON CONFLICT DO NOTHING
 "#,
         )
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         Ok(timed || queued.rows_affected() > 0)
     }
@@ -372,21 +380,21 @@ WHERE
         )
         .bind(connection)
         .bind(user_id)
-        .fetch_optional(&self.0)
+        .fetch_optional(&self.pool)
         .await?)
     }
 
-    pub(crate) async fn callback_sources(
+    pub(crate) async fn callback_libraries(
         &self,
         key: Uuid,
-    ) -> Result<Vec<SourceTarget>, CatalogError> {
+    ) -> Result<Vec<LibraryTarget>, CatalogError> {
         let rows = sqlx::query_as::<_, TargetRow>(
             r#"
 SELECT
     s.id, c.id AS connection, c.provider_id AS provider,
     p.artifact_id AS artifact, s.provider_key_namespace AS namespace,
     s.provider_key_value AS key, c.execution_revision AS revision
-FROM sources s
+FROM libraries s
 JOIN connections c ON c.id = s.connection_id
 JOIN providers p ON p.provider_id = c.provider_id
 WHERE
@@ -398,24 +406,24 @@ ORDER BY s.id
 "#,
         )
         .bind(key)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(Into::into).collect())
     }
 
-    pub(crate) async fn queue_signal(&self, target: &SourceTarget) -> Result<(), CatalogError> {
-        let mut tx = self.0.begin().await?;
+    pub(crate) async fn queue_signal(&self, target: &LibraryTarget) -> Result<(), CatalogError> {
+        let mut tx = self.pool.begin().await?;
         check_target(&mut tx, target).await?;
         sqlx::query(
             r#"
-INSERT INTO catalog_scans (id, source_id, status)
-SELECT gen_random_uuid() AS scan_id, $1 AS source_id, 'queued' AS status
+INSERT INTO catalog_scans (id, library_id, status)
+SELECT gen_random_uuid() AS scan_id, $1 AS library_id, 'queued' AS status
 WHERE
     NOT coalesce((
         SELECT status = 'failed' AND retry_at > current_timestamp
-        FROM catalog_scans WHERE source_id = $1 ORDER BY revision DESC LIMIT 1
+        FROM catalog_scans WHERE library_id = $1 ORDER BY revision DESC LIMIT 1
     ), FALSE)
-ON CONFLICT (source_id) WHERE status IN ('queued', 'running')
+ON CONFLICT (library_id) WHERE status IN ('queued', 'running')
 DO UPDATE
     SET retry_at = current_timestamp
     WHERE catalog_scans.status = 'running' AND catalog_scans.retry_at IS NULL
@@ -435,35 +443,34 @@ DO UPDATE
     pub(crate) async fn claim_scan(&self, id: Option<Uuid>) -> Result<Option<Scan>, CatalogError> {
         Ok(sqlx::query_as(
             r#"
-WITH NEXT AS (
-    SELECT SCAN.ID
-    FROM CATALOG_SCANS SCAN
-    JOIN SOURCES S ON S.ID = SCAN.SOURCE_ID
+WITH queued AS (
+    SELECT scan.id
+    FROM catalog_scans scan
+    JOIN libraries l ON l.id = scan.library_id
     WHERE
-        SCAN.STATUS = 'queued' AND ($1::uuid IS NULL OR SCAN.ID = $1)
+        scan.status = 'queued' AND ($1::uuid IS NULL OR scan.id = $1)
         AND NOT EXISTS (
-            SELECT 1 FROM CONNECTION_DISCOVERIES D
-            WHERE D.CONNECTION_ID = S.CONNECTION_ID AND NOT D.TERMINAL
+            SELECT 1 FROM connection_discoveries d
+            WHERE d.connection_id = l.connection_id AND NOT d.terminal
         )
-    ORDER BY SCAN.REVISION
-    FOR NO KEY UPDATE OF S, SCAN SKIP LOCKED
+    ORDER BY scan.revision
+    FOR NO KEY UPDATE OF l, scan SKIP LOCKED
     LIMIT 1
 )
 
-UPDATE CATALOG_SCANS
-SET STATUS = 'running', STARTED_AT = CURRENT_TIMESTAMP
-FROM NEXT
-WHERE
-    CATALOG_SCANS.ID = NEXT.ID RETURNING CATALOG_SCANS.ID, SOURCE_ID, STATUS,
-ITEM_COUNT, ERROR
+UPDATE catalog_scans
+SET status = 'running', started_at = current_timestamp
+FROM queued
+WHERE catalog_scans.id = queued.id
+RETURNING catalog_scans.id, library_id, status, item_count, error
 "#,
         )
         .bind(id)
-        .fetch_optional(&self.0)
+        .fetch_optional(&self.pool)
         .await?)
     }
 
-    pub async fn recover(&self) -> Result<(), CatalogError> {
+    pub async fn requeue_interrupted(&self) -> Result<(), CatalogError> {
         sqlx::query(
             r#"
 UPDATE catalog_scans
@@ -475,7 +482,7 @@ SET
 WHERE status = 'running'
 "#,
         )
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         Ok(())
     }
@@ -488,7 +495,7 @@ WHERE id = $1 AND status = 'running'
 "#,
         )
         .bind(scan)
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?
         .rows_affected()
             != 1
@@ -505,21 +512,23 @@ WHERE id = $1 AND status = 'running'
         delay: i64,
     ) -> Result<(), CatalogError> {
         sqlx::query(
-            "UPDATE catalog_scans
-SET history_error = $2, retry_at = scan_retry_at(source_id, retries, $3)
-WHERE id = $1",
+            r#"
+UPDATE catalog_scans
+SET history_error = $2, retry_at = scan_retry_at(library_id, retries, $3)
+WHERE id = $1
+"#,
         )
         .bind(scan)
         .bind(reason)
         .bind(delay)
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         Ok(())
     }
 
     pub(crate) async fn unseen_items(
         &self,
-        source: Uuid,
+        library_id: Uuid,
         scan: Uuid,
         after: Option<&str>,
         limit: u32,
@@ -528,10 +537,10 @@ WHERE id = $1",
             r#"
 SELECT item.item_key
 FROM catalog_items item
-JOIN catalog_sightings seen USING (source_id, item_key)
-JOIN catalog_scans scan ON scan.source_id = item.source_id
+JOIN catalog_sightings seen USING (library_id, item_key)
+JOIN catalog_scans scan ON scan.library_id = item.library_id
 WHERE
-    item.source_id = $1
+    item.library_id = $1
     AND scan.id = $2
     AND scan.status = 'running'
     AND item.tracked
@@ -543,29 +552,29 @@ ORDER BY item.item_key
 LIMIT $4
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(scan)
         .bind(after)
         .bind(i64::from(limit))
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?)
     }
 
     pub async fn put_page(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         scan: Uuid,
         items: &[Item],
         absent: &[String],
         terminal: Option<ScanStatus>,
     ) -> Result<(), CatalogError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let user_id = check_target(&mut tx, target).await?;
         let started_at: time::OffsetDateTime = sqlx::query_scalar(
             r#"
 SELECT started_at
 FROM catalog_scans
-WHERE id = $1 AND source_id = $2 AND status = 'running'
+WHERE id = $1 AND library_id = $2 AND status = 'running'
 "#,
         )
         .bind(scan)
@@ -579,7 +588,7 @@ SELECT EXISTS(
     SELECT 1
     FROM catalog_scans
     WHERE
-        source_id = $1
+        library_id = $1
         AND status IN ('complete', 'partial')
 )
 "#,
@@ -614,7 +623,7 @@ SET
     = CASE
         WHEN
             $3 = 'partial'
-            THEN coalesce(retry_at, scan_retry_at(source_id, retries, 3600))
+            THEN coalesce(retry_at, scan_retry_at(library_id, retries, 3600))
         ELSE retry_at
     END,
     item_count = item_count + $2, status = coalesce(
@@ -647,12 +656,12 @@ SET
     removed_at = clock_timestamp(), version_at = clock_timestamp(),
     version_artifact = $5, version_write = NULL, version_scan = $2,
     valid_from
-    = (SELECT revision + 1 FROM catalog_source_updates WHERE source_id = $1)
+    = (SELECT revision + 1 FROM catalog_library_updates WHERE library_id = $1)
 FROM catalog_sightings seen
 WHERE
-    item.source_id = $1 AND item.item_key = any($4)
+    item.library_id = $1 AND item.item_key = any($4)
     AND item.tracked AND item.removed_at IS NULL
-    AND seen.source_id = item.source_id AND seen.item_key = item.item_key
+    AND seen.library_id = item.library_id AND seen.item_key = item.item_key
     AND seen.scan_id IS DISTINCT FROM $2 AND seen.observed_at <= $3
 "#,
             )
@@ -674,12 +683,12 @@ WHERE
         if terminal == Some(ScanStatus::Complete) {
             sqlx::query(
                 r#"
-UPDATE catalog_source_updates
+UPDATE catalog_library_updates
 SET restore_pending = FALSE, revision = revision + 1
-WHERE source_id = $1 AND restore_pending AND NOT EXISTS (
+WHERE library_id = $1 AND restore_pending AND NOT EXISTS (
     SELECT 1 FROM sync_writes
     WHERE
-        source_id = $1 AND attempts > 0 AND acknowledged_at IS NULL
+        library_id = $1 AND attempts > 0 AND acknowledged_at IS NULL
         AND status IN ('uncertain', 'dispatching', 'reading_back')
 )
 "#,
@@ -699,7 +708,7 @@ WHERE source_id = $1 AND restore_pending AND NOT EXISTS (
                 r#"
 INSERT INTO activity (
     user_id,
-    kind, status, source_id, title, scan_id, scan_item_count
+    kind, status, library_id, title, scan_id, scan_item_count
 )
 SELECT
     $1 AS user_id,
@@ -709,7 +718,7 @@ SELECT
     s.display_name,
     scan.id AS scan_id, scan.item_count AS scan_item_count
 FROM catalog_scans scan
-JOIN sources s ON s.id = scan.source_id
+JOIN libraries s ON s.id = scan.library_id
 WHERE scan.id = $3
 "#,
             )
@@ -723,8 +732,8 @@ WHERE scan.id = $3
         Ok(())
     }
 
-    pub async fn retire(&self, target: &SourceTarget, key: &str) -> Result<(), CatalogError> {
-        let mut tx = self.0.begin().await?;
+    pub async fn retire(&self, target: &LibraryTarget, key: &str) -> Result<(), CatalogError> {
+        let mut tx = self.pool.begin().await?;
         check_target(&mut tx, target).await?;
         let retired = sqlx::query(
             r#"
@@ -733,9 +742,9 @@ SET
     removed_at = clock_timestamp(), version_at = clock_timestamp(),
     version_artifact = $3, version_write = NULL, version_scan = NULL,
     valid_from
-    = (SELECT revision + 1 FROM catalog_source_updates WHERE source_id = $1)
+    = (SELECT revision + 1 FROM catalog_library_updates WHERE library_id = $1)
 WHERE
-    source_id = $1
+    library_id = $1
     AND item_key = $2
     AND removed_at IS NULL
 "#,
@@ -761,17 +770,17 @@ WITH failed AS (
         status = 'failed', error = $2, finished_at = CURRENT_TIMESTAMP,
         retry_at = CASE
             WHEN $4 THEN CURRENT_TIMESTAMP
-            ELSE SCAN_RETRY_AT(source_id, retries, $3)
+            ELSE SCAN_RETRY_AT(library_id, retries, $3)
         END
     WHERE
         id = $1
         AND status = 'running'
-    RETURNING id, source_id, item_count
+    RETURNING id, library_id, item_count
 )
 
 INSERT INTO activity (
     user_id,
-    kind, status, source_id, title, summary, scan_id, scan_item_count
+    kind, status, library_id, title, summary, scan_id, scan_item_count
 )
 SELECT
     c.user_id,
@@ -782,7 +791,7 @@ SELECT
     $2 AS summary,
     failed.id AS scan_id, failed.item_count AS scan_item_count
 FROM failed
-JOIN sources s ON s.id = failed.source_id
+JOIN libraries s ON s.id = failed.library_id
 JOIN connections c ON c.id = s.connection_id
 "#,
         )
@@ -790,17 +799,17 @@ JOIN connections c ON c.id = s.connection_id
         .bind(&error.message)
         .bind(error.background_retry_seconds())
         .bind(error.code == ApplicationErrorCode::LibraryNotFound)
-        .execute(&self.0)
+        .execute(&self.pool)
         .await?;
         Ok(())
     }
 
     pub(crate) async fn record_batch(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         items: &[Item],
     ) -> Result<(), CatalogError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         let user = check_target(&mut tx, target).await?;
         record_items(
             &mut tx,
@@ -822,12 +831,12 @@ JOIN connections c ON c.id = s.connection_id
     pub async fn items(
         &self,
         user_id: Uuid,
-        sources: &[Uuid],
+        libraries: &[Uuid],
     ) -> Result<Vec<(Uuid, Item)>, CatalogError> {
-        for &source in sources {
-            self.owns(user_id, source).await?;
+        for &library_id in libraries {
+            self.require_ownership(user_id, library_id).await?;
         }
-        snapshot::items(&mut *self.0.acquire().await?, sources, None).await
+        snapshot::items(&mut *self.pool.acquire().await?, libraries, None).await
     }
 }
 
@@ -837,9 +846,9 @@ pub(crate) async fn queue_scans(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
-INSERT INTO catalog_scans (id, source_id, status)
-SELECT gen_random_uuid() AS id, id AS source_id, 'queued' AS status
-FROM sources
+INSERT INTO catalog_scans (id, library_id, status)
+SELECT gen_random_uuid() AS id, id AS library_id, 'queued' AS status
+FROM libraries
 WHERE
     connection_id = $1 AND included AND removed_at IS NULL
     AND availability = 'available'
@@ -854,7 +863,7 @@ ON CONFLICT DO NOTHING
 
 pub(crate) async fn check_target(
     tx: &mut sqlx::PgConnection,
-    target: &SourceTarget,
+    target: &LibraryTarget,
 ) -> Result<Uuid, CatalogError> {
     sqlx::query_scalar(
         r#"
@@ -864,7 +873,7 @@ WITH provider AS (
 )
 
 SELECT c.user_id
-FROM sources s
+FROM libraries s
 JOIN connections c ON c.id = s.connection_id
 JOIN provider p ON p.provider_id = c.provider_id
 WHERE
@@ -892,18 +901,18 @@ FOR SHARE OF c
 
 async fn advance(
     tx: &mut sqlx::PgConnection,
-    source: Uuid,
+    library_id: Uuid,
     addresses: bool,
 ) -> Result<i64, CatalogError> {
     Ok(sqlx::query_scalar(
         r#"
-UPDATE catalog_source_updates
+UPDATE catalog_library_updates
 SET revision = revision + 1, addresses = addresses + $2
-WHERE source_id = $1
+WHERE library_id = $1
 RETURNING revision
 "#,
     )
-    .bind(source)
+    .bind(library_id)
     .bind(i64::from(addresses))
     .fetch_one(tx)
     .await?)

@@ -112,7 +112,7 @@ impl GitCache {
             .map_err(git_error)
             .flatten();
         if let Err(error) = removal {
-            tracing::warn!(source = id, %error, "Mapping cache cleanup deferred");
+            tracing::warn!(source.id = id, %error, "mapping cache cleanup deferred");
         }
     }
 
@@ -208,7 +208,7 @@ fn collect_garbage(path: &Path) {
         .stderr(Stdio::null())
         .status();
     if !status.is_ok_and(|status| status.success()) {
-        tracing::warn!(cache = %path.display(), "Mapping cache garbage collection failed");
+        tracing::warn!(cache = %path.display(), "mapping cache garbage collection failed");
     }
 }
 

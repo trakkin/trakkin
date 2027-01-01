@@ -35,7 +35,7 @@ impl ConnectionStore {
             return Err(ConnectionError::Busy);
         }
         let libraries: Vec<Uuid> =
-            sqlx::query_scalar("SELECT id FROM sources WHERE connection_id = $1 FOR UPDATE")
+            sqlx::query_scalar("SELECT id FROM libraries WHERE connection_id = $1 FOR UPDATE")
                 .bind(connection_id)
                 .fetch_all(&mut *tx)
                 .await?;
@@ -43,7 +43,7 @@ impl ConnectionStore {
             return Err(ConnectionError::Busy);
         }
         suspend(&mut tx, &libraries, true).await?;
-        sqlx::query("UPDATE sources SET included = FALSE WHERE connection_id = $1")
+        sqlx::query("UPDATE libraries SET included = FALSE WHERE connection_id = $1")
             .bind(connection_id)
             .execute(&mut *tx)
             .await?;
@@ -84,8 +84,8 @@ WHERE id = $1
             sqlx::query(
                 r#"
 DELETE FROM sync_policies WHERE id IN (
-    SELECT p.policy_id FROM sync_policy_sources p
-    JOIN sources s ON s.id = p.source_id
+    SELECT p.policy_id FROM sync_policy_libraries p
+    JOIN libraries s ON s.id = p.library_id
     WHERE s.connection_id = $1
 )
 "#,
@@ -129,7 +129,9 @@ pub(super) async fn suspend(
         r#"
 SELECT id, name, enabled FROM sync_policies
 WHERE
-    id IN (SELECT policy_id FROM sync_policy_sources WHERE source_id = any($1))
+    id IN (
+        SELECT policy_id FROM sync_policy_libraries WHERE library_id = any($1)
+    )
 ORDER BY id
 FOR UPDATE
 "#,
@@ -165,7 +167,7 @@ SET status = 'failed', planning_lease = NULL, planning_until = NULL
 WHERE
     status IN ('queued', 'planning', 'applying', 'awaiting_review', 'previewed')
     AND (policy_id = any($1) OR id IN (
-        SELECT run_id FROM sync_writes WHERE source_id = any($2)
+        SELECT run_id FROM sync_writes WHERE library_id = any($2)
     ))
 RETURNING id
 "#,
@@ -194,7 +196,7 @@ UPDATE catalog_scans
 SET
     status = 'failed', finished_at = current_timestamp,
     error = 'The library was disconnected or deselected.'
-WHERE source_id = any($1) AND status IN ('queued', 'running')
+WHERE library_id = any($1) AND status IN ('queued', 'running')
 "#,
     )
     .bind(libraries)
@@ -212,7 +214,7 @@ async fn has_unconfirmed_writes(
 SELECT EXISTS(
     SELECT 1 FROM sync_writes
     WHERE
-        source_id = ANY($1) AND attempts > 0
+        library_id = ANY($1) AND attempts > 0
         AND status IN ('uncertain', 'dispatching', 'reading_back')
 )
 "#,
@@ -231,7 +233,7 @@ async fn deletion_impact(
 SELECT
     c.id AS connection_id,
     (
-        SELECT count(*) FROM sources
+        SELECT count(*) FROM libraries
         WHERE connection_id = c.id
     ) AS library_count,
     (

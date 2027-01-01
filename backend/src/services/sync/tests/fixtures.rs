@@ -3,9 +3,9 @@ use uuid::Uuid;
 
 use crate::{
     models::catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, Status},
-    services::sync::{PreviewRequest, Rules},
+    services::sync::{Route, Rules},
     storage::mappings::ContentMappings,
-    testing::{request, tracked, value},
+    testing::{route, tracked, value},
 };
 
 pub(super) const A: Uuid = Uuid::from_u128(1);
@@ -33,14 +33,14 @@ pub(super) fn mappings(statements: &[&str]) -> ContentMappings {
     }
 }
 
-pub(super) fn decision_request() -> PreviewRequest {
-    PreviewRequest {
+pub(super) fn decision_request() -> Route {
+    Route {
         rules: Rules {
             create_entries: true,
             derive_status: true,
             ..Default::default()
         },
-        ..request([A, B], [TRACKER])
+        ..route([A, B], [TRACKER])
     }
 }
 

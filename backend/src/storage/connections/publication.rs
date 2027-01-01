@@ -204,7 +204,7 @@ async fn publish_libraries(
 SELECT
     id, account_id, provider_key_namespace, provider_key_value,
     availability, kind_namespace, kind_name
-FROM sources
+FROM libraries
 WHERE connection_id = $1
 "#,
     )
@@ -246,7 +246,7 @@ WHERE connection_id = $1
         };
         sqlx::query(
             r#"
-INSERT INTO sources (
+INSERT INTO libraries (
     id, connection_id, account_id, provider_key_namespace,
     provider_key_value, display_name, icon, kind_namespace, kind_name,
     availability, first_seen_at, last_seen_at, removed_at
@@ -289,7 +289,7 @@ DO UPDATE SET
         changed = true;
         sqlx::query(
             r#"
-UPDATE sources
+UPDATE libraries
 SET
     availability = 'removed', removed_at = current_timestamp,
     last_seen_at = current_timestamp

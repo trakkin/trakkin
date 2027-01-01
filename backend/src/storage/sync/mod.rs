@@ -11,7 +11,7 @@ mod runs;
 mod work;
 
 pub use crate::models::sync::{Lock, LockMode, RunStatus};
-pub use delivery::{ClaimedWrite, Delivery, HistoryReservation};
+pub use delivery::{ClaimedWrite, Delivery, Dispatch, HistoryReservation};
 pub use findings::{Finding, FindingItem, FindingItemPage, FindingPage};
 pub use planning::RunTrigger;
 pub(crate) use recovery::UndoWrite;
@@ -31,7 +31,9 @@ use evidence::{evidence_current, supersede};
 use review::release_event;
 
 #[derive(Clone)]
-pub struct SyncStore(PgPool);
+pub struct SyncStore {
+    pool: PgPool,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
@@ -41,9 +43,9 @@ pub enum SyncError {
     Random(#[from] getrandom::Error),
     #[error("{0}")]
     Invalid(String),
-    #[error("this policy already has an active run")]
+    #[error("This policy already has an active run.")]
     ActiveRun,
-    #[error("the policy or run changed")]
+    #[error("The policy or run changed. Reload it and try again.")]
     Changed,
 }
 
@@ -71,16 +73,16 @@ pub enum WriteStatus {
 #[schema(description = "One execution of a policy, catalog edit or recovery.")]
 pub struct Run {
     pub id: Uuid,
-    #[doc = "Absent for catalog edits, recovery and removed policies."]
+    /// Absent for catalog edits, recovery and removed policies.
     pub policy_id: Option<Uuid>,
     pub trigger: RunTrigger,
     pub review_token: Uuid,
     pub name: String,
     pub status: RunStatus,
     pub finding_count: i64,
-    #[doc = "Number of proposals across all pages, regardless of delivery status."]
+    /// Number of proposals across all pages, regardless of delivery status.
     pub write_count: i64,
-    #[doc = "Unix time in milliseconds."]
+    /// Unix time in milliseconds.
     pub created_at: i64,
 }
 
@@ -90,7 +92,7 @@ pub struct RunDetail {
     pub impact: ReviewImpact,
     pub coverage: Option<crate::models::sync::PlanCoverage>,
     pub mapping_revision: Option<String>,
-    pub request: Option<crate::models::sync::PreviewRequest>,
+    pub route: Option<crate::models::sync::Route>,
     pub run: Run,
     pub groups: Vec<WriteGroup>,
     pub writes: Vec<WriteDetail>,
@@ -104,14 +106,14 @@ pub struct RunDetail {
 )]
 pub struct ReviewImpact {
     pub pending: i64,
-    #[doc = "Writes that would add a new library entry."]
+    /// Writes that would add a new library entry.
     pub entries: i64,
     pub entry_removals: i64,
-    #[doc = "Writes that explicitly append history."]
+    /// Writes that explicitly append history.
     pub history: i64,
-    #[doc = "Writes that mark an item watched without saying when."]
+    /// Writes that mark an item watched without saying when.
     pub undated: i64,
-    #[doc = "Writes that would clear at least one field."]
+    /// Writes that would clear at least one field.
     pub clearances: i64,
     pub rating_changes: i64,
     pub status_changes: i64,
@@ -138,7 +140,7 @@ pub struct WriteGroup {
 #[derive(Debug, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteDetail {
-    pub artwork_source_id: Uuid,
+    pub artwork_library_id: Uuid,
     pub artwork_item_key: String,
     #[sqlx(json)]
     pub artwork: crate::models::catalog::Artwork,
@@ -162,7 +164,7 @@ pub struct WriteDetail {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectReceipt {
-    pub channel: crate::models::catalog::Selection,
+    pub channel: crate::models::catalog::Channel,
     pub field: Option<crate::models::catalog::Field>,
     pub event: Option<String>,
     pub confirmed: bool,
@@ -179,6 +181,7 @@ impl From<CatalogError> for SyncError {
 }
 
 impl From<SyncError> for ApplicationError {
+    #[track_caller]
     fn from(error: SyncError) -> Self {
         match error {
             SyncError::Random(error) => error.into(),
@@ -186,16 +189,13 @@ impl From<SyncError> for ApplicationError {
             SyncError::Changed | SyncError::ActiveRun => {
                 Self::new(ApplicationErrorCode::SyncChanged, error.to_string())
             }
-            SyncError::Database(error) => {
-                tracing::error!(%error, "sync storage failed");
-                Self::internal("sync storage failed")
-            }
+            SyncError::Database(error) => error.into(),
         }
     }
 }
 
 impl SyncStore {
     pub fn new(pool: PgPool) -> Self {
-        Self(pool)
+        Self { pool }
     }
 }

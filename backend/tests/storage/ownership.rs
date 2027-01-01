@@ -75,7 +75,7 @@ UPDATE provider_installations
 SET metadata = '{"icon": "data:image/png;base64,iVBORw0KGgo="}'
 "#,
         "UPDATE connections SET icon = 'avatar'",
-        "UPDATE sources SET icon = 'composite'",
+        "UPDATE libraries SET icon = 'composite'",
     ] {
         sqlx::query(statement)
             .execute(&database.pool)

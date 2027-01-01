@@ -1,6 +1,6 @@
 use trakkin::models::{
-    catalog::{CapabilityProfile, Field, FieldProfile, FieldValue, ItemValue, Selection, State},
-    sync::{PreviewRequest, ProgressCounting, Resolver, Rules, Selected},
+    catalog::{CapabilityProfile, Channel, Field, FieldProfile, FieldValue, ItemValue, State},
+    sync::{ChannelRule, ProgressCounting, Resolver, Route, Rules},
 };
 use uuid::Uuid;
 
@@ -43,21 +43,21 @@ pub fn capabilities(id: &str, fields: Vec<FieldProfile>) -> CapabilityProfile {
     }
 }
 
-pub fn selected(data: Selection, resolver: Resolver) -> Selected {
-    Selected { data, resolver }
+pub fn selected(data: Channel, resolver: Resolver) -> ChannelRule {
+    ChannelRule {
+        channel: data,
+        resolver,
+    }
 }
 
 /// Syncs the progress of some libraries to others.
-pub fn request(
-    sources: impl Into<Vec<Uuid>>,
-    destinations: impl Into<Vec<Uuid>>,
-) -> PreviewRequest {
-    PreviewRequest {
+pub fn route(sources: impl Into<Vec<Uuid>>, destinations: impl Into<Vec<Uuid>>) -> Route {
+    Route {
         sources: sources.into(),
         destinations: destinations.into(),
         progress_counting: ProgressCounting::Contiguous,
         rules: Rules::default(),
-        selections: vec![selected(Selection::Progress, Resolver::Union)],
+        channels: vec![selected(Channel::Progress, Resolver::Union)],
         memberships: Vec::new(),
     }
 }

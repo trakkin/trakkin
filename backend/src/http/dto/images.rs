@@ -10,13 +10,13 @@ use crate::models::catalog;
     description = "Paths to the pictures of an item, by shape. A shape the provider did not supply is null."
 )]
 pub(crate) struct Artwork {
-    #[doc = "Taller than wide, such as a poster or a cover."]
+    /// Taller than wide, such as a poster or a cover.
     #[schema(required = true)]
     pub portrait: Option<String>,
-    #[doc = "Wider than tall, such as a backdrop or an episode still."]
+    /// Wider than tall, such as a backdrop or an episode still.
     #[schema(required = true)]
     pub landscape: Option<String>,
-    #[doc = "As wide as tall, such as an album cover."]
+    /// As wide as tall, such as an album cover.
     #[schema(required = true)]
     pub square: Option<String>,
 }
@@ -24,7 +24,7 @@ pub(crate) struct Artwork {
 impl Artwork {
     pub(super) fn from_item(
         artwork: &catalog::Artwork,
-        source_id: Uuid,
+        library_id: Uuid,
         item_key: &str,
         public_url: &PublicUrl,
     ) -> Self {
@@ -32,7 +32,7 @@ impl Artwork {
             key.as_ref().map(|_| {
                 let key = hex::encode(item_key);
                 public_url.path(&format!(
-                    "/api/v1/sources/{source_id}/items/{key}/artwork/{shape}"
+                    "/api/v1/libraries/{library_id}/items/{key}/artwork/{shape}"
                 ))
             })
         };
@@ -53,6 +53,6 @@ pub(super) fn connection_icon(connection_id: Uuid, public_url: &PublicUrl) -> St
     public_url.path(&format!("/api/v1/connections/{connection_id}/icon"))
 }
 
-pub(super) fn source_icon(source_id: Uuid, public_url: &PublicUrl) -> String {
-    public_url.path(&format!("/api/v1/sources/{source_id}/icon"))
+pub(super) fn library_icon(library_id: Uuid, public_url: &PublicUrl) -> String {
+    public_url.path(&format!("/api/v1/libraries/{library_id}/icon"))
 }

@@ -4,9 +4,10 @@ use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use super::{SyncError, WriteStatus, policies::check_routes, review::settle};
+use crate::error::ApplicationError;
 use crate::models::{
     catalog::Item,
-    sync::{ContentEvidence, Lock, Policy, ProposedWrite, same_values},
+    sync::{ContentEvidence, Lock, Plan, Policy, ProposedWrite, Route, same_values},
 };
 
 #[derive(FromRow)]
@@ -45,11 +46,11 @@ SELECT w.id, w.document, i.valid_from, i.document AS item
 FROM sync_writes w
 JOIN catalog_items i
     ON
-        i.source_id = w.source_id AND i.item_key = w.item_key
+        i.library_id = w.library_id AND i.item_key = w.item_key
 WHERE
     w.run_id = $1 AND w.status = $3 AND i.removed_at IS NULL
     AND ($2::UUID[] IS NULL OR w.id = ANY($2))
-ORDER BY i.source_id, i.item_key
+ORDER BY i.library_id, i.item_key
 FOR UPDATE OF i
 "#,
     )
@@ -64,7 +65,7 @@ SELECT w.id, l.document
 FROM catalog_locks l
 JOIN sync_catalogs s USING (catalog)
 JOIN sync_writes w
-    ON w.source_id = s.id AND w.item_key = l.item_key
+    ON w.library_id = s.id AND w.item_key = l.item_key
 WHERE
     w.run_id = $1 AND w.status = $3
     AND ($2::UUID[] IS NULL OR w.id = ANY($2))
@@ -159,6 +160,12 @@ pub(super) async fn dispatchable(
     tx: &mut PgConnection,
     run: Uuid,
     ids: &[Uuid],
+    replay: impl AsyncFnOnce(
+        &mut PgConnection,
+        Uuid,
+        &Route,
+        &[String],
+    ) -> Result<Plan, ApplicationError>,
 ) -> Result<Option<Vec<Uuid>>, SyncError> {
     let RunEvidence {
         user_id,
@@ -173,7 +180,7 @@ pub(super) async fn dispatchable(
         Freshness::Replayable if !manual => {}
         Freshness::Replayable | Freshness::Invalid => return Ok(None),
     }
-    let Some(request) = evidence.request.as_ref() else {
+    let Some(route) = evidence.route.as_ref() else {
         return Ok(None);
     };
     let rows: Vec<(Uuid, Json<ProposedWrite>, Vec<u8>)> = sqlx::query_as(
@@ -194,7 +201,8 @@ WHERE run_id = $1 AND id = ANY($2) AND candidate_digest IS NOT NULL
         .iter()
         .flat_map(|(_, write, _)| write.references.iter().cloned())
         .collect::<Vec<_>>();
-    let Ok(current) = crate::services::sync::replay(tx, user_id, request, &references).await else {
+    // Recheck against the same snapshot that will authorize dispatch.
+    let Ok(current) = replay(tx, user_id, route, &references).await else {
         return Ok(None);
     };
     let Some(fresh) = current.evidence else {
@@ -226,7 +234,7 @@ async fn check(
             .await?;
         let live: Option<Policy> = sqlx::query_as(
             r#"
-SELECT p.id, p.revision, p.name, p.enabled, p.review, p.request
+SELECT p.id, p.revision, p.name, p.enabled, p.review, p.route
 FROM sync_policies p
 JOIN sync_runs r ON r.policy_id = p.id
 WHERE r.id = $1 AND p.revision = r.policy_revision
@@ -260,8 +268,8 @@ FOR NO KEY UPDATE OF p
             r#"
 SELECT p.id, p.revision
 FROM sync_policies p
-JOIN sync_policy_sources s ON s.policy_id = p.id
-WHERE p.enabled AND s.source_id = ANY($1) AND s.role = 'destination'
+JOIN sync_policy_libraries s ON s.policy_id = p.id
+WHERE p.enabled AND s.library_id = ANY($1) AND s.role = 'destination'
 ORDER BY p.id
 FOR SHARE OF p
 "#,

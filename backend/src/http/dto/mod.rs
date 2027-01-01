@@ -7,19 +7,10 @@ pub(super) mod logs;
 pub(super) mod mappings;
 pub(super) mod providers;
 pub(super) mod scalars;
-pub(super) mod sources;
 pub(super) mod sync;
-pub(super) mod value;
 
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::OffsetDateTime;
 
-use crate::error::{ApplicationError, ApplicationErrorCode};
-
-pub(super) fn timestamp(value: OffsetDateTime) -> Result<String, ApplicationError> {
-    value.format(&Rfc3339).map_err(|_| {
-        ApplicationError::new(
-            ApplicationErrorCode::Internal,
-            "timestamp could not be represented",
-        )
-    })
+pub(super) fn timestamp(value: OffsetDateTime) -> i64 {
+    value.unix_timestamp_nanos().div_euclid(1_000_000) as i64
 }

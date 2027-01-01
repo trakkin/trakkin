@@ -11,7 +11,7 @@ use trakkin_mappings_language::{
 use uuid::Uuid;
 
 use super::{
-    FindingKind, Findings, PreviewRequest,
+    FindingKind, Findings, Route,
     acquire::{self, LookupStatus, Lookups},
     coverage::{Graph, UnitKey, address_unit, item_units},
 };
@@ -23,7 +23,7 @@ use crate::{
 
 pub(super) struct Matching<'a> {
     pub lookups: Option<&'a Lookups>,
-    request: &'a PreviewRequest,
+    route: &'a Route,
     counterparts: BTreeMap<Uuid, BTreeSet<Uuid>>,
     profiles: &'a BTreeMap<Uuid, Profile>,
     precedences: &'a BTreeMap<Uuid, IdentifierPrecedence>,
@@ -43,17 +43,17 @@ struct Reach {
 
 impl<'a> Matching<'a> {
     pub(super) fn new(
-        request: &'a PreviewRequest,
+        route: &'a Route,
         profiles: &'a BTreeMap<Uuid, Profile>,
         precedences: &'a BTreeMap<Uuid, IdentifierPrecedence>,
     ) -> Self {
         let mut counterparts = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
-        let routes = request
+        let routes = route
             .sources
             .iter()
-            .flat_map(|&source| request.destinations.iter().map(move |&d| (source, d)))
+            .flat_map(|&source| route.destinations.iter().map(move |&d| (source, d)))
             .chain(
-                request
+                route
                     .memberships
                     .iter()
                     .map(|route| (route.source, route.destination)),
@@ -64,7 +64,7 @@ impl<'a> Matching<'a> {
         }
         Self {
             lookups: None,
-            request,
+            route,
             counterparts,
             profiles,
             precedences,
@@ -81,7 +81,7 @@ impl<'a> Matching<'a> {
         let Some(lookups) = self.lookups else {
             return LookupStatus::Complete;
         };
-        if !self.request.destinations.contains(&destination) {
+        if !self.route.destinations.contains(&destination) {
             return LookupStatus::Complete;
         }
         let mut status = LookupStatus::Complete;
@@ -92,7 +92,7 @@ impl<'a> Matching<'a> {
                 None if root
                     .split_once("://")
                     .is_some_and(|(ns, _)| self.acquires(&destination, ns))
-                    && acquire::eligible(self.request, source, destination, item) =>
+                    && acquire::eligible(self.route, source, destination, item) =>
                 {
                     status = LookupStatus::Pending
                 }
@@ -370,7 +370,7 @@ fn anchor(
             let lookup = matching.lookup(*library, item, *counterpart, &native);
             if lookup == LookupStatus::Failed {
                 blocked.insert(*counterpart);
-            } else if matching.request.destinations.contains(counterpart) && entries.len() > 1 {
+            } else if matching.route.destinations.contains(counterpart) && entries.len() > 1 {
                 blocked.insert(*counterpart);
                 findings.item(
                     FindingKind::IdentifierConflict,
@@ -451,7 +451,7 @@ fn anchor(
                     blocked.insert(*counterpart);
                     continue;
                 }
-                if matching.request.destinations.contains(counterpart) && matched.len() > 1 {
+                if matching.route.destinations.contains(counterpart) && matched.len() > 1 {
                     findings.item(
                         FindingKind::IdentifierConflict,
                         *library,

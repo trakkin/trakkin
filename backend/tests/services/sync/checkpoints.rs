@@ -59,7 +59,7 @@ async fn a_version_and_a_library_can_be_restored_until_their_history_expires() {
     harness.gateway.set_progress(["10"], 3);
     harness.gateway.set_progress(["20"], 4);
     let library = || RecoveryTarget::Library {
-        source: DESTINATION,
+        library_id: DESTINATION,
         checkpoint: checkpoint.id,
     };
     let restore = preview(&harness, library(), Protection::None).await;
@@ -76,7 +76,7 @@ async fn a_version_and_a_library_can_be_restored_until_their_history_expires() {
     assert_eq!(saved.len(), 3);
     assert_eq!(saved[1].valid_until, Some(saved[0].valid_from));
     let version = RecoveryTarget::Item {
-        source: DESTINATION,
+        library_id: DESTINATION,
         key: "10".into(),
         revision: saved[1].valid_from,
         fields: Some([progress()].into()),
@@ -99,7 +99,7 @@ async fn a_version_and_a_library_can_be_restored_until_their_history_expires() {
         keys.collect::<Vec<_>>()
     };
     assert_eq!(retained("anime 10").await, ["10"]);
-    sqlx::query("UPDATE sources SET availability = 'removed' WHERE id = $1")
+    sqlx::query("UPDATE libraries SET availability = 'removed' WHERE id = $1")
         .bind(DESTINATION)
         .execute(&harness.database.pool)
         .await
@@ -149,7 +149,7 @@ async fn undo_reverts_confirmed_changes_but_not_later_edits_or_unclear_results()
     let gap = sqlx::query(
         r#"
 DELETE FROM catalog_item_versions
-WHERE source_id = $1 AND item_key = $2 AND valid_from = $3
+WHERE library_id = $1 AND item_key = $2 AND valid_from = $3
 "#,
     )
     .bind(DESTINATION)
@@ -189,7 +189,7 @@ async fn approving_one_library_keeps_the_work_queued_for_another() {
     harness.scan().await;
     sync::scan(&harness.service.catalog, [SECOND_DESTINATION]).await;
     let mut draft = policy(false);
-    draft.request.destinations.push(SECOND_DESTINATION);
+    draft.route.destinations.push(SECOND_DESTINATION);
     let both = harness.save(draft).await;
     let run = harness.plan(&both, false).await;
     harness.deliver(&run).await;
@@ -203,7 +203,7 @@ async fn approving_one_library_keeps_the_work_queued_for_another() {
 
     let mut draft = policy(true);
     draft.name = "Independent destination".into();
-    draft.request.destinations = vec![SECOND_DESTINATION];
+    draft.route.destinations = vec![SECOND_DESTINATION];
     let other = harness.save(draft).await;
     let queued = harness.service.start(ADMIN_ID, other.id, false).await;
     harness
@@ -232,7 +232,7 @@ async fn a_removal_needs_its_own_approval_and_can_be_undone() {
     *harness.gateway.removals.lock().unwrap() = true;
     harness.scan().await;
     let mut draft = policy(true);
-    draft.request.rules.review_removals = true;
+    draft.route.rules.review_removals = true;
     let policy = harness.save(draft).await;
     let mut removed = item("10", 0);
     removed.state.as_mut().unwrap().tracked = false;

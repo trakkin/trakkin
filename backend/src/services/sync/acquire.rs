@@ -4,7 +4,7 @@ use trakkin_provider_sdk::{ClientError, common::FailureKind};
 use uuid::Uuid;
 
 use super::{
-    ContentEvidence, FindingKind, Findings, PreviewRequest, PreviewService, Selection,
+    Channel, ContentEvidence, FindingKind, Findings, PreviewService, Route,
     coverage::{Coverage, Graph, address_unit, item_units},
     fields,
     preview::Inputs,
@@ -34,33 +34,28 @@ pub(super) struct Acquisition {
     pub findings: Findings,
 }
 
-fn has_fields(request: &PreviewRequest, source: Uuid, destination: Uuid, item: &Item) -> bool {
+fn has_fields(route: &Route, source: Uuid, destination: Uuid, item: &Item) -> bool {
     item.state.as_ref().is_some_and(|state| {
         state.tracked
             && state.fields.iter().any(|value| {
                 value.value.is_some()
-                    && request.selections.iter().any(|selected| {
-                        selected.data.can_create_entry()
-                            && fields::scalar_fields(selected.data).contains(&value.field)
+                    && route.channels.iter().any(|selected| {
+                        selected.channel.can_create_entry()
+                            && fields::scalar_fields(selected.channel).contains(&value.field)
                     })
-                    || request.memberships.iter().any(|route| {
+                    || route.memberships.iter().any(|route| {
                         route.destination == destination && route.includes(source, value)
                     })
             })
     })
 }
 
-pub(super) fn eligible(
-    request: &PreviewRequest,
-    source: Uuid,
-    destination: Uuid,
-    item: &Item,
-) -> bool {
-    has_fields(request, source, destination, item)
-        || request
-            .selections
+pub(super) fn eligible(route: &Route, source: Uuid, destination: Uuid, item: &Item) -> bool {
+    has_fields(route, source, destination, item)
+        || route
+            .channels
             .iter()
-            .any(|s| matches!(s.data, Selection::Progress | Selection::History))
+            .any(|s| matches!(s.channel, Channel::Progress | Channel::History))
             && item.state.as_ref().is_some_and(|state| {
                 state.tracked
                     && state.fields.iter().any(|value| {
@@ -74,39 +69,39 @@ pub(super) fn eligible(
 }
 
 pub(super) fn required(
-    request: &PreviewRequest,
+    route: &Route,
     graph: &Graph,
     items: &[(Uuid, Item)],
     profiles: &BTreeMap<Uuid, Profile>,
     events: &[(Uuid, CatalogEvent)],
 ) -> Result<BTreeMap<Uuid, Vec<String>>, ApplicationError> {
-    if !request.rules.create_entries {
+    if !route.rules.create_entries {
         return Ok(BTreeMap::new());
     }
-    let progress = request
-        .selections
+    let progress = route
+        .channels
         .iter()
-        .any(|s| s.data == Selection::Progress);
+        .any(|s| s.channel == Channel::Progress);
     let plays = events
         .iter()
         .filter(|(_, record)| matches!(record.event.time, Moment::Instant(_)))
         .filter_map(|(id, record)| Some((*id, record.event.item.as_deref()?)))
         .collect::<BTreeSet<_>>();
     let mut required = BTreeMap::new();
-    for &destination in &request.destinations {
+    for &destination in &route.destinations {
         let Some(profile) = profiles.get(&destination) else {
             continue;
         };
         let mut coverage = Coverage::default();
         let mut observations = fields::Observations::default();
         for (source, item) in items {
-            if !request.sources.contains(source) || item.blocked.contains(&destination) {
+            if !route.sources.contains(source) || item.blocked.contains(&destination) {
                 continue;
             }
             if progress {
                 coverage.observe(item, *source, destination, false)?;
             }
-            if has_fields(request, *source, destination, item)
+            if has_fields(route, *source, destination, item)
                 || plays.contains(&(*source, item.key.as_str()))
             {
                 observations.insert(graph, item, *source, destination);
@@ -158,17 +153,17 @@ impl PreviewService {
     pub(super) async fn acquire(
         &self,
         user_id: Uuid,
-        request: &mut PreviewRequest,
+        route: &mut Route,
     ) -> Result<Acquisition, ApplicationError> {
         let mut acquired = Acquisition::default();
-        for &id in request.sources.iter().chain(&request.destinations) {
+        for &id in route.sources.iter().chain(&route.destinations) {
             let profile = async {
                 let target = self.catalog.target(user_id, id).await?;
                 self.catalog.profile(&target).await
             }
             .await;
             if let Err(error) = profile {
-                if request.sources.contains(&id) {
+                if route.sources.contains(&id) {
                     return Err(error);
                 }
                 acquired.unavailable.insert(id);
@@ -179,13 +174,13 @@ impl PreviewService {
                 );
             }
         }
-        request
+        route
             .destinations
             .retain(|id| !acquired.unavailable.contains(id));
-        request
+        route
             .memberships
             .retain(|route| !acquired.unavailable.contains(&route.destination));
-        if request.destinations.is_empty() {
+        if route.destinations.is_empty() {
             return Err(crate::storage::catalog::CatalogError::Unavailable.into());
         }
         Ok(acquired)
@@ -194,16 +189,16 @@ impl PreviewService {
     pub(super) async fn acquire_items(
         &self,
         user_id: Uuid,
-        request: &PreviewRequest,
+        route: &Route,
         previous: Option<&ContentEvidence>,
         acquired: &mut Acquisition,
     ) -> Result<Inputs, ApplicationError> {
         // Re-evaluate exact matches after each round. One lookup can satisfy many positions.
         loop {
             let input = self
-                .capture(user_id, request, previous, Some(acquired))
+                .capture(user_id, route, previous, Some(acquired))
                 .await?;
-            let mut pending = input.required(request)?;
+            let mut pending = input.required(route)?;
             for (destination, refs) in &mut pending {
                 if let Some(attempted) = acquired.lookups.get(destination) {
                     refs.retain(|reference| !attempted.contains_key(reference));

@@ -2,6 +2,7 @@ pub(super) mod activity;
 mod audit;
 pub(super) mod auth;
 pub(super) mod callbacks;
+pub(super) mod catalog;
 pub(super) mod connections;
 pub(super) mod images;
 pub(super) mod instance;
@@ -11,7 +12,6 @@ pub(super) mod notifications;
 pub(super) mod operations;
 pub(super) mod providers;
 pub(super) mod setup;
-pub(super) mod sources;
 pub(super) mod sync;
 pub(super) mod users;
 
@@ -38,7 +38,7 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
         .merge(notifications::router())
         .merge(operations::router())
         .merge(providers::router())
-        .merge(sources::router())
+        .merge(catalog::router())
         .merge(sync::router());
     let audit = |resource| audit::Audit::new(&state, resource);
     let administration = Router::new()

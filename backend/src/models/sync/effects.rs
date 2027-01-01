@@ -2,13 +2,13 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Lock, LockMode, Selection, routes::channel};
+use super::{Channel, Lock, LockMode, routes::channel};
 use crate::models::catalog::{Field, FieldValue, Item, Profile, Status};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteEffects {
-    pub channels: BTreeSet<Selection>,
+    pub channels: BTreeSet<Channel>,
     pub all_lists: bool,
 }
 
@@ -27,18 +27,18 @@ impl WriteEffects {
 
     pub(crate) fn new(
         profile: Option<&Profile>,
-        operations: impl IntoIterator<Item = Selection>,
+        operations: impl IntoIterator<Item = Channel>,
         create: bool,
     ) -> Self {
         let mut effects = Self::default();
         for operation in operations
             .into_iter()
-            .chain(create.then_some(Selection::Status))
+            .chain(create.then_some(Channel::Status))
         {
             effects.channels.insert(operation);
             if let Some(extra) = profile.and_then(|p| p.write_effects.get(&operation)) {
                 effects.channels.extend(&extra.affects);
-                effects.all_lists |= extra.affects.contains(&Selection::Membership);
+                effects.all_lists |= extra.affects.contains(&Channel::Membership);
             }
         }
         effects
@@ -74,10 +74,10 @@ impl WriteEffects {
         let guard_pass = self.channels.iter().any(|c| {
             matches!(
                 c,
-                Selection::Progress | Selection::Status | Selection::Completions
+                Channel::Progress | Channel::Status | Channel::Completions
             )
         });
-        let guard_progress = self.channels.contains(&Selection::Status)
+        let guard_progress = self.channels.contains(&Channel::Status)
             && item
                 .state
                 .as_ref()

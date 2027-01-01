@@ -1,4 +1,4 @@
-pub use crate::models::catalog::SourceTarget;
+pub use crate::models::catalog::LibraryTarget;
 
 use std::collections::BTreeMap;
 
@@ -94,30 +94,30 @@ pub enum GatewayError {
 pub trait Gateway: Send + Sync {
     async fn list_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         cursor: Option<String>,
         limit: u32,
     ) -> Result<ItemPage, GatewayError>;
     async fn get_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, GatewayError>;
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, GatewayError>;
+    async fn describe(&self, target: &LibraryTarget) -> Result<Profile, GatewayError>;
     async fn lookup(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         references: Vec<String>,
     ) -> Result<Vec<Lookup>, GatewayError>;
     async fn write_batch(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, GatewayError>;
 
     async fn list_events(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         _: Option<String>,
         _: u32,
         _: Option<i64>,
@@ -126,17 +126,17 @@ pub trait Gateway: Send + Sync {
         Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
-    async fn get_event(&self, _: &SourceTarget, _: &str, _: &str) -> Result<Event, GatewayError> {
+    async fn get_event(&self, _: &LibraryTarget, _: &str, _: &str) -> Result<Event, GatewayError> {
         Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
-    async fn follow(&self, _: &SourceTarget) -> Result<Signals, GatewayError> {
+    async fn follow(&self, _: &LibraryTarget) -> Result<Signals, GatewayError> {
         Err(ClientError::Provider(wire::Failure::unsupported()).into())
     }
 
     async fn callback(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         _: Callback,
     ) -> Result<(u16, Vec<ChangeSignal>), GatewayError> {
         Err(ClientError::Provider(wire::Failure::unsupported()).into())
@@ -167,7 +167,7 @@ impl ProcessGateway {
 
     async fn admit(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
     ) -> Result<
         (
             ConnectionRead<'_, ProviderProcess>,
@@ -187,7 +187,7 @@ impl ProcessGateway {
 impl Gateway for ProcessGateway {
     async fn list_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         cursor: Option<String>,
         limit: u32,
     ) -> Result<ItemPage, GatewayError> {
@@ -204,7 +204,7 @@ impl Gateway for ProcessGateway {
 
     async fn get_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
@@ -238,7 +238,7 @@ impl Gateway for ProcessGateway {
             .collect()
     }
 
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, GatewayError> {
+    async fn describe(&self, target: &LibraryTarget) -> Result<Profile, GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
         let profile = client.describe(key(target), request_id()?).await?;
         let mut unsupported = std::collections::BTreeSet::new();
@@ -273,9 +273,9 @@ impl Gateway for ProcessGateway {
                         id: capabilities.id,
                         removable: capabilities.removable,
                         creatable: capabilities.creatable
-                            && !unsupported.contains(&Selection::Status),
+                            && !unsupported.contains(&Channel::Status),
                         append_history: capabilities.append_history
-                            && !unsupported.contains(&Selection::History),
+                            && !unsupported.contains(&Channel::History),
                         fields: capabilities
                             .fields
                             .into_iter()
@@ -317,7 +317,7 @@ impl Gateway for ProcessGateway {
                     deduplicates_operations: contract.deduplicates_operations,
                 }),
             list_events: profile.list_events,
-            write_events: profile.write_events && !unsupported.contains(&Selection::History),
+            write_events: profile.write_events && !unsupported.contains(&Channel::History),
             first_watch_only: profile.first_watch_only,
             follow: profile.follow,
             callbacks: profile.callbacks,
@@ -327,7 +327,7 @@ impl Gateway for ProcessGateway {
 
     async fn lookup(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         references: Vec<String>,
     ) -> Result<Vec<Lookup>, GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
@@ -356,7 +356,7 @@ impl Gateway for ProcessGateway {
 
     async fn list_events(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         cursor: Option<String>,
         limit: u32,
         since: Option<i64>,
@@ -388,7 +388,7 @@ impl Gateway for ProcessGateway {
 
     async fn get_event(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         item: &str,
         native_id: &str,
     ) -> Result<Event, GatewayError> {
@@ -400,7 +400,7 @@ impl Gateway for ProcessGateway {
         )
     }
 
-    async fn follow(&self, target: &SourceTarget) -> Result<Signals, GatewayError> {
+    async fn follow(&self, target: &LibraryTarget) -> Result<Signals, GatewayError> {
         use futures_util::StreamExt;
         let access = self.0.read_sync(target.connection).await?;
         let (mut client, retired) = access
@@ -422,7 +422,7 @@ impl Gateway for ProcessGateway {
 
     async fn callback(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         callback: Callback,
     ) -> Result<(u16, Vec<ChangeSignal>), GatewayError> {
         let (_access, mut client) = self.admit(target).await?;
@@ -457,7 +457,7 @@ impl Gateway for ProcessGateway {
 
     async fn write_batch(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, GatewayError> {
         let writes = writes
@@ -535,21 +535,21 @@ impl Gateway for ProcessGateway {
     }
 }
 
-fn channel(channel: i32) -> Option<Selection> {
+fn channel(channel: i32) -> Option<Channel> {
     Some(match wire::Channel::try_from(channel) {
-        Ok(wire::Channel::Progress) => Selection::Progress,
-        Ok(wire::Channel::Rating) => Selection::Rating,
-        Ok(wire::Channel::Status) => Selection::Status,
-        Ok(wire::Channel::Dates) => Selection::Dates,
-        Ok(wire::Channel::Completions) => Selection::Completions,
-        Ok(wire::Channel::History) => Selection::History,
-        Ok(wire::Channel::Membership) => Selection::Membership,
-        Ok(wire::Channel::Notes) => Selection::Notes,
+        Ok(wire::Channel::Progress) => Channel::Progress,
+        Ok(wire::Channel::Rating) => Channel::Rating,
+        Ok(wire::Channel::Status) => Channel::Status,
+        Ok(wire::Channel::Dates) => Channel::Dates,
+        Ok(wire::Channel::Completions) => Channel::Completions,
+        Ok(wire::Channel::History) => Channel::History,
+        Ok(wire::Channel::Membership) => Channel::Membership,
+        Ok(wire::Channel::Notes) => Channel::Notes,
         _ => return None,
     })
 }
 
-fn key(target: &SourceTarget) -> wire::Key {
+fn key(target: &LibraryTarget) -> wire::Key {
     wire::Key::new(&target.namespace, &target.key)
 }
 

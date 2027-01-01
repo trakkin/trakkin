@@ -4,12 +4,11 @@ use std::{
     time::Duration,
 };
 
-use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Policy, PolicyDraft, Preview, PreviewRequest, PreviewService, ProposedWrite, WriteEffects,
-    planner, policy::validate_request,
+    Edit, Plan, Policy, PolicyDraft, PreviewService, ProposedWrite, Route, WriteEffects, planner,
+    policy::validate_route,
 };
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
@@ -31,13 +30,6 @@ pub struct SyncService {
     pub store: SyncStore,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Edit {
-    pub fields: Vec<FieldValue>,
-    pub lock: Option<LockMode>,
-}
-
 impl SyncService {
     pub fn new(catalog: CatalogService, mappings: Arc<MappingStore>, store: SyncStore) -> Self {
         let preview = PreviewService {
@@ -57,18 +49,18 @@ impl SyncService {
         existing: Option<(Uuid, i64)>,
         draft: PolicyDraft,
     ) -> Result<Policy, ApplicationError> {
-        validate_request(&draft.request)?;
+        validate_route(&draft.route)?;
         if draft.name.trim().is_empty() || draft.name.len() > 160 {
             return Err(invalid("policy name must contain between 1 and 160 bytes"));
         }
-        let mut destinations: BTreeSet<_> = draft.request.destinations.iter().copied().collect();
+        let mut destinations: BTreeSet<_> = draft.route.destinations.iter().copied().collect();
         for policy in self.store.policies(user_id).await? {
             if policy.draft.enabled && existing.is_none_or(|(id, _)| policy.id != id) {
-                destinations.extend(policy.draft.request.destinations);
+                destinations.extend(policy.draft.route.destinations);
             }
         }
         let mut profiles = BTreeMap::new();
-        destinations.extend(&draft.request.sources);
+        destinations.extend(&draft.route.sources);
         for destination in destinations {
             if let Ok(target) = self.catalog.target(user_id, destination).await
                 && let Ok(profile) = self.catalog.profile(&target).await
@@ -82,13 +74,13 @@ impl SyncService {
             .await?)
     }
 
-    pub async fn preview_request(
+    pub async fn preview_sync(
         &self,
         user_id: Uuid,
-        request: &PreviewRequest,
-    ) -> Result<Preview, ApplicationError> {
-        let locks = self.store.destination_locks(&request.destinations).await?;
-        self.preview.with_locks(user_id, request, &locks).await
+        route: &Route,
+    ) -> Result<Plan, ApplicationError> {
+        let locks = self.store.destination_locks(&route.destinations).await?;
+        self.preview.with_locks(user_id, route, &locks).await
     }
 
     pub async fn start(
@@ -105,8 +97,8 @@ impl SyncService {
             return Ok(false);
         };
         let plan = tokio::time::timeout(Duration::from_secs(240), async {
-            if let Some(request) = &run.recovery {
-                return self.recovery_plan(run.user_id, request).await;
+            if let Some(route) = &run.recovery {
+                return self.recovery_plan(run.user_id, route).await;
             }
             let id = run
                 .policy_id
@@ -115,16 +107,16 @@ impl SyncService {
             if policy.revision != run.policy_revision {
                 return Err(invalid("the policy changed before planning"));
             }
-            let mut request = policy.draft.request;
-            let mut acquired = self.preview.acquire(run.user_id, &mut request).await?;
-            let locks = self.store.destination_locks(&request.destinations).await?;
+            let mut route = policy.draft.route;
+            let mut acquired = self.preview.acquire(run.user_id, &mut route).await?;
+            let locks = self.store.destination_locks(&route.destinations).await?;
             let previous = if locks.is_empty()
                 && acquired.unavailable.is_empty()
-                && !request.rules.create_entries
-                && !request
-                    .selections
+                && !route.rules.create_entries
+                && !route
+                    .channels
                     .iter()
-                    .any(|s| s.data == super::Selection::History)
+                    .any(|s| s.channel == super::Channel::History)
             {
                 self.store.planning_baseline(&run).await?
             } else {
@@ -132,11 +124,11 @@ impl SyncService {
             };
             let mut preview = self
                 .preview
-                .acquire_items(run.user_id, &request, previous.as_ref(), &mut acquired)
+                .acquire_items(run.user_id, &route, previous.as_ref(), &mut acquired)
                 .await?
-                .plan(&request, &locks, Some(acquired))?;
-            if policy.draft.enabled && (request.rules.review_removals || !locks.is_empty()) {
-                self.removals(run.user_id, id, &request, &locks, &mut preview)
+                .plan(&route, &locks, Some(acquired))?;
+            if policy.draft.enabled && (route.rules.review_removals || !locks.is_empty()) {
+                self.removals(run.user_id, id, &route, &locks, &mut preview)
                     .await?;
             }
             Ok(preview)
@@ -153,17 +145,17 @@ impl SyncService {
     pub async fn edit(
         &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         key: &str,
         mut edit: Edit,
     ) -> Result<RunDetail, ApplicationError> {
-        let target = self.catalog.target(user_id, source).await?;
+        let target = self.catalog.target(user_id, library_id).await?;
         let profile = self.catalog.profile(&target).await?;
-        let mut evidence = super::edit_evidence(&self.catalog.store, user_id, source).await?;
+        let mut evidence = super::edit_evidence(&self.catalog.store, user_id, library_id).await?;
         if evidence.basis[0].profile.as_ref() != Some(&profile.fingerprint()) {
             return Err(invalid("Provider profile changed during edit"));
         }
-        let item = self.catalog.store.item(user_id, source, key).await?;
+        let item = self.catalog.store.item(user_id, library_id, key).await?;
         let capabilities = profile
             .capabilities_for(&item)
             .ok_or_else(|| invalid("The provider does not advertise this capability profile"))?;
@@ -208,13 +200,17 @@ impl SyncService {
         }
         validate_fields(&item, &edit.fields)?;
         let effects = WriteEffects::for_fields(Some(&profile), &edit.fields, false);
-        if effects.blocked_by_lock(&self.store.locks(source, key).await?, &edit.fields, true) {
+        if effects.blocked_by_lock(
+            &self.store.locks(library_id, key).await?,
+            &edit.fields,
+            true,
+        ) {
             return Err(invalid("The edit affects another locked field"));
         }
         let mut locks = Vec::new();
         if let Some(mode) = edit.lock {
             let baselines = self
-                .catalog_baselines(user_id, source, &item, mode, &mut evidence)
+                .catalog_baselines(user_id, library_id, &item, mode, &mut evidence)
                 .await?;
             for value in &edit.fields {
                 let baseline = baseline(&baselines, mode, &value.field)?;
@@ -232,7 +228,7 @@ impl SyncService {
             interpretation: item.interpretation(),
             derived_status: false,
             references: item.identity_roots(),
-            destination: source,
+            destination: library_id,
             item_key: key.into(),
             progress_counters: item.scaled_counters(&edit.fields),
             title: item.title,
@@ -253,7 +249,7 @@ impl SyncService {
     async fn catalog_baselines(
         &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         item: &Item,
         mode: LockMode,
         evidence: &mut super::ContentEvidence,
@@ -262,25 +258,25 @@ impl SyncService {
             return Ok(BTreeMap::new());
         }
         let policies = self.store.policies(user_id).await?;
-        let roots = BTreeMap::from([(source, item.address_roots().into_iter().collect())]);
+        let roots = BTreeMap::from([(library_id, item.address_roots().into_iter().collect())]);
         let mut values = self
             .lock_baselines(user_id, &policies, &roots, evidence)
             .await?;
         Ok(values
-            .remove(&(source, item.key.clone()))
+            .remove(&(library_id, item.key.clone()))
             .unwrap_or_default())
     }
 
     pub async fn put_lock(
         &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         key: &str,
         mode: LockMode,
         field: Field,
     ) -> Result<Lock, ApplicationError> {
-        let mut evidence = super::edit_evidence(&self.catalog.store, user_id, source).await?;
-        let item = self.catalog.store.item(user_id, source, key).await?;
+        let mut evidence = super::edit_evidence(&self.catalog.store, user_id, library_id).await?;
+        let item = self.catalog.store.item(user_id, library_id, key).await?;
         let mut value = item
             .state
             .iter()
@@ -290,7 +286,7 @@ impl SyncService {
             .ok_or_else(|| invalid("only an observed field can be locked"))?;
         value.changed_at = None;
         let baselines = self
-            .catalog_baselines(user_id, source, &item, mode, &mut evidence)
+            .catalog_baselines(user_id, library_id, &item, mode, &mut evidence)
             .await?;
         let baseline = baseline(&baselines, mode, &field)?;
         let lock = Lock {
@@ -299,7 +295,9 @@ impl SyncService {
             value,
             baseline,
         };
-        self.store.lock(user_id, source, &lock, &evidence).await?;
+        self.store
+            .lock(user_id, library_id, &lock, &evidence)
+            .await?;
         Ok(lock)
     }
 

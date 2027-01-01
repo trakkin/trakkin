@@ -52,22 +52,22 @@ impl CatalogStore {
     pub async fn filters(
         &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
     ) -> Result<Vec<CatalogFilter>, CatalogError> {
-        self.owns(user_id, source).await?;
+        self.require_ownership(user_id, library_id).await?;
         let attributes: Vec<(String, String)> = sqlx::query_as(
             r#"
 SELECT field.selector, min(field.label) AS label
 FROM catalog_items
 CROSS JOIN LATERAL unnest(attributes) field
-WHERE source_id = $1 AND tracked AND removed_at IS NULL
+WHERE library_id = $1 AND tracked AND removed_at IS NULL
 GROUP BY field.selector
 ORDER BY field.selector
 LIMIT 512
 "#,
         )
-        .bind(source)
-        .fetch_all(&self.0)
+        .bind(library_id)
+        .fetch_all(&self.pool)
         .await?;
         let mut fields = CatalogFilter::builtins();
         fields.extend(
@@ -159,7 +159,7 @@ mod tests {
     fn filters_only_accept_the_advertised_fields_types_and_arity() {
         let oversized = vec!["id"; MAX_VALUES + 1];
         for (field, op, values) in [
-            ("source_id", "eq", vec!["other"]),
+            ("library_id", "eq", vec!["other"]),
             ("document", "ct", vec!["secret"]),
             ("year", "eq", vec!["2001"]),
             ("unknown:year", "eq", vec!["2001"]),

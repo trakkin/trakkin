@@ -2,11 +2,11 @@ use super::fixtures::{A, B, evaluated, observed_item};
 use crate::{
     models::catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value},
     services::sync::{
-        FindingKind, Preview, PreviewRequest, ProgressCounting, Resolver, Rules,
+        FindingKind, Plan, ProgressCounting, Resolver, Route, Rules,
         coverage::{Coverage, Graph, address_unit},
         plan,
     },
-    testing::{request, tracked, value},
+    testing::{route, tracked, value},
 };
 
 fn completed_item(key: &str, address: ContentAddress) -> Item {
@@ -200,7 +200,7 @@ fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
         (A, counter("tracker://run/a", Some(50))),
         (B, counter("catalog://show/2", None)),
     ];
-    let result = plan(&request([A], [B]), &items, &records);
+    let result = plan(&route([A], [B]), &items, &records);
     assert_eq!(result.writes.len(), 1);
     assert_eq!(result.writes[0].fields[0].value, Some(Value::Count(50)));
 }
@@ -236,30 +236,30 @@ fn whole_equivalence_does_not_align_alternative_counters() {
         (A, counter(LEFT, "print", 1)),
         (B, counter(RIGHT, "audio", 0)),
     ];
-    let mut request = PreviewRequest {
+    let mut route = Route {
         rules: Rules {
             derive_status: false,
             ..Rules::default()
         },
-        ..request([A], [B])
+        ..route([A], [B])
     };
-    let unlinked = |preview: &Preview| {
+    let unlinked = |preview: &Plan| {
         preview
             .findings
             .summaries()
             .any(|group| group.kind == FindingKind::NoDestinationMatch)
     };
-    let result = plan(&request, &items, [&identity]);
+    let result = plan(&route, &items, [&identity]);
     assert!(result.writes.is_empty());
     assert!(unlinked(&result));
     let mappings = [&identity, &ordered];
-    let result = plan(&request, &items, mappings);
+    let result = plan(&route, &items, mappings);
     assert!(result.writes.is_empty());
     assert!(!unlinked(&result));
-    request.progress_counting = ProgressCounting::Highest;
-    let result = plan(&request, &items, mappings);
+    route.progress_counting = ProgressCounting::Highest;
+    let result = plan(&route, &items, mappings);
     assert_eq!(result.writes[0].fields[0].value, Some(Value::Count(3)));
-    request.progress_counting = ProgressCounting::Cumulative;
-    let result = plan(&request, &items, mappings);
+    route.progress_counting = ProgressCounting::Cumulative;
+    let result = plan(&route, &items, mappings);
     assert_eq!(result.writes[0].fields[0].value, Some(Value::Count(1)));
 }

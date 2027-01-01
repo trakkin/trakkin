@@ -3,9 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use trakkin_mappings_language::StatementForm;
 
-use super::{
-    MAXIMUM_BATCH, database_error, invalid_request, json_error, projection, records, sha256,
-};
+use super::{MAX_BATCH, database_error, invalid_request, json_error, projection, records, sha256};
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::mappings::{
@@ -39,7 +37,7 @@ pub(super) async fn page(
 ) -> Result<MappingPage, ApplicationError> {
     let state = projection::state(connection).await?;
     state.check_fingerprint(query.expected_fingerprint.as_deref())?;
-    if query.limit == 0 || query.limit as usize > MAXIMUM_BATCH {
+    if query.limit == 0 || query.limit as usize > MAX_BATCH {
         return Err(invalid_request(
             "mapping query limit must be between 1 and 1000",
         ));
@@ -48,10 +46,12 @@ pub(super) async fn page(
     let mut cursor = resume(connection, &query, &state).await?;
     let roots: Vec<String> = if query.catalog_only {
         sqlx::query_scalar(
-            "SELECT DISTINCT unnest(i.address_roots) FROM catalog_items i
-             JOIN sources s ON s.id = i.source_id AND s.removed_at IS NULL
-             JOIN connections c ON c.id = s.connection_id
-             WHERE i.tracked AND i.removed_at IS NULL AND c.user_id = $1",
+            r#"
+SELECT DISTINCT unnest(i.address_roots) FROM catalog_items i
+JOIN libraries s ON s.id = i.library_id AND s.removed_at IS NULL
+JOIN connections c ON c.id = s.connection_id
+WHERE i.tracked AND i.removed_at IS NULL AND c.user_id = $1
+"#,
         )
         .bind(user_id)
         .fetch_all(&mut *connection)
@@ -79,7 +79,7 @@ WHERE strpos(lower(convert_from(content, 'UTF8')), lower($1)) > 0
         || query.endpoint.is_some()
         || query.catalog_only
         || query.operator.is_some()
-        || query.claim_id.is_some()
+        || query.mapping_id.is_some()
         || query.canonical_statement.is_some()
         || search.is_some();
     let (records, rejected) = if filtered {
@@ -127,7 +127,12 @@ ORDER BY m.bucket, m.digest"#,
         if page.items.len() == query.limit as usize
             || (!page.items.is_empty() && bytes > 8 * 1024 * 1024)
         {
-            cursor.after = page.items.last().expect("one record fits").claim_id.clone();
+            cursor.after = page
+                .items
+                .last()
+                .expect("one record fits")
+                .mapping_id
+                .clone();
             page.next_cursor = Some(hex::encode(
                 serde_json::to_vec(&cursor).map_err(json_error)?,
             ));
@@ -135,7 +140,7 @@ ORDER BY m.bucket, m.digest"#,
         }
         references.push(row.roots);
         page.items.push(MappingResult {
-            claim_id: format!("v1:{}", hex::encode(row.digest)),
+            mapping_id: format!("v1:{}", hex::encode(row.digest)),
             canonical_record: row.canonical_record,
             form: StatementForm::from(record.statement()),
             canonical_statement: statement,
@@ -169,8 +174,8 @@ ORDER BY m.bucket, m.digest"#,
             CROSS JOIN
                 LATERAL (
                     SELECT
-                        i.source_id AS "sourceId",
-                        s.display_name AS "sourceName",
+                        i.library_id AS "libraryId",
+                        s.display_name AS "libraryName",
                         s.connection_id AS "connectionId",
                         c.display_name AS "connectionName",
                         i.item_key AS "itemKey", i.title,
@@ -178,8 +183,8 @@ ORDER BY m.bucket, m.digest"#,
                         TO_JSONB(i.artwork) AS artwork
                     FROM catalog_items i
                     JOIN
-                        sources s
-                        ON s.id = i.source_id AND s.removed_at IS NULL
+                        libraries s
+                        ON s.id = i.library_id AND s.removed_at IS NULL
                     JOIN
                         connections c
                         ON c.id = s.connection_id AND c.user_id = $2
@@ -189,7 +194,7 @@ ORDER BY m.bucket, m.digest"#,
                     ORDER BY
                         direct DESC,
                         i.parent_key IS NOT NULL,
-                        i.source_id,
+                        i.library_id,
                         i.item_key
                     LIMIT 1
                 ) matched
@@ -219,7 +224,7 @@ async fn resume(
             query.source,
             query.search,
             query.canonical_statement,
-            query.claim_id,
+            query.mapping_id,
             operator_token(query.operator),
             query.endpoint,
             query.catalog_only
@@ -228,12 +233,14 @@ async fn resume(
     );
     let catalog_revision = if query.catalog_only {
         let versions: Vec<(uuid::Uuid, i64)> = sqlx::query_as(
-            "SELECT u.source_id, u.addresses
-             FROM catalog_source_updates AS u
-             JOIN sources AS s ON s.id = u.source_id
-             JOIN connections AS c ON c.id = s.connection_id
-             WHERE c.user_id = $1 AND s.removed_at IS NULL
-             ORDER BY u.source_id",
+            r#"
+SELECT u.library_id, u.addresses
+FROM catalog_library_updates AS u
+JOIN libraries AS s ON s.id = u.library_id
+JOIN connections AS c ON c.id = s.connection_id
+WHERE c.user_id = $1 AND s.removed_at IS NULL
+ORDER BY u.library_id
+"#,
         )
         .bind(query.user_id)
         .fetch_all(&mut *connection)
@@ -297,9 +304,11 @@ fn matching(
         "WITH found AS NOT MATERIALIZED ("
     });
     sql.push(
-        "SELECT c.bucket, c.digest, c.source_id, c.rejected, c.roots, c.shard_id, c.start_byte,
-             c.bytes, c.blocked, c.priority
-         FROM mapping_candidates c",
+        r#"
+SELECT c.bucket, c.digest, c.source_id, c.rejected, c.roots, c.shard_id, c.start_byte,
+    c.bytes, c.blocked, c.priority
+FROM mapping_candidates c
+"#,
     );
     if query.catalog_only {
         sql.push(" JOIN unnest(").push_bind(roots).push(
@@ -332,7 +341,7 @@ fn matching(
             .push_bind(format!("!{token}"))
             .push(")");
     }
-    let claim = query.claim_id.as_ref().map(|id| records::decode(id));
+    let claim = query.mapping_id.as_ref().map(|id| records::decode(id));
     let statement = query.canonical_statement.as_ref().map(|statement| {
         records::parse(statement)
             .ok()

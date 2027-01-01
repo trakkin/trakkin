@@ -55,7 +55,7 @@ INSERT INTO accounts (
     .unwrap();
     sqlx::query(
         r#"
-INSERT INTO sources (
+INSERT INTO libraries (
     id, connection_id, account_id, provider_key_namespace, provider_key_value,
     display_name, kind_namespace, kind_name, availability, included,
     first_seen_at, last_seen_at

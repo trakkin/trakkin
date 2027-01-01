@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use uuid::Uuid;
 
-use super::{FindingKind, Preview, PreviewRequest, ProposedWrite, SyncService, WriteEffects};
+use super::{FindingKind, Plan, ProposedWrite, Route, SyncService, WriteEffects};
 use crate::{
     error::ApplicationError,
     models::{
@@ -16,12 +16,12 @@ impl SyncService {
         &self,
         user: Uuid,
         policy: Uuid,
-        request: &PreviewRequest,
+        route: &Route,
         locks: &BTreeMap<(Uuid, String), Vec<Lock>>,
-        plan: &mut Preview,
+        plan: &mut Plan,
     ) -> Result<(), ApplicationError> {
-        let [source] = request.sources.as_slice() else {
-            if request.rules.review_removals {
+        let [source] = route.sources.as_slice() else {
+            if route.rules.review_removals {
                 plan.findings.note(
                     FindingKind::Safeguard,
                     None,
@@ -37,7 +37,7 @@ impl SyncService {
         {
             return Ok(());
         }
-        for &destination in &request.destinations {
+        for &destination in &route.destinations {
             let rows = self.store.removals(policy, *source, destination).await?;
             if rows.is_empty() {
                 continue;
@@ -63,7 +63,7 @@ impl SyncService {
                     }
                     continue;
                 }
-                if !request.rules.review_removals {
+                if !route.rules.review_removals {
                     continue;
                 }
                 if existing.is_some()

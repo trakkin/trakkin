@@ -10,17 +10,16 @@ use crate::{
     error::{ApplicationError, ApplicationErrorCode},
     models::{
         catalog::{Artwork, Event, Field, FieldValue, Item, ProgressCounter},
-        sync::ProposedWrite,
+        sync::{FindingSummary, ProposedWrite},
     },
-    services::sync::FindingSummary,
     storage::sync::{RunStatus, RunTrigger},
 };
 
 const COLUMNS: &str = r#"
-a.id, a.kind, a.status, a.source_id, a.item_key, a.run_id, a.write_id,
+a.id, a.kind, a.status, a.library_id, a.item_key, a.run_id, a.write_id,
 COALESCE(item.title, a.title) AS title, a.summary,
 floor(extract(epoch FROM a.occurred_at) * 1000)::bigint AS occurred_at,
-CASE WHEN c.id IS NOT NULL THEN s.display_name END AS source_name,
+CASE WHEN c.id IS NOT NULL THEN s.display_name END AS library_name,
 c.id AS connection_id, c.display_name AS connection_name,
 c.provider_id, installation.metadata -> 'icon' IS NOT NULL AS provider_icon,
 picture.item_key AS artwork_item_key,
@@ -29,18 +28,18 @@ COALESCE(picture.artwork, '{}'::jsonb) AS artwork
 
 const JOINS: &str = r#"
 FROM activity a
-LEFT JOIN sources s ON s.id = a.source_id
+LEFT JOIN libraries s ON s.id = a.library_id
 LEFT JOIN connections c ON c.id = s.connection_id AND c.user_id = a.user_id
 LEFT JOIN providers provider ON provider.provider_id = c.provider_id
 LEFT JOIN provider_installations installation ON installation.artifact_id = provider.artifact_id
 LEFT JOIN catalog_items item
-    ON c.id IS NOT NULL AND item.source_id = s.id AND item.item_key = a.item_key
+    ON c.id IS NOT NULL AND item.library_id = s.id AND item.item_key = a.item_key
 LEFT JOIN catalog_items parent
-    ON parent.source_id = item.source_id AND parent.item_key = item.parent_key
+    ON parent.library_id = item.library_id AND parent.item_key = item.parent_key
 LEFT JOIN LATERAL (
     SELECT candidate.item_key, to_jsonb(candidate.artwork) AS artwork
     FROM catalog_items candidate
-    WHERE candidate.source_id = item.source_id AND candidate.removed_at IS NULL
+    WHERE candidate.library_id = item.library_id AND candidate.removed_at IS NULL
         AND s.removed_at IS NULL AND s.included
         AND candidate.item_key IN (item.item_key, item.parent_key, parent.parent_key)
         AND (candidate.item_key = item.item_key OR (candidate.artwork).portrait IS NOT NULL)
@@ -52,7 +51,9 @@ LEFT JOIN LATERAL (
 "#;
 
 #[derive(Clone)]
-pub struct ActivityStore(PgPool);
+pub struct ActivityStore {
+    pool: PgPool,
+}
 
 #[derive(Debug, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -60,8 +61,8 @@ pub struct Activity {
     pub id: Uuid,
     pub kind: String,
     pub status: String,
-    pub source_id: Option<Uuid>,
-    pub source_name: Option<String>,
+    pub library_id: Option<Uuid>,
+    pub library_name: Option<String>,
     pub connection_id: Option<Uuid>,
     pub connection_name: Option<String>,
     pub provider_id: Option<String>,
@@ -93,16 +94,21 @@ pub enum ActivityEvidence {
     Run(RunEvidence),
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "Changes between two observations of a library item.")]
 pub struct ObservedChange {
     pub(crate) previous_tracking: Option<bool>,
     pub(crate) tracking: Option<bool>,
+    /// Only fields reported in the newer observation with a new or different value.
     pub(crate) fields: Vec<ObservedField>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(
+    description = "A field's value before and after a change. Each fractional progress value uses the counter recorded with that observation. A missing `before` means Trakkin had no prior observation."
+)]
 pub struct ObservedField {
     pub(crate) before: Option<FieldValue>,
     pub(crate) after: FieldValue,
@@ -112,22 +118,27 @@ pub struct ObservedField {
     pub(crate) after_counter: Option<Box<ProgressCounter>>,
 }
 
-#[derive(Debug, Deserialize, Serialize, FromRow)]
+#[derive(Debug, Deserialize, Serialize, FromRow, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanEvidence {
     pub(crate) scan_id: Uuid,
     pub(crate) item_count: i32,
 }
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize, FromRow, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "A summary of a synchronization run at the time of the activity lookup.")]
 pub struct RunEvidence {
     pub(crate) status: RunStatus,
     pub(crate) trigger: RunTrigger,
     pub(crate) policy_id: Option<Uuid>,
+
+    /// Up to five of the largest finding groups.
     #[sqlx(json)]
     pub(crate) findings: Vec<FindingSummary>,
     pub(crate) finding_count: i64,
+
+    /// Write counts by delivery status.
     #[sqlx(json)]
     pub(crate) writes: BTreeMap<String, i64>,
 }
@@ -198,7 +209,7 @@ impl ObservedChange {
 
 impl ActivityStore {
     pub fn new(pool: PgPool) -> Self {
-        Self(pool)
+        Self { pool }
     }
 
     pub async fn page(
@@ -212,7 +223,7 @@ impl ActivityStore {
         if matches!((from, until), (Some(start), Some(end)) if start >= end) {
             return Err(ApplicationError::new(
                 ApplicationErrorCode::InvalidRequest,
-                "activity start must precede the end",
+                "The start date must be before the end date.",
             ));
         }
         let condition = match filter {
@@ -256,11 +267,7 @@ impl ActivityStore {
                 .push_bind(user_id).push(" AND id = ").push_bind(cursor).push(")");
         }
         query.push(" ORDER BY a.occurred_at DESC, a.id DESC LIMIT 51");
-        let mut events: Vec<Activity> = query
-            .build_query_as()
-            .fetch_all(&self.0)
-            .await
-            .map_err(storage_error)?;
+        let mut events: Vec<Activity> = query.build_query_as().fetch_all(&self.pool).await?;
         let more = events.len() == 51;
         events.truncate(50);
         let next_cursor = more.then(|| events.last().expect("page has entries").id);
@@ -291,24 +298,23 @@ impl ActivityStore {
             scan_item_count,
         } = query
             .build_query_as()
-            .fetch_optional(&self.0)
-            .await
-            .map_err(storage_error)?
+            .fetch_optional(&self.pool)
+            .await?
             .ok_or_else(|| {
                 ApplicationError::new(
-                    ApplicationErrorCode::InvalidRequest,
-                    "activity is no longer available",
+                    ApplicationErrorCode::ActivityNotFound,
+                    "This activity is no longer available.",
                 )
             })?;
         let evidence = match (event.kind.as_str(), details.map(|value| value.0)) {
             ("event", Some(data)) => Some(ActivityEvidence::Event(
-                serde_json::from_value(data).map_err(storage_error)?,
+                serde_json::from_value(data).map_err(invalid_evidence)?,
             )),
             ("change", Some(data)) => Some(ActivityEvidence::Change(
-                serde_json::from_value(data).map_err(storage_error)?,
+                serde_json::from_value(data).map_err(invalid_evidence)?,
             )),
             ("write", Some(data)) => Some(ActivityEvidence::Write(Box::new(
-                serde_json::from_value(data).map_err(storage_error)?,
+                serde_json::from_value(data).map_err(invalid_evidence)?,
             ))),
             ("scan", _) => scan_id.zip(scan_item_count).map(|(scan_id, item_count)| {
                 ActivityEvidence::Scan(ScanEvidence {
@@ -341,12 +347,12 @@ SELECT
         SELECT
             jsonb_agg(
                 jsonb_build_object(
-                    'kind', f.kind, 'sourceId', f.source_id, 'count', f.count
+                    'kind', f.kind, 'libraryId', f.library_id, 'count', f.count
                 )
                 ORDER BY f.count DESC, f.id
             )
         FROM (
-            SELECT id, kind, source_id, count FROM sync_finding_groups
+            SELECT id, kind, library_id, count FROM sync_finding_groups
             WHERE run_id = r.id
             ORDER BY count DESC, id
             LIMIT 5
@@ -367,9 +373,8 @@ WHERE r.user_id = $1 AND r.id = $2
         )
         .bind(user_id)
         .bind(id)
-        .fetch_optional(&self.0)
-        .await
-        .map_err(storage_error)?
+        .fetch_optional(&self.pool)
+        .await?
         .map(ActivityEvidence::Run))
     }
 }
@@ -378,12 +383,12 @@ fn timestamp(milliseconds: i64) -> Result<OffsetDateTime, ApplicationError> {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(milliseconds) * 1_000_000).map_err(|_| {
         ApplicationError::new(
             ApplicationErrorCode::InvalidRequest,
-            "invalid activity date",
+            "Enter a valid date for the activity.",
         )
     })
 }
 
-fn storage_error(error: impl std::fmt::Display) -> ApplicationError {
-    tracing::error!(%error, "activity query failed");
-    ApplicationError::internal("activity query failed")
+fn invalid_evidence(error: serde_json::Error) -> ApplicationError {
+    tracing::error!(%error, "activity evidence decoding failed");
+    ApplicationError::internal("Trakkin couldn't read this activity.")
 }

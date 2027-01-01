@@ -51,7 +51,7 @@ fn episode(key: &str, source: bool, tracked: bool, rated: bool) -> Item {
 impl Gateway for Episodes {
     async fn list_items(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         _: Option<String>,
         _: u32,
     ) -> Result<ItemPage, Error> {
@@ -68,7 +68,7 @@ impl Gateway for Episodes {
         })
     }
 
-    async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
+    async fn describe(&self, target: &LibraryTarget) -> Result<Profile, Error> {
         let writable = target.id == DESTINATION;
         let rating = FieldProfile {
             scale: Some(RatingScale {
@@ -91,7 +91,7 @@ impl Gateway for Episodes {
         })
     }
 
-    async fn lookup(&self, _: &SourceTarget, refs: Vec<String>) -> Result<Vec<Lookup>, Error> {
+    async fn lookup(&self, _: &LibraryTarget, refs: Vec<String>) -> Result<Vec<Lookup>, Error> {
         Ok(refs
             .into_iter()
             .map(|reference| {
@@ -104,7 +104,7 @@ impl Gateway for Episodes {
 
     async fn get_items(
         &self,
-        _: &SourceTarget,
+        _: &LibraryTarget,
         keys: Vec<String>,
     ) -> Result<BTreeMap<String, ItemResult>, Error> {
         let written = self.written.lock().unwrap();
@@ -121,7 +121,7 @@ impl Gateway for Episodes {
 
     async fn write_batch(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         mut writes: Vec<Write>,
     ) -> Result<BTreeMap<String, WriteOutcome>, Error> {
         assert_eq!(target.id, DESTINATION);
@@ -153,8 +153,8 @@ async fn episodes_are_added_one_by_one_across_a_restart_except_denied_ones() {
         mappings::save(&followed.store, "# Different cuts\na://7 !<=> b://7").await;
         harness.scan().await;
         let mut draft = policy(true);
-        draft.request.rules.create_entries = true;
-        draft.request.selections = vec![selected(Selection::Rating, Resolver::Precedence)];
+        draft.route.rules.create_entries = true;
+        draft.route.channels = vec![selected(Channel::Rating, Resolver::Precedence)];
         let policy = harness.save(draft).await;
         let run = harness.plan(&policy, true).await;
         assert_eq!(run.writes.len(), 2, "{:?}", run.writes);

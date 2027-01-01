@@ -9,17 +9,17 @@ pub(super) async fn capture(
     sqlx::query(
         r#"
 WITH requested AS (
-    UPDATE sync_policy_sources
+    UPDATE sync_policy_libraries
     SET
         requested = greatest(requested, verified + 1),
         retry_at = background_retry_at(retries, 0, 5),
         retries = retries + 1
     WHERE policy_id = $1 AND role = 'destination'
-    RETURNING source_id, requested
+    RETURNING library_id, requested
 )
 
-INSERT INTO sync_run_destinations (run_id, source_id, generation)
-SELECT $2 AS run_id, source_id, requested FROM requested
+INSERT INTO sync_run_destinations (run_id, library_id, generation)
+SELECT $2 AS run_id, library_id, requested FROM requested
 "#,
     )
     .bind(policy)
@@ -36,15 +36,15 @@ pub(super) async fn refresh_sources(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
-INSERT INTO catalog_scans (id, source_id, status)
-SELECT gen_random_uuid() AS id, s.id AS source_id, 'queued' AS status
-FROM sync_policy_sources m
-JOIN sources s ON s.id = m.source_id
+INSERT INTO catalog_scans (id, library_id, status)
+SELECT gen_random_uuid() AS id, s.id AS library_id, 'queued' AS status
+FROM sync_policy_libraries m
+JOIN libraries s ON s.id = m.library_id
 JOIN connections c ON c.id = s.connection_id
 JOIN LATERAL (
     SELECT finished_at
     FROM catalog_scans
-    WHERE source_id = s.id
+    WHERE library_id = s.id
     ORDER BY revision DESC LIMIT 1
 ) last_scan ON TRUE
 WHERE
@@ -66,25 +66,25 @@ pub(super) async fn verify(tx: &mut PgConnection, run: Uuid) -> Result<(), sqlx:
     sqlx::query(
         r#"
 WITH unresolved AS (
-    SELECT target.source_id, array_agg(f.kind) AS kinds
+    SELECT target.library_id, array_agg(f.kind) AS kinds
     FROM sync_run_destinations target
     JOIN sync_runs r ON r.id = target.run_id
     JOIN sync_finding_groups f ON f.run_id = r.id
-    LEFT JOIN sync_policy_sources input
+    LEFT JOIN sync_policy_libraries input
         ON
             input.policy_id = r.policy_id AND input.role = 'source'
-            AND input.source_id = f.source_id
+            AND input.library_id = f.library_id
     WHERE
         r.id = $1
         AND f.kind NOT IN ('precedence_fallback', 'progress_gap')
         AND (
-            f.source_id IS NULL OR f.source_id = target.source_id
-            OR input.source_id IS NOT NULL
+            f.library_id IS NULL OR f.library_id = target.library_id
+            OR input.library_id IS NOT NULL
         )
-    GROUP BY target.source_id
+    GROUP BY target.library_id
 )
 
-UPDATE sync_policy_sources d
+UPDATE sync_policy_libraries d
 SET
     verified = CASE
         WHEN unresolved.kinds IS NULL
@@ -99,9 +99,9 @@ SET
 FROM sync_run_destinations target
 JOIN sync_runs r ON r.id = target.run_id
 JOIN sync_policies p ON p.id = r.policy_id AND p.revision = r.policy_revision
-LEFT JOIN unresolved ON unresolved.source_id = target.source_id
+LEFT JOIN unresolved ON unresolved.library_id = target.library_id
 WHERE
-    r.id = $1 AND d.policy_id = r.policy_id AND d.source_id = target.source_id
+    r.id = $1 AND d.policy_id = r.policy_id AND d.library_id = target.library_id
     AND r.content_evidence IS NOT NULL AND r.status <> 'cancelled'
     AND NOT coalesce(
         unresolved.kinds
@@ -111,18 +111,18 @@ WHERE
         FALSE
     )
     AND NOT EXISTS (
-        SELECT 1 FROM sync_policy_sources s
+        SELECT 1 FROM sync_policy_libraries s
         WHERE
             s.policy_id = d.policy_id AND s.role = 'source'
             AND NOT EXISTS (
                 SELECT 1 FROM catalog_scans c
-                WHERE c.source_id = s.source_id AND c.status = 'complete'
+                WHERE c.library_id = s.library_id AND c.status = 'complete'
             )
     )
     AND NOT EXISTS (
         SELECT 1 FROM sync_writes w
         WHERE
-            w.run_id = $1 AND w.source_id = d.source_id
+            w.run_id = $1 AND w.library_id = d.library_id
             AND w.status <> 'applied'
     )
 "#,

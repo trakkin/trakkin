@@ -14,13 +14,14 @@ use axum::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use trakkin_provider_sdk::control::Image;
+use trakkin_web::ApiPath;
 use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, SchemaFormat, Type};
 use uuid::Uuid;
 
-use super::sources::decode_item_key;
+use super::catalog::decode_item_key;
 use crate::{
     http::{
-        error::{ApiPath, ErrorResponse, HttpError},
+        error::{HttpError, ProviderProblem},
         state::HttpState,
     },
     models::{auth::User, catalog::ArtworkShape},
@@ -32,11 +33,11 @@ struct ImageBody;
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Path)]
 pub(super) struct ArtworkPath {
-    #[doc = "Library that contains the item."]
-    source_id: Uuid,
-    #[doc = "Hex-encoded UTF-8 item key. For example, `42` becomes `3432`."]
-    key: String,
-    #[doc = "Shape of the picture."]
+    /// Library that contains the item.
+    library_id: Uuid,
+    /// Hex-encoded UTF-8 item key. For example, `42` becomes `3432`.
+    item_key: String,
+    /// Shape of the picture.
     #[param(inline)]
     shape: ArtworkShape,
 }
@@ -65,9 +66,9 @@ pub(super) fn router() -> Router<HttpState> {
             "/api/v1/connections/{connection_id}/icon",
             get(get_connection_icon),
         )
-        .route("/api/v1/sources/{source_id}/icon", get(get_source_icon))
+        .route("/api/v1/libraries/{library_id}/icon", get(get_library_icon))
         .route(
-            "/api/v1/sources/{source_id}/items/{key}/artwork/{shape}",
+            "/api/v1/libraries/{library_id}/items/{item_key}/artwork/{shape}",
             get(get_item_artwork),
         )
 }
@@ -82,7 +83,7 @@ pub(super) fn router() -> Router<HttpState> {
     ),
     responses(
         (status = 200, description = "The icon.", body = ImageBody, content_type = "*/*"),
-        (status = 404, description = "The provider is not installed or has no icon.", body = ErrorResponse)
+        (status = 404, description = "The provider is not installed or has no icon.", body = ProviderProblem)
     )
 )]
 pub(super) async fn get_provider_icon(
@@ -102,10 +103,10 @@ pub(super) async fn get_provider_icon(
     ),
     responses(
         (status = 200, description = "The icon.", body = ImageBody, content_type = "*/*"),
-        (status = 400, description = "The connection ID is invalid.", body = ErrorResponse),
-        (status = 404, description = "The connection was not found or has no icon.", body = ErrorResponse),
-        (status = 409, description = "The connection cannot serve images right now.", body = ErrorResponse),
-        (status = 502, description = "The provider returned an invalid image.", body = ErrorResponse)
+        (status = 400, description = "The connection ID is invalid.", body = ProviderProblem),
+        (status = 404, description = "The connection was not found or has no icon.", body = ProviderProblem),
+        (status = 409, description = "The connection cannot serve images right now.", body = ProviderProblem),
+        (status = 502, description = "The provider returned an invalid image.", body = ProviderProblem)
     )
 )]
 pub(super) async fn get_connection_icon(
@@ -117,40 +118,40 @@ pub(super) async fn get_connection_icon(
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/sources/{source_id}/icon",
+    get, path = "/api/v1/libraries/{library_id}/icon",
     tag = "catalog",
     summary = "Fetch a library's icon",
     params(
-        ("source_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
+        ("library_id" = Uuid, Path, description = "ID of the library returned by the connection's sources endpoint.")
     ),
     responses(
         (status = 200, description = "The icon.", body = ImageBody, content_type = "*/*"),
-        (status = 400, description = "The library ID is invalid.", body = ErrorResponse),
-        (status = 404, description = "The library was not found or has no icon.", body = ErrorResponse),
-        (status = 409, description = "The connection cannot serve images right now.", body = ErrorResponse),
-        (status = 502, description = "The provider returned an invalid image.", body = ErrorResponse)
+        (status = 400, description = "The library ID is invalid.", body = ProviderProblem),
+        (status = 404, description = "The library was not found or has no icon.", body = ProviderProblem),
+        (status = 409, description = "The connection cannot serve images right now.", body = ProviderProblem),
+        (status = 502, description = "The provider returned an invalid image.", body = ProviderProblem)
     )
 )]
-pub(super) async fn get_source_icon(
+pub(super) async fn get_library_icon(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
-    ApiPath(source_id): ApiPath<Uuid>,
+    ApiPath(library_id): ApiPath<Uuid>,
 ) -> Result<Response, HttpError> {
-    read(&state, &user, ReadImage::LibraryIcon(source_id)).await
+    read(&state, &user, ReadImage::LibraryIcon(library_id)).await
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/sources/{source_id}/items/{key}/artwork/{shape}",
+    get, path = "/api/v1/libraries/{library_id}/items/{item_key}/artwork/{shape}",
     tag = "catalog",
     summary = "Fetch a picture of an item",
     description = "The item's `artwork` contains ready-to-use paths for the shapes that exist.",
     params(ArtworkPath),
     responses(
         (status = 200, description = "The picture.", body = ImageBody, content_type = "*/*"),
-        (status = 400, description = "The item key or shape is invalid.", body = ErrorResponse),
-        (status = 404, description = "The item was not found or has no picture of this shape.", body = ErrorResponse),
-        (status = 409, description = "The connection cannot serve images right now.", body = ErrorResponse),
-        (status = 502, description = "The provider returned an invalid image.", body = ErrorResponse)
+        (status = 400, description = "The item key or shape is invalid.", body = ProviderProblem),
+        (status = 404, description = "The item was not found or has no picture of this shape.", body = ProviderProblem),
+        (status = 409, description = "The connection cannot serve images right now.", body = ProviderProblem),
+        (status = 502, description = "The provider returned an invalid image.", body = ProviderProblem)
     )
 )]
 pub(super) async fn get_item_artwork(
@@ -159,8 +160,8 @@ pub(super) async fn get_item_artwork(
     ApiPath(path): ApiPath<ArtworkPath>,
 ) -> Result<Response, HttpError> {
     let command = ReadImage::ItemArtwork {
-        library_id: path.source_id,
-        item_key: decode_item_key(&path.key)?,
+        library_id: path.library_id,
+        item_key: decode_item_key(&path.item_key)?,
         shape: path.shape,
     };
     read(&state, &user, command).await

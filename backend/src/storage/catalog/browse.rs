@@ -15,19 +15,19 @@ const MAX_PAGE_SIZE: u32 = 100;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct Browse {
-    #[doc = "Raw parent item key, without the hex encoding used in item paths. Omit to start at the root."]
+    /// Raw parent item key, without the hex encoding used in item paths. Omit to start at the root.
     pub parent: Option<String>,
-    #[doc = "Include all levels below the parent instead of just its immediate children."]
+    /// Include all levels below the parent instead of just its immediate children.
     #[serde(default)]
     pub descendants: bool,
-    #[doc = "Case-insensitive substring of the item title."]
+    /// Case-insensitive substring of the item title.
     pub search: Option<String>,
     #[doc = "Filters as JSON, for example `{\"match\":\"all\",\"filters\":[{\"field\":\"title\",\"op\":\"ct\",\"values\":[\"Dune\"]}]}`. List the library's filters for its fields and operators."]
     pub filter: Option<String>,
-    #[doc = "Maximum items per page. Defaults to 60."]
+    /// Maximum items per page. Defaults to 60.
     #[param(minimum = 1, maximum = 100)]
     pub limit: Option<u32>,
-    #[doc = "Continue with `nextCursor` from the same library, branch and filters."]
+    /// Continue with `nextCursor` from the same library, branch and filters.
     pub cursor: Option<String>,
 }
 
@@ -72,9 +72,9 @@ impl Browse {
         Ok(limit)
     }
 
-    fn scope(&self, source: Uuid) -> String {
+    fn scope(&self, library_id: Uuid) -> String {
         let scope = (
-            source,
+            library_id,
             &self.parent,
             self.descendants,
             &self.search,
@@ -87,21 +87,26 @@ impl Browse {
 }
 
 impl CatalogStore {
-    pub async fn item(&self, user_id: Uuid, source: Uuid, key: &str) -> Result<Item, CatalogError> {
-        self.owns(user_id, source).await?;
+    pub async fn item(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+        key: &str,
+    ) -> Result<Item, CatalogError> {
+        self.require_ownership(user_id, library_id).await?;
         let Json(item) = sqlx::query_scalar(
             r#"
 SELECT document
 FROM catalog_items
 WHERE
-    source_id = $1
+    library_id = $1
     AND item_key = $2
     AND removed_at IS NULL
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(key)
-        .fetch_optional(&self.0)
+        .fetch_optional(&self.pool)
         .await?
         .ok_or(CatalogError::Unavailable)?;
         Ok(item)
@@ -110,22 +115,22 @@ WHERE
     pub async fn browse(
         &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         browse: Browse,
     ) -> Result<Page, CatalogError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
             .await?;
-        Self::require_owned(&mut *tx, user_id, source).await?;
+        Self::require_ownership_in(&mut *tx, user_id, library_id).await?;
         let limit = browse.page_size()?;
-        let scope = browse.scope(source);
+        let scope = browse.scope(library_id);
         let after = browse
             .cursor
             .as_deref()
             .map(|text| decode_cursor(text, &scope))
             .transpose()?;
-        let mut rows = search::list(&mut tx, source, &browse, after, limit).await?;
+        let mut rows = search::list(&mut tx, library_id, &browse, after, limit).await?;
         let next_cursor = if rows.len() > limit as usize {
             rows.truncate(limit as usize);
             rows.last().map(|row| encode_cursor(scope, &row.document))
@@ -133,7 +138,7 @@ WHERE
             None
         };
         let parents = if browse.descendants {
-            load_parents(&mut tx, source, &rows).await?
+            load_parents(&mut tx, library_id, &rows).await?
         } else {
             Parents::new()
         };
@@ -158,8 +163,8 @@ WHERE
 }
 
 async fn load_parents(
-    db: &mut PgConnection,
-    source: Uuid,
+    tx: &mut PgConnection,
+    library_id: Uuid,
     rows: &[search::Row],
 ) -> Result<Parents, CatalogError> {
     let mut parents = Parents::new();
@@ -175,12 +180,12 @@ async fn load_parents(
             r#"
 SELECT item_key, title, parent_key
 FROM catalog_items
-WHERE source_id = $1 AND item_key = ANY($2) AND removed_at IS NULL
+WHERE library_id = $1 AND item_key = ANY($2) AND removed_at IS NULL
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(keys.into_iter().collect::<Vec<_>>())
-        .fetch_all(&mut *db)
+        .fetch_all(&mut *tx)
         .await?;
         keys = batch
             .iter()

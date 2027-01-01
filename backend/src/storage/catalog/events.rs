@@ -4,7 +4,7 @@ use uuid::Uuid;
 use super::{CatalogError, CatalogStore, advance, check_target};
 use crate::{
     adapters::provider::library::Events,
-    models::catalog::{CatalogEvent, Event, EventKind, EventPage, SourceTarget},
+    models::catalog::{CatalogEvent, Event, EventKind, EventPage, LibraryTarget},
 };
 
 #[derive(Default, sqlx::FromRow)]
@@ -17,10 +17,10 @@ pub struct HistoryCursor {
 impl CatalogStore {
     pub async fn record_events(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         events: &[Event],
     ) -> Result<(), CatalogError> {
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         Self::apply_events(&mut tx, target, events, &[]).await?;
         tx.commit().await?;
         Ok(())
@@ -28,15 +28,17 @@ impl CatalogStore {
 
     async fn apply_events(
         tx: &mut sqlx::PgConnection,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         events: &[Event],
         deleted: &[String],
     ) -> Result<(), CatalogError> {
         let user_id = check_target(tx, target).await?;
         let mut changed = !deleted.is_empty()
             && sqlx::query(
-                "UPDATE catalog_events SET deleted = true
-WHERE source_id = $1 AND event_key = any($2) AND NOT deleted",
+                r#"
+UPDATE catalog_events SET deleted = true
+WHERE library_id = $1 AND event_key = any($2) AND NOT deleted
+"#,
             )
             .bind(target.id)
             .bind(deleted)
@@ -59,13 +61,13 @@ WHERE source_id = $1 AND event_key = any($2) AND NOT deleted",
             let inserted: Option<Uuid> = sqlx::query_scalar(
                 r#"
 INSERT INTO catalog_events (
-    source_id,
+    library_id,
     event_key, item_key, occurred_at, document, kind
 )
 VALUES (
     $1, $2, $3, to_timestamp($4::double precision / 1000), $5, $6
 ) ON CONFLICT (
-    source_id, event_key
+    library_id, event_key
 ) DO UPDATE
     SET
         item_key = excluded.item_key, occurred_at = excluded.occurred_at,
@@ -97,7 +99,7 @@ RETURNING id
                     r#"
 INSERT INTO activity (
     user_id,
-    kind, status, source_id, item_key, title, summary,
+    kind, status, library_id, item_key, title, summary,
     occurred_at, details
 )
 VALUES (
@@ -107,7 +109,7 @@ VALUES (
     $2,
     $3,
     COALESCE(
-        (SELECT title FROM catalog_items WHERE source_id = $2 AND item_key = $3
+        (SELECT title FROM catalog_items WHERE library_id = $2 AND item_key = $3
         ),
         $4
     ),
@@ -142,26 +144,26 @@ VALUES (
 
     pub async fn history_cursor(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
     ) -> Result<HistoryCursor, CatalogError> {
         Ok(sqlx::query_as(
             r#"
 SELECT revision, replay_cursor, cursor
 FROM catalog_event_cursors
-WHERE source_id = $1 AND connection_revision = $2 AND artifact_id = $3
+WHERE library_id = $1 AND connection_revision = $2 AND artifact_id = $3
 "#,
         )
         .bind(target.id)
         .bind(target.revision)
         .bind(target.artifact)
-        .fetch_optional(&self.0)
+        .fetch_optional(&self.pool)
         .await?
         .unwrap_or_default())
     }
 
     pub async fn save_history_page(
         &self,
-        target: &SourceTarget,
+        target: &LibraryTarget,
         checkpoint: HistoryCursor,
         page: Events,
     ) -> Result<HistoryCursor, CatalogError> {
@@ -175,12 +177,12 @@ WHERE source_id = $1 AND connection_revision = $2 AND artifact_id = $3
         } else {
             page.replay_cursor
         };
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.pool.begin().await?;
         Self::apply_events(&mut tx, target, &page.events, &page.deleted_ids).await?;
         let next = sqlx::query_as(
             r#"
 INSERT INTO catalog_event_cursors (
-    source_id,
+    library_id,
     connection_revision,
     artifact_id,
     replay_cursor,
@@ -190,9 +192,9 @@ INSERT INTO catalog_event_cursors (
 ) VALUES ($1, $2, $3, $4, $5 + 1, $6, CASE WHEN $6::text IS NULL THEN (
     SELECT max(occurred_at)
     FROM catalog_events
-    WHERE source_id = $1 AND NOT deleted
+    WHERE library_id = $1 AND NOT deleted
 ) END)
-ON CONFLICT (source_id) DO UPDATE
+ON CONFLICT (library_id) DO UPDATE
     SET
         connection_revision = excluded.connection_revision,
         artifact_id = excluded.artifact_id,
@@ -229,17 +231,17 @@ RETURNING revision, replay_cursor, cursor
     pub async fn events(
         &self,
         user_id: Uuid,
-        source: Uuid,
+        library_id: Uuid,
         item: &str,
         before: Option<Uuid>,
     ) -> Result<EventPage, CatalogError> {
-        self.owns(user_id, source).await?;
+        self.require_ownership(user_id, library_id).await?;
         let mut rows: Vec<(Uuid, Json<Event>)> = sqlx::query_as(
             r#"
 SELECT entry.id, entry.document
 FROM catalog_events entry
 WHERE
-    entry.source_id = $1 AND NOT entry.deleted
+    entry.library_id = $1 AND NOT entry.deleted
     AND entry.item_key = $2
     AND (
         $3::UUID IS NULL
@@ -248,7 +250,7 @@ WHERE
             SELECT occurred_at, id
             FROM catalog_events
             WHERE
-                source_id = $1
+                library_id = $1
                 AND item_key = $2
                 AND id = $3
         )
@@ -257,10 +259,10 @@ ORDER BY entry.occurred_at DESC, entry.id DESC
 LIMIT 51
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(item)
         .bind(before)
-        .fetch_all(&self.0)
+        .fetch_all(&self.pool)
         .await?;
         let more = rows.len() == 51;
         rows.truncate(50);
@@ -278,7 +280,7 @@ LIMIT 51
 impl CatalogStore {
     pub async fn nearby_event(
         &self,
-        source: Uuid,
+        library_id: Uuid,
         event: &Event,
         tolerance: i64,
     ) -> Result<bool, CatalogError> {
@@ -291,7 +293,7 @@ SELECT EXISTS(
     SELECT 1
     FROM unattributed_events
     WHERE
-        source_id = $1
+        library_id = $1
         AND item_key = $2
         AND occurred_at BETWEEN TO_TIMESTAMP($3::double precision / 1000)
         AND TO_TIMESTAMP($4::double precision / 1000)
@@ -299,11 +301,11 @@ SELECT EXISTS(
 )
 "#,
         )
-        .bind(source)
+        .bind(library_id)
         .bind(&event.item)
         .bind(time.saturating_sub(tolerance))
         .bind(time.saturating_add(tolerance))
-        .fetch_one(&self.0)
+        .fetch_one(&self.pool)
         .await?)
     }
 }

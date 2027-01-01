@@ -1,10 +1,8 @@
 use super::fixtures::{A, B, TRACKER};
 use crate::{
     models::{catalog::Field, sync::PolicyDraft},
-    services::sync::{
-        PreviewRequest, ProgressCounting, Resolver, Selection, routes, validate_routes,
-    },
-    testing::{request, selected},
+    services::sync::{Channel, ProgressCounting, Resolver, Route, routes, validate_routes},
+    testing::{route, selected},
 };
 
 #[test]
@@ -13,9 +11,9 @@ fn unattended_progress_cannot_reuse_a_lossy_prefix_in_either_order() {
         name: "test".into(),
         enabled: true,
         review,
-        request: PreviewRequest {
+        route: Route {
             progress_counting: counting,
-            ..request([source], [destination])
+            ..route([source], [destination])
         },
     };
     for mode in [ProgressCounting::Highest, ProgressCounting::Cumulative] {
@@ -52,19 +50,19 @@ fn channel_contract_requires_evidence_in_the_selected_direction() {
 
 #[test]
 fn policies_allow_chains_but_reject_cycles_aliases_and_native_side_effect_feedback() {
-    let request = |source, destination, data| PreviewRequest {
-        selections: vec![selected(data, Resolver::Precedence)],
-        ..request([source], [destination])
+    let route = |source, destination, data| Route {
+        channels: vec![selected(data, Resolver::Precedence)],
+        ..route([source], [destination])
     };
     let side_effects = |native, selection| match (native, selection) {
-        (B, Selection::Progress) => &[Selection::Completions][..],
-        (A, Selection::Completions) => &[Selection::Progress][..],
+        (B, Channel::Progress) => &[Channel::Completions][..],
+        (A, Channel::Completions) => &[Channel::Progress][..],
         _ => &[],
     };
-    let forward = request(A, B, Selection::Progress);
-    let chain = request(B, TRACKER, Selection::Progress);
+    let forward = route(A, B, Channel::Progress);
+    let chain = route(B, TRACKER, Channel::Progress);
     assert!(validate_routes([(&forward, true), (&chain, true)], Some, side_effects).is_ok());
-    let return_progress = request(B, A, Selection::Progress);
+    let return_progress = route(B, A, Channel::Progress);
     assert!(
         validate_routes(
             [(&forward, true), (&return_progress, true)],
@@ -73,7 +71,7 @@ fn policies_allow_chains_but_reject_cycles_aliases_and_native_side_effect_feedba
         )
         .is_err()
     );
-    let return_rating = request(B, A, Selection::Rating);
+    let return_rating = route(B, A, Channel::Rating);
     assert!(
         validate_routes(
             [(&forward, true), (&return_rating, true)],
@@ -82,7 +80,7 @@ fn policies_allow_chains_but_reject_cycles_aliases_and_native_side_effect_feedba
         )
         .is_ok()
     );
-    let return_completions = request(B, A, Selection::Completions);
+    let return_completions = route(B, A, Channel::Completions);
     assert!(
         validate_routes(
             [(&forward, true), (&return_completions, true)],

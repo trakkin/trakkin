@@ -7,11 +7,12 @@ use crate::{
     error::ApplicationError,
     models::mappings::{
         LOCAL_SOURCE, MappingSource, MappingSourceKind, MappingSources, MappingState,
-        OrderMappingSources, SaveMappingSource, SetMappingSourceEnabled, TargetMappingSource,
+        OrderMappingSourcesRequest, SaveMappingSource, SetMappingSourceEnabled,
+        TargetMappingSource,
     },
 };
 
-const MAXIMUM_GIT_SOURCES: i64 = 32;
+const MAX_GIT_SOURCES: i64 = 32;
 const CHECK_INTERVAL_MINUTES: std::ops::RangeInclusive<i32> = 1..=10_080;
 
 #[derive(FromRow)]
@@ -61,10 +62,11 @@ impl From<SourceRow> for MappingSource {
 
 impl MappingStore {
     pub async fn sources(&self) -> Result<MappingSources, ApplicationError> {
-        let mut transaction = self.begin_read().await?;
-        let state = super::projection::state(&mut transaction).await?;
+        let mut tx = self.begin_read().await?;
+        let state = super::projection::state(&mut tx).await?;
         let rows = sqlx::query_as::<_, SourceRow>(
-            "SELECT
+            r#"
+SELECT
     id,
     priority,
     display_name,
@@ -84,12 +86,12 @@ impl MappingStore {
     cached_records
 FROM mapping_sources
 ORDER BY priority, id
-",
+"#,
         )
-        .fetch_all(&mut *transaction)
+        .fetch_all(&mut *tx)
         .await
         .map_err(database_error)?;
-        transaction.commit().await.map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
         Ok(MappingSources {
             fingerprint: state.fingerprint,
             sources: rows.into_iter().map(MappingSource::from).collect(),
@@ -115,51 +117,52 @@ ORDER BY priority, id
             ));
         }
         let url = git::normalize_url(&command.url, &command.branch)?;
-        let mut transaction = self
+        let mut tx = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
         match &command.id {
-            Some(id) => update_git(&mut transaction, id, name, &url, &command).await?,
-            None => insert_git(&mut transaction, name, &url, &command).await?,
+            Some(id) => update_git(&mut tx, id, name, &url, &command).await?,
+            None => insert_git(&mut tx, name, &url, &command).await?,
         }
-        self.commit_write(transaction).await
+        self.commit_write(tx).await
     }
 
     pub async fn set_source_enabled(
         &self,
         command: SetMappingSourceEnabled,
     ) -> Result<MappingState, ApplicationError> {
-        let mut transaction = self
+        let mut tx = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
         let changed = sqlx::query(
-            "UPDATE mapping_sources SET
+            r#"
+UPDATE mapping_sources SET
     enabled = $2,
     generation = generation + 1,
     check_started_at = NULL,
     next_check_at = CASE WHEN kind = 'git' THEN now() END
 WHERE id = $1
-",
+"#,
         )
         .bind(&command.id)
         .bind(command.enabled)
-        .execute(&mut *transaction)
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
         if changed.rows_affected() == 0 {
             return Err(invalid_request("mapping source does not exist"));
         }
-        self.commit_write(transaction).await
+        self.commit_write(tx).await
     }
 
     pub async fn order_sources(
         &self,
-        command: OrderMappingSources,
+        command: OrderMappingSourcesRequest,
     ) -> Result<MappingState, ApplicationError> {
-        let mut transaction = self
+        let mut tx = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
-        let sources = load_configuration(&mut transaction).await?;
+        let sources = load_configuration(&mut tx).await?;
         let incoming = command.source_ids.iter().collect::<BTreeSet<_>>();
         if incoming.len() != command.source_ids.len()
             || incoming != sources.iter().map(|source| &source.id).collect()
@@ -169,60 +172,62 @@ WHERE id = $1
             ));
         }
         sqlx::query(
-            "UPDATE mapping_sources source SET priority = ordered.priority - 1
+            r#"
+UPDATE mapping_sources source SET priority = ordered.priority - 1
 FROM unnest($1::text[]) WITH ORDINALITY ordered (id, priority)
 WHERE source.id = ordered.id AND source.priority <> ordered.priority - 1
-",
+"#,
         )
         .bind(&command.source_ids)
-        .execute(&mut *transaction)
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
-        self.commit_write(transaction).await
+        self.commit_write(tx).await
     }
 
     pub async fn refresh_source(
         &self,
         command: TargetMappingSource,
     ) -> Result<MappingState, ApplicationError> {
-        let mut transaction = self
+        let mut tx = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
-        require_git(&mut transaction, &command.id).await?;
+        require_git(&mut tx, &command.id).await?;
         let scheduled = sqlx::query(
-            "UPDATE mapping_sources SET
+            r#"
+UPDATE mapping_sources SET
     generation = generation + 1,
     next_check_at = now(),
     consecutive_failures = 0,
     last_error = NULL,
     check_started_at = NULL
 WHERE id = $1 AND enabled
-",
+"#,
         )
         .bind(&command.id)
-        .execute(&mut *transaction)
+        .execute(&mut *tx)
         .await
         .map_err(database_error)?;
         if scheduled.rows_affected() == 0 {
             return Err(invalid_request("enable the source before refreshing it"));
         }
-        self.commit_write(transaction).await
+        self.commit_write(tx).await
     }
 
     pub async fn delete_source(
         &self,
         command: TargetMappingSource,
     ) -> Result<MappingState, ApplicationError> {
-        let mut transaction = self
+        let mut tx = self
             .begin_write(Some(&command.expected_fingerprint))
             .await?;
-        require_git(&mut transaction, &command.id).await?;
+        require_git(&mut tx, &command.id).await?;
         sqlx::query("DELETE FROM mapping_sources WHERE id = $1")
             .bind(&command.id)
-            .execute(&mut *transaction)
+            .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        let state = self.commit_write(transaction).await?;
+        let state = self.commit_write(tx).await?;
         self.git.discard(&command.id).await;
         Ok(state)
     }
@@ -247,13 +252,14 @@ async fn insert_git(
         .fetch_one(&mut *connection)
         .await
         .map_err(database_error)?;
-    if count >= MAXIMUM_GIT_SOURCES {
+    if count >= MAX_GIT_SOURCES {
         return Err(invalid_request(&format!(
-            "at most {MAXIMUM_GIT_SOURCES} Git mapping sources are supported"
+            "at most {MAX_GIT_SOURCES} Git mapping sources are supported"
         )));
     }
     sqlx::query(
-        "INSERT INTO mapping_sources (
+        r#"
+INSERT INTO mapping_sources (
     id,
     priority,
     display_name,
@@ -274,7 +280,7 @@ async fn insert_git(
     $6,
     NOW()
 )
-",
+"#,
     )
     .bind(crate::random_uuid()?.to_string())
     .bind(name)
@@ -302,10 +308,11 @@ async fn update_git(
         Option<i32>,
         bool,
     ) = sqlx::query_as(
-        "SELECT url, branch, check_interval_minutes, enabled
+        r#"
+SELECT url, branch, check_interval_minutes, enabled
 FROM mapping_sources
 WHERE id = $1
-",
+"#,
     )
     .bind(id)
     .fetch_one(&mut *connection)
@@ -320,7 +327,8 @@ WHERE id = $1
         || previous_enabled != command.enabled;
     let due = moved || (!previous_enabled && command.enabled);
     sqlx::query(
-        "UPDATE mapping_sources SET
+        r#"
+UPDATE mapping_sources SET
     display_name = $2,
     url = $3,
     branch = $4,
@@ -343,7 +351,7 @@ WHERE id = $1
         ELSE next_check_at
     END
 WHERE id = $1
-",
+"#,
     )
     .bind(id)
     .bind(name)

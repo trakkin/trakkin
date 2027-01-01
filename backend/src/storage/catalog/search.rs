@@ -8,7 +8,7 @@ const MAX_TITLE_BYTES: usize = 2048;
 
 pub(super) const HAS_CHILDREN: &str = "EXISTS (
     SELECT 1 FROM catalog_items child
-    WHERE child.source_id = media.source_id
+    WHERE child.library_id = media.library_id
       AND child.parent_key = media.item_key
       AND child.tracked AND child.removed_at IS NULL
 )";
@@ -20,7 +20,7 @@ pub(super) struct Row {
     pub has_children: bool,
 }
 
-fn restrict_parent(sql: &mut QueryBuilder<Postgres>, source: Uuid, browse: &Browse) {
+fn restrict_parent(sql: &mut QueryBuilder<Postgres>, library_id: Uuid, browse: &Browse) {
     match (browse.parent.as_deref(), browse.descendants) {
         (None, true) => (),
         (None, false) => {
@@ -32,19 +32,19 @@ fn restrict_parent(sql: &mut QueryBuilder<Postgres>, source: Uuid, browse: &Brow
         (Some(parent), true) => {
             sql.push(
                 r#" AND media.item_key IN (
-                WITH RECURSIVE branch(source_id, item_key) AS (
-                    SELECT source_id, item_key FROM catalog_items
-                    WHERE tracked AND removed_at IS NULL AND source_id = "#,
+                WITH RECURSIVE branch(library_id, item_key) AS (
+                    SELECT library_id, item_key FROM catalog_items
+                    WHERE tracked AND removed_at IS NULL AND library_id = "#,
             )
-            .push_bind(source)
+            .push_bind(library_id)
             .push(" AND parent_key = ")
             .push_bind(parent)
             .push(
                 r#"
                     UNION
-                    SELECT child.source_id, child.item_key
+                    SELECT child.library_id, child.item_key
                     FROM branch JOIN catalog_items child
-                      ON child.source_id = branch.source_id AND child.parent_key = branch.item_key
+                      ON child.library_id = branch.library_id AND child.parent_key = branch.item_key
                     WHERE child.tracked AND child.removed_at IS NULL
                 )
                 SELECT item_key FROM branch
@@ -55,8 +55,8 @@ fn restrict_parent(sql: &mut QueryBuilder<Postgres>, source: Uuid, browse: &Brow
 }
 
 pub(super) async fn list(
-    db: &mut PgConnection,
-    source: Uuid,
+    tx: &mut PgConnection,
+    library_id: Uuid,
     browse: &Browse,
     after: Option<(Vec<i64>, String)>,
     limit: u32,
@@ -72,10 +72,10 @@ pub(super) async fn list(
     sql.push(HAS_CHILDREN)
         .push(
             " AS has_children FROM catalog_items media
-             WHERE media.tracked AND media.removed_at IS NULL AND media.source_id = ",
+             WHERE media.tracked AND media.removed_at IS NULL AND media.library_id = ",
         )
-        .push_bind(source);
-    restrict_parent(&mut sql, source, browse);
+        .push_bind(library_id);
+    restrict_parent(&mut sql, library_id, browse);
     if !title.is_empty() {
         sql.push(" AND media.title ILIKE ")
             .push_bind(contains_pattern(title));
@@ -92,11 +92,11 @@ pub(super) async fn list(
         .push_bind(i64::from(limit) + 1);
     if browse.filter.is_some() || browse.search.is_some() {
         sqlx::query("SET LOCAL statement_timeout = '5s'")
-            .execute(&mut *db)
+            .execute(&mut *tx)
             .await?;
     }
     sql.build_query_as()
-        .fetch_all(db)
+        .fetch_all(tx)
         .await
         .map_err(search_error)
 }

@@ -57,8 +57,8 @@ async fn an_unchanged_page_only_updates_sightings_and_a_rejected_page_changes_no
             r#"
 SELECT item.valid_from, seen.scan_id, seen.observed_at
 FROM catalog_items item
-JOIN catalog_sightings seen USING (source_id, item_key)
-WHERE source_id = $1 AND item_key = '10'
+JOIN catalog_sightings seen USING (library_id, item_key)
+WHERE library_id = $1 AND item_key = '10'
 "#,
         )
         .bind(DESTINATION)
@@ -139,7 +139,7 @@ async fn a_rate_limited_scan_is_retried_when_the_provider_asks_even_after_a_rest
     for (delay, expected) in [(5400, 5400_i64), (0, 120)] {
         *harness.gateway.rate_limit.lock().unwrap() = Some(Duration::from_secs(delay));
         assert!(catalog.scan_next().await.unwrap());
-        store.recover().await.unwrap();
+        store.requeue_interrupted().await.unwrap();
         assert!(!store.schedule_scans().await.unwrap());
         let scan = latest(store, SOURCE).await;
         let wait = sqlx::query_scalar::<_, i64>(
@@ -179,7 +179,7 @@ async fn an_interrupted_scan_starts_over_once_discovery_is_done() {
     let page = [item("10", 5)];
     let saved = store.put_page(&target, first.id, &page, &[], None).await;
     saved.unwrap();
-    store.recover().await.unwrap();
+    store.requeue_interrupted().await.unwrap();
     let discovery = DiscoveryStore::new(harness.database.pool.clone());
     let job = discovery
         .queue(ADMIN_ID, target.connection, None)
@@ -250,7 +250,7 @@ WHERE id = $1
     .unwrap();
     assert!(store.schedule_scans().await.unwrap());
     assert!(!store.schedule_scans().await.unwrap());
-    assert_eq!(store.claim().await.unwrap().unwrap().source_id, SOURCE);
+    assert_eq!(store.claim().await.unwrap().unwrap().library_id, SOURCE);
     assert!(store.claim().await.unwrap().is_none());
     let next = sqlx::query_scalar::<_, OffsetDateTime>(
         "SELECT next_scan_at FROM connections WHERE id = $1",
@@ -268,8 +268,11 @@ async fn a_library_is_followed_while_an_automatic_policy_reads_from_it() {
     let harness = Harness::scanned().await;
     let store = &harness.service.catalog.store;
     let followed = async || {
-        let libraries = store.followed_sources().await.unwrap();
-        libraries.iter().map(|key| key.source).collect::<Vec<_>>()
+        let libraries = store.followed_libraries().await.unwrap();
+        libraries
+            .iter()
+            .map(|key| key.library_id)
+            .collect::<Vec<_>>()
     };
     assert!(followed().await.is_empty());
     harness.save(policy(true)).await;
