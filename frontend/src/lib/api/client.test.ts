@@ -11,6 +11,7 @@ import {
 } from "#/lib/api/generated/client.ts";
 import { serverHref, setServerRoot } from "#/lib/api/paths.ts";
 import { clearSession, setSession } from "#/lib/state/session.ts";
+import { session } from "#tests/support/session.ts";
 
 test("server paths use the deployment root without rewriting external URLs", async (context) => {
   const path = "/api/v1/mappings/sources/personal%2Fsource?search=a%26b";
@@ -143,14 +144,7 @@ test("a session change cancels a response still decoding its JSON body", async (
   context.mock.method(globalThis, "fetch", async () => response);
   const pending = generatedFetch("/api/v1/connections");
   await decoding.promise;
-  setSession({
-    user: { id: "11111111-1111-4111-8111-111111111111", name: "Reader", admin: false },
-    setupRequired: false,
-    authenticationDisabled: false,
-    canDisableAuthentication: false,
-    password: true,
-    oidc: false,
-  });
+  setSession(session());
   gate.resolve();
   await assert.rejects(pending, { name: "AbortError" });
 });

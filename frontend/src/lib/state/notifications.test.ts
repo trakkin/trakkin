@@ -1,57 +1,41 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { notificationState } from "#/lib/state/notifications.ts";
 import { clearSession, setSession } from "#/lib/state/session.ts";
+import { session } from "#tests/support/session.ts";
 
-test("notification controls share polling and discard late responses after a session change", async () => {
-  const firstUser = "00000000-0000-0000-0000-000000000001";
-  const signIn = (id: string) =>
-    setSession({
-      user: { id, name: "Reader", admin: false },
-      setupRequired: false,
-      authenticationDisabled: false,
-      canDisableAuthentication: false,
-      password: true,
-      oidc: false,
-    });
-  signIn(firstUser);
-  const originalFetch = globalThis.fetch;
-  const family = "11111111-1111-4111-8111-111111111111";
-  const another = "22222222-2222-4222-8222-222222222222";
-  const requested: string[] = [];
-  const snapshots: string[][] = [];
-  let releaseFamily!: () => void;
-  const familyResponse = new Promise<void>((resolve) => {
-    releaseFamily = resolve;
+test("notification controls share their requests and ignore answers for the previous user", async (context) => {
+  const signIn = (id: string) => setSession(session({ user: { id, name: "Reader", admin: false } }));
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const answers = new Map(["first", "second", "third"].map((id) => [id, Promise.withResolvers<void>()]));
+  const requests: string[] = [];
+  context.mock.method(globalThis, "fetch", async (_path: string, options: RequestInit) => {
+    const user = new Headers(options.headers).get("x-trakkin-user")!;
+    requests.push(user);
+    await answers.get(user)!.promise;
+    return Response.json([{ id: user }]);
   });
-  globalThis.fetch = async (_url, options) => {
-    const user = new Headers(options?.headers).get("x-trakkin-user")!;
-    requested.push(user);
-    if (user === family) await familyResponse;
-    return new Response(JSON.stringify([{ id: user, title: user }]), {
-      headers: { "content-type": "application/json" },
-    });
+  const answer = async (id: string) => {
+    answers.get(id)!.resolve();
+    await settle();
   };
-  const first = notificationState.subscribe((value) => snapshots.push(value.notices.map((notice) => notice.id)));
-  const second = notificationState.subscribe(() => {});
-  try {
-    await delay(10);
-    assert.deepEqual(requested, [firstUser], "two controls must share the initial request");
-    signIn(family);
-    await delay(0);
-    signIn(another);
-    await delay(10);
-    assert.deepEqual(snapshots.at(-1), [another]);
-    releaseFamily();
-    await delay(10);
-    assert.deepEqual(snapshots.at(-1), [another], "an old user response cannot replace current notices");
-    assert.deepEqual(requested, [firstUser, family, another]);
-  } finally {
-    first();
-    second();
-    releaseFamily();
+  let shown: string[] = [];
+  signIn("first");
+  const controls = [
+    notificationState.subscribe(({ notices }) => (shown = notices.map(({ id }) => id))),
+    notificationState.subscribe(() => {}),
+  ];
+  context.after(() => {
+    for (const unsubscribe of controls) unsubscribe();
     clearSession();
-    globalThis.fetch = originalFetch;
-  }
+  });
+  await answer("first");
+  assert.deepEqual(shown, ["first"]);
+  signIn("second");
+  await settle();
+  signIn("third");
+  await answer("third");
+  await answer("second");
+  assert.deepEqual(shown, ["third"]);
+  assert.deepEqual(requests, ["first", "second", "third"]);
 });

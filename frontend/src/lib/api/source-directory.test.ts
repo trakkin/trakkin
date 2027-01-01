@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadSourceDirectory } from "#/lib/api/source-directory.ts";
 
-test("loads one workspace snapshot and separates selectable libraries from retained ones", async (context) => {
+test("one request lists the libraries and separates selectable ones from retained ones", async (context) => {
   const providerId = "Opaque/Provider?Case=YES";
   const requests: string[] = [];
   context.mock.method(globalThis, "fetch", async (path: string) => {

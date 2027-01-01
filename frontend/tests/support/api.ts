@@ -1,7 +1,8 @@
 import type { BrowserContext, Page, Route } from "@playwright/test";
-import type { InstanceSettings, Session } from "#/lib/api/generated/client.ts";
+import type { InstanceSettings } from "#/lib/api/generated/client.ts";
 import { checked, localSource, mappingPage, sourceList, state } from "#tests/support/mappings.ts";
 import { provider } from "#tests/support/providers.ts";
+import { session } from "#tests/support/session.ts";
 
 type Call = {
   body: any;
@@ -14,20 +15,6 @@ type Routes = Record<string, Answer>;
 
 class Reply {
   constructor(readonly response: NonNullable<Parameters<Route["fulfill"]>[0]>) {}
-}
-
-export const administrator = { id: "00000000-0000-0000-0000-000000000001", name: "Alex", admin: true };
-
-export function session(overrides: Partial<Session> = {}): Session {
-  return {
-    user: administrator,
-    setupRequired: false,
-    authenticationDisabled: false,
-    canDisableAuthentication: false,
-    password: true,
-    oidc: false,
-    ...overrides,
-  };
 }
 
 export function instanceSettings(overrides: Partial<InstanceSettings> = {}): InstanceSettings {

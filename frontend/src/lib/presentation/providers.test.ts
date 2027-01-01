@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { providerChoices } from "#/lib/presentation/providers.ts";
 
-test("chooses installed providers and the newest stable releases without rewriting adapter IDs", () => {
+test("provider choices are the installed ones and the newest stable release of the others", () => {
   const installed = {
     sourceId: "repo",
     providerId: "repo/org.example.media",

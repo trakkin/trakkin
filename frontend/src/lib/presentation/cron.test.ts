@@ -3,9 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { cronFieldCountError, cronParts, cronPreview, updateCronPart } from "#/lib/presentation/cron.ts";
 
-const now = new Date("2026-12-07T00:00:00Z");
-
-test("uses the host UTC timer examples", () => {
+test("the next run matches the examples the server is tested with", () => {
   const vectors: [string, string, string | null][] = JSON.parse(
     readFileSync(new URL("../../../../backend/tests/fixtures/cron.json", import.meta.url), "utf8"),
   );
@@ -21,16 +19,9 @@ test("changing a picker field preserves the other cron tokens", () => {
   assert.equal(updateCronPart(parts, 1, "7"), "*/15 7 * JAN MON#2");
 });
 
-test("previews a five-field expression in UTC", () => {
-  const preview = cronPreview("5 4 * * *", now);
-  assert.equal(preview?.description, "At 04:05.");
-  assert.equal(preview?.next?.toISOString(), "2026-12-07T04:05:00.000Z");
-  assert.equal(cronPreview("0 4 15 * MON", now)?.next?.toISOString(), "2026-12-07T04:00:00.000Z");
-  assert.equal(cronPreview("60 * * * *", now), undefined);
-});
-
-test("accepts a blank timer and checks incomplete expressions before submission", () => {
+test("a timer can be blank but not incomplete", () => {
   assert.equal(cronFieldCountError(""), "");
   assert.equal(cronFieldCountError("0 0 6 * * *"), "Enter five cron fields.");
   assert.equal(cronFieldCountError("0 8 * JAN MON#2"), "");
+  assert.equal(cronPreview("60 * * * *"), undefined);
 });

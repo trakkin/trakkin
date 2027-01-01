@@ -150,54 +150,50 @@ test("the source order can be changed from the keyboard and decides conflicts", 
     });
 });
 
-test(
-  "a library can be dragged past others, even before it is selected",
-  { tag: "@mobile" },
-  async ({ page, isMobile }) => {
-    await mockApi(page, {
-      "GET /connections": [connection({ sources: [main, backup, archive, tracking] })],
-      "GET /sync/policies": [policyReading("archive", libraryId)],
-    });
-    await page.goto("/synchronization");
-    await page.getByRole("button", { name: "Edit policy" }).click();
-    const priority = page.getByRole("list", { name: "Source order" });
-    const rows = priority.getByRole("listitem");
-    const order = async (...names: string[]) => {
-      for (const [index, name] of names.entries()) await expect(rows.nth(index)).toHaveAccessibleName(name);
-    };
-    await order("Archive library", "Backup library", "Main library");
-    const handle = priority.getByRole("button", { name: "Reorder Backup library" });
-    const backupChoice = priority.getByRole("checkbox", { name: /Backup library/ });
-    await expect(backupChoice).not.toBeChecked();
-    await handle.scrollIntoViewIfNeeded();
-    const origin = (await handle.boundingBox())!;
-    const target = (await rows.first().boundingBox())!;
-    const x = origin.x + origin.width / 2;
-    const y = origin.y + origin.height / 2;
-    const top = target.y + target.height / 2;
-    const moved = expect(priority.locator(":scope > li").first());
-    if (isMobile) {
-      const touch = await page.context().newCDPSession(page);
-      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-      await expect(priority.getByRole("checkbox").first()).toBeDisabled();
-      await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: top }] });
-      await moved.toContainText("Backup library");
-      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    } else {
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      await page.mouse.move(x, y - 10, { steps: 4 });
-      await page.mouse.move(x, top, { steps: 20 });
-      await moved.toContainText("Backup library");
-      await page.mouse.up();
-    }
-    await order("Backup library", "Archive library", "Main library");
-    await expect(handle).toBeFocused();
-    await expect(backupChoice).not.toBeChecked();
-    await backupChoice.click();
-    await order("Backup library", "Archive library", "Main library");
-  },
-);
+test("a library can be dragged before it is selected", { tag: "@mobile" }, async ({ page, isMobile }) => {
+  await mockApi(page, {
+    "GET /connections": [connection({ sources: [main, backup, archive, tracking] })],
+    "GET /sync/policies": [policyReading("archive", libraryId)],
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("button", { name: "Edit policy" }).click();
+  const priority = page.getByRole("list", { name: "Source order" });
+  const rows = priority.getByRole("listitem");
+  const order = async (...names: string[]) => {
+    for (const [index, name] of names.entries()) await expect(rows.nth(index)).toHaveAccessibleName(name);
+  };
+  await order("Archive library", "Backup library", "Main library");
+  const handle = priority.getByRole("button", { name: "Reorder Backup library" });
+  const backupChoice = priority.getByRole("checkbox", { name: /Backup library/ });
+  await expect(backupChoice).not.toBeChecked();
+  await handle.scrollIntoViewIfNeeded();
+  const origin = (await handle.boundingBox())!;
+  const target = (await rows.first().boundingBox())!;
+  const x = origin.x + origin.width / 2;
+  const y = origin.y + origin.height / 2;
+  const top = target.y + target.height / 2;
+  const moved = expect(priority.locator(":scope > li").first());
+  if (isMobile) {
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await expect(priority.getByRole("checkbox").first()).toBeDisabled();
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: top }] });
+    await moved.toContainText("Backup library");
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 10, { steps: 4 });
+    await page.mouse.move(x, top, { steps: 20 });
+    await moved.toContainText("Backup library");
+    await page.mouse.up();
+  }
+  await order("Backup library", "Archive library", "Main library");
+  await expect(handle).toBeFocused();
+  await expect(backupChoice).not.toBeChecked();
+  await backupChoice.click();
+  await order("Backup library", "Archive library", "Main library");
+});
 
 test("the Save button stays in view while a long policy scrolls", { tag: "@mobile" }, async ({ page }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 550 });

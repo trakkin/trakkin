@@ -1,9 +1,10 @@
-import { administrator, mockApi } from "#tests/support/api.ts";
+import { mockApi } from "#tests/support/api.ts";
 import { expect, test, type Page } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, libraryPage, noArtwork } from "#tests/support/catalog.ts";
 import { connection, library, openConnection, scan } from "#tests/support/connections.ts";
 import { claim, gitSource, localSource, mappingPage, sourceList, state } from "#tests/support/mappings.ts";
 import { provider, providerSource } from "#tests/support/providers.ts";
+import { administrator } from "#tests/support/session.ts";
 import { policy, run, runDetail, runId } from "#tests/support/synchronization.ts";
 
 const word = "Donaudampfschifffahrtsgesellschaft".repeat(4);

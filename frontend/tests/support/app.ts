@@ -2,8 +2,6 @@ import { expect, test as base, type Page } from "@playwright/test";
 
 export { expect, type Page };
 
-export const timestamp = "2030-01-02T03:04:05Z";
-
 export const test = base.extend({
   page: async ({ page }, use) => {
     const errors: Error[] = [];

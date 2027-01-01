@@ -91,7 +91,7 @@ test("each shared write rule has one control on an applicable data card", () => 
   assert.equal(settings.history, undefined);
 });
 
-test("protects derived status on Progress and moves shared rules when a data card is deselected", () => {
+test("a shared rule moves to another data card when its own is deselected", () => {
   const progressOnly = dataSafeguards(["progress"], [writable({ kind: "completed" }), writable({ kind: "status" })]);
   assert.deepEqual(
     progressOnly.progress?.map(({ rule }) => rule),

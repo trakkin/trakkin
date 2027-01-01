@@ -1,5 +1,6 @@
-import { administrator, instanceSettings, mockApi } from "#tests/support/api.ts";
+import { instanceSettings, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { administrator } from "#tests/support/session.ts";
 
 test("the only sign-in method can't be turned off, and session limits can be reset", async ({ page }) => {
   const settings = instanceSettings();

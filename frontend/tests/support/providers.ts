@@ -3,8 +3,8 @@ import type {
   ProviderResponse as Provider,
   ProviderSourceResponse as ProviderSource,
 } from "#/lib/api/generated/client.ts";
-import { timestamp } from "#tests/support/app.ts";
 
+export const timestamp = "2030-01-02T03:04:05Z";
 export const providerSourceId = "88888888-8888-4888-8888-888888888888";
 export const providerId = `${providerSourceId}/dev.trakkin.fixture`;
 export const installedDigest = `sha256:${"a".repeat(64)}`;

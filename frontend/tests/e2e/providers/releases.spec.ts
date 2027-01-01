@@ -1,6 +1,6 @@
 import type { ProviderInstallationResponse as Installation } from "#/lib/api/generated/client.ts";
 import { apiError, mockApi } from "#tests/support/api.ts";
-import { expect, test, timestamp } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 import {
   installedDigest,
   provider,
@@ -8,6 +8,7 @@ import {
   providerRelease,
   providerSource,
   releaseDigest,
+  timestamp,
 } from "#tests/support/providers.ts";
 
 function installation(overrides: Partial<Installation> = {}): Installation {

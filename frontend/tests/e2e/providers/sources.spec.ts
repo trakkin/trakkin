@@ -1,7 +1,7 @@
 import type { ProviderSourceResponse as ProviderSource } from "#/lib/api/generated/client.ts";
 import { apiError, mockApi } from "#tests/support/api.ts";
-import { expect, test, timestamp } from "#tests/support/app.ts";
-import { provider, providerRelease, providerSource, providerSourceId } from "#tests/support/providers.ts";
+import { expect, test } from "#tests/support/app.ts";
+import { provider, providerRelease, providerSource, providerSourceId, timestamp } from "#tests/support/providers.ts";
 
 const { repositoryUrl } = providerSource();
 const trustLabel = "I trust this source and allow Trakkin to run its providers.";

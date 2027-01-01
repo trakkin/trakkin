@@ -1,8 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { ConnectionDirectoryEntry, ConnectionDiscovery, ConnectionSource } from "#/lib/api/connections.ts";
 import type { FieldProfile, Profile, Scan } from "#/lib/api/generated/client.ts";
-import { timestamp } from "#tests/support/app.ts";
-import { providerId } from "#tests/support/providers.ts";
+import { providerId, timestamp } from "#tests/support/providers.ts";
 
 export const connectionId = "22222222-2222-2222-2222-222222222222";
 export const libraryId = "33333333-3333-3333-3333-333333333333";

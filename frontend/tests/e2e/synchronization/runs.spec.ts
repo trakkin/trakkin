@@ -35,106 +35,102 @@ function write({ document, ...overrides }: Change = {}): WriteDetail {
   };
 }
 
-test(
-  "a preview shows its proposed changes and applies them only after approval",
-  { tag: ["@firefox", "@mobile"] },
-  async ({ page, isMobile }) => {
-    await page.clock.install();
-    const counter = { axis: "episode", field: "episode", reference: "example.tracker://media/42" };
-    const change = write({
-      position: [
-        { axis: "season", value: "2" },
-        { axis: "episode", value: "5" },
+test("a preview is applied only after its approval", { tag: ["@firefox", "@mobile"] }, async ({ page, isMobile }) => {
+  await page.clock.install();
+  const counter = { axis: "episode", field: "episode", reference: "example.tracker://media/42" };
+  const change = write({
+    position: [
+      { axis: "season", value: "2" },
+      { axis: "episode", value: "5" },
+    ],
+    sourcePosition: [{ axis: "episode", value: "17" }],
+    document: {
+      title: "Sparse show",
+      effects: ["progress"],
+      references: [counter.reference],
+      progressCounters: [{ ...counter, ticksPerUnit: 3 }],
+      before: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 2 } }],
+      fields: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 5 } }],
+      contributors: [
+        {
+          source: libraryId,
+          itemKey: "episode/5",
+          rounded: false,
+          observation: { field: { kind: "progress", axis: "position" }, value: { kind: "count", value: 10 } },
+          progressCounter: { ...counter, field: "position", ticksPerUnit: 6 },
+        },
       ],
-      sourcePosition: [{ axis: "episode", value: "17" }],
-      document: {
-        title: "Sparse show",
-        effects: ["progress"],
-        references: [counter.reference],
-        progressCounters: [{ ...counter, ticksPerUnit: 3 }],
-        before: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 2 } }],
-        fields: [{ field: { kind: "progress", axis: "episode" }, value: { kind: "count", value: 5 } }],
-        contributors: [
-          {
-            source: libraryId,
-            itemKey: "episode/5",
-            rounded: false,
-            observation: { field: { kind: "progress", axis: "position" }, value: { kind: "count", value: 10 } },
-            progressCounter: { ...counter, field: "position", ticksPerUnit: 6 },
-          },
-        ],
-      },
-    });
-    const preview = runDetail({
-      run: { status: "previewed", writeCount: 9 },
-      impact: { pending: 9, entries: 2, ratingChanges: 1, undated: 3 },
-      mappingRevision: "example-revision",
-      request: { ...policy().draft.request, selections: [{ data: "progress", resolver: "union" }] },
-      nextWriteCursor: "next-writes",
-      writes: [change],
-    });
-    let approved = false;
-    await mockApi(page, {
-      "GET /connections": [
-        connection({ sources: [library(), library({ id: destinationId, displayName: "Tracking library" })] }),
-      ],
-      "GET /sync/policies": [policy()],
-      "POST /sync/policies/*/runs": ({ body }) => {
-        expect(body).toEqual({ preview: true });
-        return runDetail({ run: { status: "planning" } });
-      },
-      "GET /sync/runs/*": () => (approved ? runDetail({ ...preview, run: { status: "completed" } }) : preview),
-      "GET /sync/runs/*/writes": ({ query }) => {
-        expect(query.get("cursor")).toBe("next-writes");
-        return {
-          writes: Array.from({ length: 8 }, (_, index) =>
-            write({ id: `write-${index}`, document: { title: `Item ${index + 2}` } }),
-          ),
-        };
-      },
-      "POST /sync/runs/*/review": ({ body }) => {
-        expect(body).toEqual({ reviewToken: "review-token", decision: { action: "approve" } });
-        approved = true;
-        return runDetail({ ...preview, run: { status: "applying" } });
-      },
-    });
-    await page.goto("/synchronization");
-    await page.getByRole("button", { name: "Preview", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Library merge" });
-    const changes = dialog.getByRole("list", { name: "Run changes" });
-    await expect(dialog.getByText("Planning changes\u2026")).toBeVisible();
-    await page.clock.runFor(1_000);
-    await expect(changes.getByText("Sparse show", { exact: true })).toBeVisible();
-    await expect(changes.getByRole("definition")).toHaveText([
-      "Before: 2/3 episode (2 ticks)",
-      "After: 5/3 episode (5 ticks)",
-    ]);
-    await expect(dialog.getByText("Season 2, Episode 5 (from Episode 17)").first()).toBeVisible();
-    for (const impact of [/9 pending changes/, /2 new entries/, /1 rating change\b/, /3 without a date/])
-      await expect(dialog.getByText(impact)).toBeVisible();
-    await dialog.getByRole("tab", { name: "Rules" }).click();
-    await expect(dialog.getByText("Mapping revision: example-revision")).toBeVisible();
-    await expect(dialog.getByText(/Combine progress/)).toBeVisible();
-    await dialog.getByRole("tab", { name: "Changes (9)" }).click();
-    await changes.getByRole("button", { name: "Sparse show" }).click();
-    await changes.getByText("How Trakkin chose these values").click();
-    await expect(changes.getByText(/Position progress: 5\/3 episode \(10 ticks\)/)).toBeVisible();
+    },
+  });
+  const preview = runDetail({
+    run: { status: "previewed", writeCount: 9 },
+    impact: { pending: 9, entries: 2, ratingChanges: 1, undated: 3 },
+    mappingRevision: "example-revision",
+    request: { ...policy().draft.request, selections: [{ data: "progress", resolver: "union" }] },
+    nextWriteCursor: "next-writes",
+    writes: [change],
+  });
+  let approved = false;
+  await mockApi(page, {
+    "GET /connections": [
+      connection({ sources: [library(), library({ id: destinationId, displayName: "Tracking library" })] }),
+    ],
+    "GET /sync/policies": [policy()],
+    "POST /sync/policies/*/runs": ({ body }) => {
+      expect(body).toEqual({ preview: true });
+      return runDetail({ run: { status: "planning" } });
+    },
+    "GET /sync/runs/*": () => (approved ? runDetail({ ...preview, run: { status: "completed" } }) : preview),
+    "GET /sync/runs/*/writes": ({ query }) => {
+      expect(query.get("cursor")).toBe("next-writes");
+      return {
+        writes: Array.from({ length: 8 }, (_, index) =>
+          write({ id: `write-${index}`, document: { title: `Item ${index + 2}` } }),
+        ),
+      };
+    },
+    "POST /sync/runs/*/review": ({ body }) => {
+      expect(body).toEqual({ reviewToken: "review-token", decision: { action: "approve" } });
+      approved = true;
+      return runDetail({ ...preview, run: { status: "applying" } });
+    },
+  });
+  await page.goto("/synchronization");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Library merge" });
+  const changes = dialog.getByRole("list", { name: "Run changes" });
+  await expect(dialog.getByText("Planning changes\u2026")).toBeVisible();
+  await page.clock.runFor(1_000);
+  await expect(changes.getByText("Sparse show", { exact: true })).toBeVisible();
+  await expect(changes.getByRole("definition")).toHaveText([
+    "Before: 2/3 episode (2 ticks)",
+    "After: 5/3 episode (5 ticks)",
+  ]);
+  await expect(dialog.getByText("Season 2, Episode 5 (from Episode 17)").first()).toBeVisible();
+  for (const impact of [/9 pending changes/, /2 new entries/, /1 rating change\b/, /3 without a date/])
+    await expect(dialog.getByText(impact)).toBeVisible();
+  await dialog.getByRole("tab", { name: "Rules" }).click();
+  await expect(dialog.getByText("Mapping revision: example-revision")).toBeVisible();
+  await expect(dialog.getByText(/Combine progress/)).toBeVisible();
+  await dialog.getByRole("tab", { name: "Changes (9)" }).click();
+  await changes.getByRole("button", { name: "Sparse show" }).click();
+  await changes.getByText("How Trakkin chose these values").click();
+  await expect(changes.getByText(/Position progress: 5\/3 episode \(10 ticks\)/)).toBeVisible();
 
-    await dialog.getByRole("button", { name: "Load more changes" }).click();
-    const expand = dialog.getByRole("button", { name: "Expand", exact: true });
-    if (isMobile) await expect(expand).toHaveCount(0);
-    else await expand.click();
-    const last = changes.getByRole("heading", { name: "Item 9" });
-    await last.scrollIntoViewIfNeeded();
-    await expect(last).toBeInViewport();
-    await expect(dialog.getByRole("tab", { name: "Changes (9)" })).toBeInViewport();
-    const approve = dialog.getByRole("button", { name: "Approve all changes", exact: true });
-    await expect(approve).toBeInViewport();
-    expect(approved).toBe(false);
-    await approve.click();
-    await expect.poll(() => approved).toBe(true);
-  },
-);
+  await dialog.getByRole("button", { name: "Load more changes" }).click();
+  const expand = dialog.getByRole("button", { name: "Expand", exact: true });
+  if (isMobile) await expect(expand).toHaveCount(0);
+  else await expand.click();
+  const last = changes.getByRole("heading", { name: "Item 9" });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await expect(dialog.getByRole("tab", { name: "Changes (9)" })).toBeInViewport();
+  const approve = dialog.getByRole("button", { name: "Approve all changes", exact: true });
+  await expect(approve).toBeInViewport();
+  expect(approved).toBe(false);
+  await approve.click();
+  await expect.poll(() => approved).toBe(true);
+});
 
 test("a series loads its changes when opened and skips them one by one", async ({ page }) => {
   const poster = `/api/v1/sources/${destinationId}/items/736572696573/artwork/portrait`;

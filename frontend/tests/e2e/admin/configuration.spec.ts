@@ -1,5 +1,6 @@
-import { administrator, instanceSettings, mockApi, session } from "#tests/support/api.ts";
+import { instanceSettings, mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
+import { administrator, session } from "#tests/support/session.ts";
 
 test("a changed address is saved on its own and can be undone before the restart", async ({ page }) => {
   const publicUrl = "https://media.example.org/team/reader";
