@@ -12,25 +12,25 @@ import PasswordForm from "#/lib/components/auth/PasswordForm.svelte";
 
 type Props = {
   open: boolean;
-  account?: Account;
+  user?: Account;
   title: string;
   onsaved: (message: string) => void;
   onrestorefocus: (event: Event) => void;
 };
 
-let { open = $bindable(), account, title, onsaved, onrestorefocus }: Props = $props();
+let { open = $bindable(), user, title, onsaved, onrestorefocus }: Props = $props();
 
 let busy = $state(false);
 
 async function save(input: Credentials, currentPassword: string) {
   let message: string;
-  if (!account) {
+  if (!user) {
     await createUser(input);
-    message = `Created an account for ${input.username}.`;
-  } else if (!account.admin) {
-    await resetPassword(account.id, { password: input.password });
-    message = `Password reset for ${account.name}.`;
-  } else if (account.password) {
+    message = `Created ${input.username}.`;
+  } else if (!user.admin) {
+    await resetPassword(user.id, { password: input.password });
+    message = `Password reset for ${user.name}.`;
+  } else if (user.password) {
     await changePassword({ currentPassword, password: input.password });
     message = "Password changed.";
   } else {
@@ -57,24 +57,24 @@ async function save(input: Credentials, currentPassword: string) {
   >
     <Dialog.Header
       {title}
-      closeLabel="Close account editor"
+      closeLabel="Close user editor"
       disabled={busy}
       onclose={() => (open = false)}
     >
       {#snippet description()}
-        {#if account?.password}
-          {account.admin
+        {#if user?.password}
+          {user.admin
             ? "You'll be signed out on your other devices."
-            : `${account.name} will be signed out on all devices.`}
+            : `${user.name} will be signed out on all devices.`}
         {/if}
       {/snippet}
     </Dialog.Header>
     <Dialog.Body>
       <PasswordForm
-        label={account ? title : "Create account"}
-        accountName={account?.password ? account.name : undefined}
-        verifyCurrent={account?.admin && account.password}
-        passwordLabel={account?.admin ? "New password" : "Password"}
+        label={user ? title : "Create user"}
+        accountName={user?.password ? user.name : undefined}
+        verifyCurrent={user?.admin && user.password}
+        passwordLabel={user?.admin ? "New password" : "Password"}
         backLabel="Cancel"
         bind:busy
         onsave={save}

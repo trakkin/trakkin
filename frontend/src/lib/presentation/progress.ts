@@ -20,7 +20,7 @@ export function formatProgress(ticks: number, scale: number): string {
 
 export function parseProgress(text: string, scale: number): number {
   const parts = text.length <= 64 && /^(\d+)(?:\.(\d+)|\/(\d+))?$/.exec(text);
-  if (!parts) throw new Error("Enter a nonnegative whole number, decimal, or fraction.");
+  if (!parts) throw new Error("Enter a whole number, decimal or fraction of 0 or more.");
   const [, whole, decimals = "", divisor] = parts;
   const numerator = BigInt(whole + decimals) * BigInt(scale);
   const denominator = divisor ? BigInt(divisor) : 10n ** BigInt(decimals.length);

@@ -1,7 +1,7 @@
 import { mockApi } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
 
-test("a new account needs the same password twice and returns focus to its button", async ({ page }) => {
+test("a new user needs the same password twice and returns focus to its button", async ({ page }) => {
   let creations = 0;
   await mockApi(page, {
     "GET /users": [],
@@ -11,11 +11,11 @@ test("a new account needs the same password twice and returns focus to its butto
     },
   });
   await page.goto("/admin/users");
-  const trigger = page.getByRole("button", { name: "New account", exact: true });
+  const trigger = page.getByRole("button", { name: "New user", exact: true });
   await trigger.click();
-  const dialog = page.getByRole("dialog", { name: "New account" });
+  const dialog = page.getByRole("dialog", { name: "New user" });
   const confirm = dialog.getByLabel("Confirm password");
-  const save = dialog.getByRole("button", { name: "Create account", exact: true });
+  const save = dialog.getByRole("button", { name: "Create user", exact: true });
   await expect(dialog.getByLabel("Username")).toBeFocused();
   await dialog.getByLabel("Username").fill(" Reader ");
   await dialog.getByLabel("Password", { exact: true }).fill("reader password");
@@ -30,7 +30,7 @@ test("a new account needs the same password twice and returns focus to its butto
   expect(creations).toBe(1);
 });
 
-test("member accounts can be reset, disabled and deleted, but not the owner's", async ({ page }) => {
+test("members can be reset, disabled and deleted, but not the owner's", async ({ page }) => {
   const owner = {
     id: "owner",
     name: "Owner",
@@ -74,14 +74,14 @@ test("member accounts can be reset, disabled and deleted, but not the owner's", 
   await expect(dialog).toHaveCount(0);
 
   const confirm = page.getByRole("alertdialog");
-  await act("Disable account");
-  await confirm.getByRole("button", { name: "Disable account" }).click();
+  await act("Disable user");
+  await confirm.getByRole("button", { name: "Disable user" }).click();
   await expect(reader.getByText("Disabled", { exact: true })).toBeVisible();
-  await act("Delete account");
+  await act("Delete user");
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(reader).toBeVisible();
-  await act("Delete account");
-  await expect(confirm).toContainText("Delete Reader's account?");
-  await confirm.getByRole("button", { name: "Delete account" }).click();
+  await act("Delete user");
+  await expect(confirm).toContainText("Delete Reader?");
+  await confirm.getByRole("button", { name: "Delete user" }).click();
   await expect(reader).toHaveCount(0);
 });

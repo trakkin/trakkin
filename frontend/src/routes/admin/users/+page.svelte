@@ -30,7 +30,7 @@ import { latestRequest } from "#/lib/api/latest-request.ts";
 import { administration } from "#/lib/components/layout/navigation.ts";
 import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
 import { focusReturn } from "#/lib/state/focus.ts";
-import AccountEditor from "#/routes/admin/users/AccountEditor.svelte";
+import UserEditor from "#/routes/admin/users/UserEditor.svelte";
 
 type Confirmation = {
   title: string;
@@ -54,7 +54,7 @@ let search = $state("");
 let status = $state("all");
 let selected = $state<Account>();
 let editing = $state(false);
-let editingAccount = $state<Account>();
+let edited = $state<Account>();
 let message = $state("");
 let confirming = $state(false);
 let confirmation = $state<Confirmation>();
@@ -95,41 +95,41 @@ async function load() {
   }
 }
 
-function edit(account?: Account) {
+function edit(user?: Account) {
   if (!selected) focus.remember();
   selected = undefined;
-  editingAccount = account;
+  edited = user;
   message = "";
   editing = true;
 }
 
-function ask(account: Account, action: "access" | "revoke" | "delete") {
+function ask(user: Account, action: "access" | "revoke" | "delete") {
   message = "";
   error = "";
   const choices = {
     access: {
-      title: account.disabled ? `Enable ${account.name}'s account?` : `Disable ${account.name}'s account?`,
-      label: account.disabled ? "Enable account" : "Disable account",
-      description: account.disabled
+      title: user.disabled ? `Enable ${user.name}?` : `Disable ${user.name}?`,
+      label: user.disabled ? "Enable user" : "Disable user",
+      description: user.disabled
         ? "They'll be able to sign in again."
         : "They'll be signed out on all devices and won't be able to sign back in. Their data will be kept.",
-      run: () => setUserAccess(account.id, { disabled: !account.disabled }),
+      run: () => setUserAccess(user.id, { disabled: !user.disabled }),
     },
     revoke: {
-      title: `Sign ${account.name} out on all devices?`,
+      title: `Sign ${user.name} out on all devices?`,
       label: "Sign out everywhere",
       description: "They can sign back in at any time.",
-      run: () => revokeSessions(account.id),
+      run: () => revokeSessions(user.id),
     },
     delete: {
-      title: `Delete ${account.name}'s account?`,
-      label: "Delete account",
+      title: `Delete ${user.name}?`,
+      label: "Delete user",
       description: "This permanently deletes their workspace, connections, saved credentials and sync history.",
-      run: () => deleteUser(account.id),
+      run: () => deleteUser(user.id),
     },
   };
   confirmation = {
-    variant: action === "access" && account.disabled ? "primary" : "danger",
+    variant: action === "access" && user.disabled ? "primary" : "danger",
     ...choices[action],
   };
   confirming = true;
@@ -144,7 +144,7 @@ async function confirm() {
     confirming = false;
     await load();
   } catch (cause) {
-    error = getErrorMessage(cause, "Couldn't update the account.");
+    error = getErrorMessage(cause, "Couldn't update the user.");
   } finally {
     busy = false;
   }
@@ -167,7 +167,6 @@ async function confirm() {
     <SearchToolbar
       label="User filters"
       searchLabel="Search users"
-      placeholder="Search by name"
       bind:value={search}
     >
       {#snippet filters()}
@@ -184,7 +183,7 @@ async function confirm() {
           variant="primary"
           onclick={() => edit()}
         >
-          New account
+          New user
         </Button>
       {/snippet}
     </SearchToolbar>
@@ -278,12 +277,12 @@ async function confirm() {
                           <UserCheck
                             size={14}
                             aria-hidden="true"
-                          />Enable account
+                          />Enable user
                         {:else}
                           <UserX
                             size={14}
                             aria-hidden="true"
-                          />Disable account
+                          />Disable user
                         {/if}
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
@@ -293,7 +292,7 @@ async function confirm() {
                         <Trash
                           size={14}
                           aria-hidden="true"
-                        />Delete account
+                        />Delete user
                       </DropdownMenu.Item>
                     </DropdownMenu.Content>
                   </DropdownMenu.Root>
@@ -326,7 +325,7 @@ async function confirm() {
       {const detail = $derived(selected)}
       <Dialog.Header
         title={detail.name}
-        closeLabel="Close account details"
+        closeLabel="Close user details"
         onclose={() => (selected = undefined)}
       >
         {#snippet description()}
@@ -339,7 +338,7 @@ async function confirm() {
             ["Sign-in", methods(detail)],
             ["Active sessions", String(detail.activeSessions)],
             ["Last sign-in", formatTimestamp(detail.lastSignInAt, "Never")],
-            ["Account ID", detail.id],
+            ["User ID", detail.id],
           ]}
         />
       </Dialog.Body>
@@ -357,10 +356,10 @@ async function confirm() {
   </Dialog.Drawer>
 </Dialog.Root>
 
-<AccountEditor
+<UserEditor
   bind:open={editing}
-  account={editingAccount}
-  title={editingAccount ? passwordAction(editingAccount) : "New account"}
+  user={edited}
+  title={edited ? passwordAction(edited) : "New user"}
   onsaved={(result) => {
     message = result;
     void load();

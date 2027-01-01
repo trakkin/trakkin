@@ -58,7 +58,7 @@ export const administration = {
       label: "Configuration",
       keywords: "settings network server bind url authentication sign-in oidc sessions database recovery updates",
     },
-    { href: resolve("admin/users"), icon: Users, label: "Users", keywords: "create account password sessions" },
+    { href: resolve("admin/users"), icon: Users, label: "Users", keywords: "create new account password sessions" },
     { href: resolve("admin/audit"), icon: ClipboardList, label: "Audit", keywords: "history events changes" },
     { href: resolve("admin/logs"), icon: ScrollText, label: "Logs", keywords: "diagnostics" },
   ],

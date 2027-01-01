@@ -255,7 +255,7 @@ function entryKey(entry: LogEntry, index: number) {
     label="Log filters"
     searchLabel="Search logs"
     clearLabel="Clear log search"
-    placeholder="Search message, source, or context"
+    placeholder="Search by message, source or context"
     bind:value={searchQuery}
   >
     {#snippet filters()}

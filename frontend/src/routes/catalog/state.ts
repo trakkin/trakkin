@@ -109,7 +109,7 @@ export function editValue({ field, capability, counter }: StateRow, input: strin
     case "completions": {
       if (counter) return { kind: "count", value: parseProgress(text, counter.ticksPerUnit) };
       const count = Number(text);
-      if (!/^\d+$/.test(text) || count > 4_294_967_295) throw new Error("Enter a valid nonnegative count.");
+      if (!/^\d+$/.test(text) || count > 4_294_967_295) throw new Error("Enter a whole number of 0 or more.");
       return { kind: "count", value: count };
     }
     case "rating": {
