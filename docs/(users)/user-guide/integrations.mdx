@@ -25,26 +25,40 @@ Open **Integrations > Sources**, refresh the source and check the last error. Ne
 
 A scan updates your [catalog](./catalog.mdx). To send changes to another service, [create a sync policy](./synchronization.mdx).
 
-<details>
-<summary>When should I use Discover or Scan all?</summary>
+<Screenshot
+  name="connections"
+  alt="Plex libraries with TV Shows and Movies selected for scanning."
+  labels={[
+    "Include the libraries you want in Catalog. Leave the others unchecked.",
+    "Scan all refreshes the contents of the selected libraries.",
+    "Discover looks for new libraries on the service.",
+  ]}
+/>
 
-**Discover** finds libraries you've added on the service. **Scan all** refreshes the contents of the libraries you've already selected.
+## Check for changes
 
-</details>
+Open **Settings & account** on the connection. You can use all three options together. A scan updates your catalog even if you haven't created a sync policy.
 
-## Scheduled scans
+<Screenshot
+  name="scans"
+  alt="Plex settings with automatic scanning, a daily timer and a webhook URL."
+  labels={[
+    "Automatic scanning follows the provider's own schedule.",
+    "The timer adds full scans at times you choose, in UTC.",
+    "Copy the private callback URL to the service if it supports webhooks.",
+  ]}
+/>
 
-New connections scan daily. To change the schedule, open **Check for changes** on the connection and set the **Timer**. Schedules use UTC. For example, `0 3 * * *` runs a full scan every day at 03:00 UTC. Check the next scan time before saving.
+### Automatic scanning
 
-## Updates between scans
+New connections have automatic scanning on. Trakkin runs a full scan once a day unless the provider specifies a different interval. Some providers also report changes between scans. For example, [Plex](/providers/plex) checks for new plays every 45 seconds.
 
-**Follow changes** is available for services that can report updates between scans. It starts with a full scan and stays active while an automatic policy reads from the library. If the option is disabled, use the timer or scan manually.
+### Scheduled scans
 
-With the timer and **Follow changes** off, you can still scan a library or run a policy manually.
+The **Timer** starts off. Set it if you want a full scan at a particular time, for example after a nightly import. The expression `0 3 * * *` runs at 03:00 UTC every day. Check the next scan time before saving.
 
-<details>
-<summary>Use a webhook</summary>
+### Webhooks
 
-If the connection supplies a webhook URL, add it to the sending service. Check that the service can reach it and keep the URL private. Webhooks work independently of the timer.
+If you see **Provider callbacks**, the service can notify Trakkin when something changes. The provider decides which entries need refreshing. A new library item might trigger a full scan, while a rating change only needs that item.
 
-</details>
+Webhooks keep working when automatic scanning and the timer are off. Keep the URL private and make sure the sending service can reach it.

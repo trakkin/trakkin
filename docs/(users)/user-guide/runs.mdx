@@ -5,6 +5,11 @@ description: "Inspect a proposed change, approve it or keep the current value on
 
 Choose **Preview** on a policy to see what it would change. To inspect an earlier run, open **Synchronization > Run history** and select the run.
 
+<Screenshot
+  name="preview"
+  alt="A preview of changes to three titles on AniList. The expanded row shows the change from 5 to 8."
+/>
+
 ## Review a change
 
 Expand a title and check the destination account. Compare the current value with the proposed value. **How Trakkin chose these values** shows which sources contributed to the decision.
@@ -31,7 +36,14 @@ Review each pending library removal. Choose **Review removal** followed by **Con
 
 ## Findings
 
-Open **Synchronization > Findings** to investigate entries that couldn't be matched or updated. A run can finish with findings even if other titles synced successfully.
+Open **Synchronization > Findings** to investigate entries that couldn't be matched or updated. A run can finish with findings even if other titles synced successfully. Approving changes leaves the findings in place.
+
+<Screenshot
+  name="findings"
+  alt="The unmatched title Vinland Saga has a Map item action. Skipped changes and locked fields appear separately."
+/>
+
+Start with **Needs attention**. If a title has no match, an administrator can choose **Map item** and preview again. **Skipped** explains what the policy left out. **For information** includes decisions such as keeping a locked rating.
 
 - [A change is missing](../help/troubleshooting.mdx#missing-progress)
 - [A change affects the wrong item](./mappings.mdx#check-a-match)

@@ -13,7 +13,7 @@ services:
     image: ghcr.io/trakkin/trakkin:{{appTag}}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8725:8725"
+      - 127.0.0.1:8725:8725
     volumes:
       - data:/config
 
@@ -55,7 +55,7 @@ We publish images for `main` and tagged releases. To build from Git yourself, re
 ```yaml
 services:
   trakkin:
-    build: "https://github.com/trakkin/trakkin.git#main"
+    build: https://github.com/trakkin/trakkin.git#main
 ```
 
 Replace `main` after the `#` with a branch name or the [full 40-character commit hash](https://docs.docker.com/build/building/context/#url-fragments). Run this again whenever you want to rebuild.
@@ -77,7 +77,7 @@ Open [GitHub Releases](https://github.com/trakkin/trakkin/releases) and expand *
 
 | Linux architecture | Server executable     |
 | ------------------ | --------------------- |
-| x86-64             | `trakkin-linux-amd64` |
+| AMD64              | `trakkin-linux-amd64` |
 | ARM64              | `trakkin-linux-arm64` |
 
 We build the server on Debian 13. Install Git, CA certificates and `util-linux`. To run providers, the host needs a kernel with Landlock enabled, `prlimit` and a version of `setpriv` that supports `--landlock-access`.
@@ -112,13 +112,17 @@ The build downloads PostgreSQL and embeds it alongside the web interface. Run th
 
 ## Create the first administrator
 
-1. Open [localhost:8725](http://localhost:8725) on the host, or use your HTTPS address.
+1. Open [localhost:8725](http://localhost:8725) on the host, or open the server address in your browser.
 2. Enter the most recent **Trakkin setup code** from the server output or container logs.
 3. Create the administrator account with a password or [OpenID Connect](../user-guide/authentication.mdx#openid-connect).
+
+You may also opt-out of an admin account entirely by selecting **Continue without sign-in**. However, that will leave your Trakkin instance exposed without a password, so is generally not recommended without another security layer in front.
+
+<Screenshot name="setup" alt="The administrator setup form after the setup code has been accepted." />
 
 <details>
 <summary>My setup code doesn't work</summary>
 
-The code changes when the server restarts. Use the latest one. Trakkin only accepts the code over HTTPS or on localhost. [Troubleshoot setup](../help/troubleshooting.mdx#setup-code-rejected).
+The code changes when the server restarts. OpenID Connect setup requires HTTPS or localhost. [Troubleshoot setup](../help/troubleshooting.mdx#setup-code-rejected).
 
 </details>
