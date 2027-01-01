@@ -1,7 +1,11 @@
 <script lang="ts">
 import Ellipsis from "@lucide/svelte/icons/ellipsis";
 import KeyRound from "@lucide/svelte/icons/key-round";
-import UserPlus from "@lucide/svelte/icons/user-plus";
+import LogOut from "@lucide/svelte/icons/log-out";
+import Plus from "@lucide/svelte/icons/plus";
+import Trash from "@lucide/svelte/icons/trash";
+import UserCheck from "@lucide/svelte/icons/user-check";
+import UserX from "@lucide/svelte/icons/user-x";
 import {
   AlertDialog,
   Button,
@@ -37,7 +41,7 @@ type Confirmation = {
 };
 
 const statuses = [
-  { value: "all", label: "All accounts" },
+  { value: "all", label: "All users" },
   { value: "active", label: "Active" },
   { value: "disabled", label: "Disabled" },
 ];
@@ -153,12 +157,12 @@ async function confirm() {
 >
   {#if loadError}
     <UnavailableState
-      title="Accounts unavailable"
+      title="Users unavailable"
       description={loadError}
       onretry={load}
     />
   {:else if !users}
-    <LoadingState label="Loading accounts&hellip;" />
+    <LoadingState label="Loading users&hellip;" />
   {:else}
     <SearchToolbar
       label="User filters"
@@ -168,7 +172,7 @@ async function confirm() {
     >
       {#snippet filters()}
         <Select
-          ariaLabel="Account status"
+          ariaLabel="User status"
           items={statuses}
           bind:value={status}
           class="min-w-0 flex-1 sm:w-40 sm:flex-none"
@@ -176,15 +180,15 @@ async function confirm() {
       {/snippet}
       {#snippet actions()}
         <Button
-          icon={UserPlus}
+          icon={Plus}
           variant="primary"
           onclick={() => edit()}
         >
-          Create account
+          New account
         </Button>
       {/snippet}
     </SearchToolbar>
-    <div class="page-gutter @container min-h-0 flex-1 space-y-3 overflow-y-auto py-4 sm:py-5">
+    <div class="page-gutter @container min-h-0 flex-1 space-y-3 overflow-y-auto py-(--section-gap)">
       {#if message}<Notice tone="success">{message}</Notice>{/if}
       {#if visible.length}
         <Table label="Users">
@@ -219,7 +223,7 @@ async function confirm() {
                 <Chip
                   status
                   size="xs"
-                  tone={user.disabled ? "warning" : "success"}
+                  tone={user.disabled ? "neutral" : "success"}
                 >
                   {user.disabled ? "Disabled" : "Active"}
                 </Chip>
@@ -235,8 +239,8 @@ async function confirm() {
                   <IconButton
                     icon={KeyRound}
                     label={passwordAction(user)}
-                    title={passwordAction(user)}
-                    size="xs"
+                    size="sm"
+                    variant="ghost"
                     onclick={() => edit(user)}
                   />
                 {:else}
@@ -246,22 +250,51 @@ async function confirm() {
                         <IconButton
                           {...props}
                           icon={Ellipsis}
-                          size="xs"
+                          size="sm"
+                          variant="ghost"
                           label={`Actions for ${user.name}`}
                         />
                       {/snippet}
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Content align="end">
                       {#if user.password}
-                        <DropdownMenu.Item onSelect={() => edit(user)}>Reset password</DropdownMenu.Item>
+                        <DropdownMenu.Item onSelect={() => edit(user)}>
+                          <KeyRound
+                            size={14}
+                            aria-hidden="true"
+                          />Reset password
+                        </DropdownMenu.Item>
                       {/if}
                       {#if user.activeSessions}
-                        <DropdownMenu.Item onSelect={() => ask(user, "revoke")}>Sign out everywhere</DropdownMenu.Item>
+                        <DropdownMenu.Item onSelect={() => ask(user, "revoke")}>
+                          <LogOut
+                            size={14}
+                            aria-hidden="true"
+                          />Sign out everywhere
+                        </DropdownMenu.Item>
                       {/if}
                       <DropdownMenu.Item onSelect={() => ask(user, "access")}>
-                        {user.disabled ? "Enable account" : "Disable account"}
+                        {#if user.disabled}
+                          <UserCheck
+                            size={14}
+                            aria-hidden="true"
+                          />Enable account
+                        {:else}
+                          <UserX
+                            size={14}
+                            aria-hidden="true"
+                          />Disable account
+                        {/if}
                       </DropdownMenu.Item>
-                      <DropdownMenu.Item onSelect={() => ask(user, "delete")}>Delete account</DropdownMenu.Item>
+                      <DropdownMenu.Item
+                        tone="danger"
+                        onSelect={() => ask(user, "delete")}
+                      >
+                        <Trash
+                          size={14}
+                          aria-hidden="true"
+                        />Delete account
+                      </DropdownMenu.Item>
                     </DropdownMenu.Content>
                   </DropdownMenu.Root>
                 {/if}
@@ -327,7 +360,7 @@ async function confirm() {
 <AccountEditor
   bind:open={editing}
   account={editingAccount}
-  title={editingAccount ? passwordAction(editingAccount) : "Create account"}
+  title={editingAccount ? passwordAction(editingAccount) : "New account"}
   onsaved={(result) => {
     message = result;
     void load();

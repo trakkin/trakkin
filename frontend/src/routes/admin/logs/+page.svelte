@@ -12,6 +12,7 @@ import {
   LoadingState,
   NoResults,
   Notice,
+  Panel,
   SearchToolbar,
   Select,
   UnavailableState,
@@ -275,7 +276,7 @@ function entryKey(entry: LogEntry, index: number) {
     {/snippet}
   </SearchToolbar>
 
-  <div class="page-gutter flex min-h-0 flex-1 flex-col py-4 sm:py-5">
+  <div class="page-gutter flex min-h-0 flex-1 flex-col py-(--section-gap)">
     {#if loading}
       <LoadingState label="Loading logs&hellip;" />
     {:else if error && entries.length === 0}
@@ -285,9 +286,10 @@ function entryKey(entry: LogEntry, index: number) {
         onretry={refreshLogs}
       />
     {:else}
-      <section
+      <Panel
+        role="region"
         aria-label="Runtime logs"
-        class="@container flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel border border-border-strong bg-surface-panel"
+        class="@container flex min-h-0 flex-1 flex-col overflow-hidden"
       >
         {#if error}<Notice banner>{error}</Notice>{/if}
         {#if hasMoreBefore}
@@ -315,7 +317,7 @@ function entryKey(entry: LogEntry, index: number) {
           <EmptyState
             fill
             icon={ScrollText}
-            title="No logs yet"
+            title="No logs"
           />
         {:else}
           <div
@@ -340,7 +342,7 @@ function entryKey(entry: LogEntry, index: number) {
                     {stamp.precision}
                   </span>
                 </time>
-                <span class="w-10 shrink-0 font-[650] {levelClass(entry.level)}">
+                <span class="w-10 shrink-0 font-semibold {levelClass(entry.level)}">
                   {entry.level}
                 </span>
                 <span class="shrink-0 text-text-muted @max-2xl:order-1">{entry.target}:</span>
@@ -393,7 +395,7 @@ function entryKey(entry: LogEntry, index: number) {
             />
           </div>
         </footer>
-      </section>
+      </Panel>
     {/if}
   </div>
 </SectionFrame>

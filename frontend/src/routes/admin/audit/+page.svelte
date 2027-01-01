@@ -23,7 +23,6 @@ import { auditHistory, type AuditEvent } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { administration } from "#/lib/components/layout/navigation.ts";
 import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
-import { formatInstant } from "#/lib/presentation/format.ts";
 
 const resources = [
   { value: "all", label: "All areas" },
@@ -34,7 +33,7 @@ const resources = [
 ];
 const outcomes = [
   { value: "all", label: "All outcomes" },
-  { value: "success", label: "Successful" },
+  { value: "success", label: "Succeeded" },
   { value: "failed", label: "Failed" },
 ];
 const request = latestRequest();
@@ -124,10 +123,10 @@ async function load(before?: number) {
   {:else if !entries.length}
     <EmptyState
       icon={ClipboardList}
-      title="No changes recorded yet"
+      title="No changes recorded"
     />
   {:else}
-    <div class="page-gutter @container min-h-0 flex-1 space-y-3 overflow-y-auto py-4 sm:py-5">
+    <div class="page-gutter @container min-h-0 flex-1 space-y-3 overflow-y-auto py-(--section-gap)">
       <Table label="Administrative actions">
         {#snippet headings()}
           <th>Action</th>
@@ -152,7 +151,7 @@ async function load(before?: number) {
             <td>
               <Chip
                 size="xs"
-                tone={failed ? "warning" : "success"}
+                tone={failed ? "danger" : "success"}
                 status
               >
                 {failed ? "Failed" : "Succeeded"}
@@ -180,6 +179,7 @@ async function load(before?: number) {
       {#if error}<Notice>{error}</Notice>{/if}
       {#if more}
         <Button
+          size="sm"
           {loading}
           onclick={() => load(entries.at(-1)?.id)}
         >
@@ -203,45 +203,43 @@ async function load(before?: number) {
         closeLabel="Close audit details"
         onclose={() => (selected = undefined)}
       >
-        {#snippet description()}{detail.resource} &middot; {formatInstant(detail.occurredAt)}{/snippet}
+        {#snippet description()}{detail.resource} &middot; {formatTimestamp(detail.occurredAt)}{/snippet}
       </Dialog.Header>
-      <Dialog.Body>
-        <div class="space-y-5 text-label wrap-anywhere">
+      <Dialog.Body class="space-y-(--section-gap) text-label wrap-anywhere">
+        <MetadataGrid
+          items={[
+            ["By", detail.actor],
+            ["Target", detail.target ?? "Instance"],
+            ["Outcome", `${detail.status >= 400 ? "Failed" : "Succeeded"} (${detail.status})`],
+          ]}
+        />
+        {#if detail.previousValue != null || detail.newValue != null}
           <MetadataGrid
             items={[
-              ["By", detail.actor],
-              ["Target", detail.target ?? "Instance"],
-              ["Outcome", `${detail.status >= 400 ? "Failed" : "Succeeded"} (${detail.status})`],
+              ["Before", detail.previousValue || "Default", true],
+              ["After", detail.newValue || "Default", true],
             ]}
           />
-          {#if detail.previousValue != null || detail.newValue != null}
-            <MetadataGrid
-              items={[
-                ["Before", detail.previousValue || "Default", true],
-                ["After", detail.newValue || "Default", true],
-              ]}
-            />
-          {/if}
-          {#if detail.requestId}
-            <div>
-              <p class="text-meta text-text-muted">Request ID</p>
-              <div class="flex items-center gap-2">
-                <code class="min-w-0 select-all text-meta">{detail.requestId}</code>
-                <CopyButton
-                  iconOnly
-                  label="Copy request ID"
-                  value={detail.requestId}
-                />
-              </div>
+        {/if}
+        {#if detail.requestId}
+          <div>
+            <p class="text-meta text-text-muted">Request ID</p>
+            <div class="flex items-center gap-2">
+              <code class="min-w-0 select-all text-meta">{detail.requestId}</code>
+              <CopyButton
+                iconOnly
+                label="Copy request ID"
+                value={detail.requestId}
+              />
             </div>
-            <Button
-              icon={ScrollText}
-              href={resolve("admin/logs") + "?request=" + encodeURIComponent(detail.requestId)}
-            >
-              View related logs
-            </Button>
-          {/if}
-        </div>
+          </div>
+          <Button
+            icon={ScrollText}
+            href={resolve("admin/logs") + "?request=" + encodeURIComponent(detail.requestId)}
+          >
+            View related logs
+          </Button>
+        {/if}
       </Dialog.Body>
     {/if}
   </Dialog.Drawer>

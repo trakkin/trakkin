@@ -1,8 +1,7 @@
 <script lang="ts">
 import Box from "@lucide/svelte/icons/box";
-import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
 import Wrench from "@lucide/svelte/icons/wrench";
-import { Button, PageSection } from "@trakkin/svelte";
+import { Button, Notice, PageSection } from "@trakkin/svelte";
 import { formatTimestamp } from "@trakkin/svelte/format";
 import { latestRelease, type Overview } from "#/lib/api/generated/client.ts";
 
@@ -56,17 +55,30 @@ async function check() {
         View release
       </Button>
     {/if}
-    <Button
-      size="sm"
-      icon={failed ? TriangleAlert : undefined}
-      variant={failed ? "warning" : "secondary"}
-      title={failed ? "Couldn't check GitHub for updates. Try again." : undefined}
-      aria-live="polite"
-      loading={checking}
-      disabled={loading}
-      onclick={check}
-    >
-      {failed ? "Check failed \u00b7 Retry" : "Check for updates"}
-    </Button>
+    {#if !failed}
+      <Button
+        size="sm"
+        loading={checking}
+        disabled={loading}
+        onclick={check}
+      >
+        Check for updates
+      </Button>
+    {/if}
   </div>
+  {#if failed}
+    <Notice>
+      Couldn't check GitHub for updates.
+      {#snippet actions()}
+        <Button
+          size="sm"
+          loading={checking}
+          disabled={loading}
+          onclick={check}
+        >
+          Retry
+        </Button>
+      {/snippet}
+    </Notice>
+  {/if}
 </PageSection>

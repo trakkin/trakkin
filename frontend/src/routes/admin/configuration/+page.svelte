@@ -79,7 +79,7 @@ async function saveOptions(options: SettingChange[]) {
     <LoadingState label="Loading configuration&hellip;" />
   {:else}
     {#key revision}
-      <div class="page-gutter @container min-h-0 flex-1 space-y-7 overflow-y-auto py-4 sm:py-5">
+      <div class="page-gutter @container min-h-0 flex-1 space-y-(--section-gap) overflow-y-auto py-(--section-gap)">
         <PageSection
           title="Network"
           icon={Network}

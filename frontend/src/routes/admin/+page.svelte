@@ -79,7 +79,7 @@ async function load() {
     <LoadingState label="Loading overview&hellip;" />
   {:else}
     {const healthy = $derived(overview.databaseBytes != null && overview.workers === overview.runningWorkers)}
-    <div class="page-gutter @container min-h-0 flex-1 space-y-7 overflow-y-auto py-4 sm:py-5">
+    <div class="page-gutter @container min-h-0 flex-1 space-y-(--section-gap) overflow-y-auto py-(--section-gap)">
       <PageSection
         title="Server"
         icon={HeartPulse}
@@ -148,7 +148,7 @@ async function load() {
             <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-meta">
               <div class="min-w-0 wrap-anywhere">
                 <span class="text-label font-medium">{entry.action}</span>
-                {#if entry.status >= 400}<span class="text-warning">Failed</span>{/if}
+                {#if entry.status >= 400}<span class="text-danger">Failed</span>{/if}
                 <p class="text-text-muted">{entry.actor}{entry.target ? ` \u00b7 ${entry.target}` : ""}</p>
               </div>
               <time
@@ -160,7 +160,7 @@ async function load() {
             </li>
           {:else}
             <li class="text-meta text-text-muted">
-              {recent ? "No changes recorded yet." : "Audit history unavailable."}
+              {recent ? "No changes recorded." : "Audit history unavailable."}
             </li>
           {/each}
         </ol>

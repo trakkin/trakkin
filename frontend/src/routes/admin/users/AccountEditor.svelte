@@ -71,7 +71,7 @@ async function save(input: Credentials, currentPassword: string) {
     </Dialog.Header>
     <Dialog.Body>
       <PasswordForm
-        label={title}
+        label={account ? title : "Create account"}
         accountName={account?.password ? account.name : undefined}
         verifyCurrent={account?.admin && account.password}
         passwordLabel={account?.admin ? "New password" : "Password"}
