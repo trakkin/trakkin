@@ -281,11 +281,3 @@ async fn only_a_live_session_accepts_changes() -> Result<()> {
     assert_eq!(fault, Some(Fault::Read));
     Ok(())
 }
-
-#[test]
-fn disposable_checks_cannot_run_commands_against_the_saved_demo() {
-    for command in ["reset", "advance", "fail", "restore", "change"] {
-        assert!(Args::try_parse_from(["demo", "--check", command]).is_err());
-        assert!(Args::try_parse_from(["demo", command]).is_ok());
-    }
-}

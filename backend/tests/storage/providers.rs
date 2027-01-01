@@ -557,122 +557,6 @@ async fn reconciliation_preserves_selected_releases_and_blocks_missing_or_invali
 }
 
 #[tokio::test]
-async fn provider_identity_is_unique_and_one_source_hosts_multiple_providers() {
-    let directory = prepared_directory().await;
-    let database = DatabaseRuntime::start(directory.path())
-        .await
-        .expect("database starts");
-    let persistent_root = directory.path().join("providers");
-    let provider_id = qualified(COMMUNITY_SOURCE_ID, "dev.trakkin.fixture");
-    seed_source(&database.pool(), COMMUNITY_SOURCE_ID).await;
-    seed_provider(
-        &database.pool(),
-        &persistent_root,
-        SeedProvider {
-            artifact_id: Uuid::from_u128(20),
-            provider_id: &provider_id,
-            metadata_provider_id: "dev.trakkin.fixture",
-            source_id: COMMUNITY_SOURCE_ID,
-            version: "1.0.0",
-            binary: b"fixture-provider",
-        },
-    )
-    .await;
-    sqlx::query(
-        "UPDATE providers
-SET
-    available_version = '1.1.0',
-    available_index_digest
-    = 'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
-    available_discovered_at = $2
-WHERE provider_id = $1
-",
-    )
-    .bind(&provider_id)
-    .bind(timestamp(3))
-    .execute(&database.pool())
-    .await
-    .expect("manual update is discovered");
-
-    let duplicate_source_id = Uuid::from_u128(2);
-    seed_source(&database.pool(), duplicate_source_id).await;
-    for (artifact_id, source_id, metadata_provider_id) in [
-        (21, duplicate_source_id, "dev.trakkin.fixture"),
-        (22, COMMUNITY_SOURCE_ID, "dev.trakkin.fixture-copy"),
-    ] {
-        seed_provider(
-            &database.pool(),
-            &persistent_root,
-            SeedProvider {
-                artifact_id: Uuid::from_u128(artifact_id),
-                provider_id: &qualified(source_id, metadata_provider_id),
-                metadata_provider_id,
-                source_id,
-                version: "1.0.0",
-                binary: b"fixture-provider",
-            },
-        )
-        .await;
-    }
-    let duplicate_identity = sqlx::query(
-        "INSERT INTO providers (
-    provider_id, source_id, artifact_id, update_policy, updated_at
-) VALUES ($1, $2, $3, 'manual', $4)
-",
-    )
-    .bind(&provider_id)
-    .bind(COMMUNITY_SOURCE_ID)
-    .bind(Uuid::from_u128(23))
-    .bind(timestamp(1))
-    .execute(&database.pool())
-    .await
-    .expect_err("the same source-qualified provider cannot be installed twice");
-    assert_database_code(&duplicate_identity, "23505");
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM providers WHERE source_id = $1
-"
-        )
-        .bind(COMMUNITY_SOURCE_ID)
-        .fetch_one(&database.pool())
-        .await
-        .expect("source provider count"),
-        2
-    );
-
-    let registry = PostgresProviderRegistry::new(
-        database.pool(),
-        &persistent_root,
-        directory.path().join("runtime"),
-    );
-    let management = ProbedProviderRegistry::new(registry);
-    let providers = management
-        .list_providers()
-        .await
-        .expect("providers are listed");
-    let provider = providers
-        .iter()
-        .find(|provider| provider.provider_id == provider_id)
-        .expect("installed provider");
-    assert_eq!(provider.update_policy, ProviderUpdatePolicy::Manual);
-    assert_eq!(
-        provider
-            .available_update
-            .as_ref()
-            .map(|update| update.version.as_str()),
-        Some("1.1.0")
-    );
-    assert_eq!(
-        provider
-            .available_update
-            .as_ref()
-            .map(|update| update.discovered_at),
-        Some(timestamp(3))
-    );
-    database.shutdown().await.expect("database shuts down");
-}
-
-#[tokio::test]
 async fn automatic_policy_change_persists_when_pending_update_application_fails() {
     let directory = prepared_directory().await;
     let database = DatabaseRuntime::start(directory.path())
@@ -966,16 +850,6 @@ async fn provider_count(pool: &sqlx::PgPool, provider_id: &str) -> i64 {
     .fetch_one(pool)
     .await
     .expect("provider count")
-}
-
-fn assert_database_code(error: &sqlx::Error, expected: &str) {
-    assert_eq!(
-        error
-            .as_database_error()
-            .and_then(sqlx::error::DatabaseError::code)
-            .as_deref(),
-        Some(expected)
-    );
 }
 
 async fn write_executable(path: &Path, bytes: &[u8]) {

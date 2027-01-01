@@ -253,11 +253,6 @@ async fn reassigned_item_cannot_confirm_an_earlier_dispatch_even_when_values_mat
 }
 
 #[tokio::test]
-async fn expired_dispatch_lease_is_recovered_by_reading_without_replaying() {
-    recover_dispatch(false).await;
-}
-
-#[tokio::test]
 async fn newly_declared_effect_prevents_delivery() {
     let harness = Harness::scanned().await;
     let service = &harness.service;

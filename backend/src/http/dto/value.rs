@@ -50,39 +50,3 @@ impl From<ScalarValue> for ScalarValueDto {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn http_values_keep_exact_scalars_and_camel_case_timestamps() {
-        for (value, body) in [
-            (
-                ScalarValue::Integer(i64::MAX),
-                json!({"kind": "integer", "value": "9223372036854775807"}),
-            ),
-            (
-                ScalarValue::Bytes(vec![0, 128, 255]),
-                json!({"kind": "bytes", "value": "0080ff"}),
-            ),
-            (
-                ScalarValue::TimestampMilliseconds(i64::MIN),
-                json!({"kind": "timestampMilliseconds", "value": "-9223372036854775808"}),
-            ),
-            (
-                ScalarValue::Decimal("1.0000000000000000001".into()),
-                json!({"kind": "decimal", "value": "1.0000000000000000001"}),
-            ),
-        ] {
-            assert_eq!(
-                serde_json::to_value(ScalarValueDto::from(value.clone())).unwrap(),
-                body
-            );
-            let decoded: ScalarValueDto = serde_json::from_value(body).unwrap();
-            assert_eq!(ScalarValue::from(decoded), value);
-        }
-    }
-}

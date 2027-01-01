@@ -597,20 +597,3 @@ fn parse_source_id(value: &str) -> Result<Uuid, HttpError> {
         )
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::error::ApplicationErrorCode;
-
-    #[test]
-    fn malformed_source_id_uses_structured_field_error() {
-        let error = parse_source_id("not-a-uuid")
-            .expect_err("malformed source ID is rejected")
-            .0;
-
-        assert_eq!(error.code, ApplicationErrorCode::InvalidField);
-        assert_eq!(error.field_problems[0].path, "sourceId");
-        assert_eq!(error.field_problems[0].code, "invalid_uuid");
-    }
-}

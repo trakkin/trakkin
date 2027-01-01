@@ -2,15 +2,16 @@ use super::fixtures::{A, ANIME, B, TRACKER, decision_request, list_entry};
 use crate::{
     models::{
         catalog::{
-            CapabilityProfile, ContentAddress, Extent, Field, FieldProfile, FieldValue, Item,
-            ItemValue as Value, Profile, State, Status, WriteEffect,
+            CapabilityProfile, ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value,
+            Profile, State, Status, WriteEffect,
         },
         sync::{Lock, LockMode, Operation, WriteEffects},
     },
     services::sync::{
-        FindingKind, PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, plan,
-        planner, policy,
+        FindingKind, PreviewRequest, ProgressCounting, Resolver, Rules, Selection, plan, planner,
+        policy,
     },
+    testing::{capabilities, capability, request, selected, tracked, value},
 };
 
 #[test]
@@ -22,10 +23,7 @@ fn a_counter_is_one_measurement_not_an_unreported_tail() {
     ] {
         let mut request = decision_request();
         request.rules.derive_status = false;
-        request.selections = vec![Selected {
-            data: Selection::Progress,
-            resolver,
-        }];
+        request.selections = vec![selected(Selection::Progress, resolver)];
         let items = [
             (A, list_entry(2, Status::Active)),
             (B, list_entry(9, Status::Active)),
@@ -72,15 +70,7 @@ fn gaps_never_create_or_change_status_and_counting_is_explicit() {
                         addresses: vec![ContentAddress::Selection {
                             selection: format!("{ANIME} :: episode(episode={position})"),
                         }],
-                        state: Some(State {
-                            tracked: true,
-                            revision: None,
-                            fields: vec![FieldValue {
-                                field: Field::Completed,
-                                value: Some(Value::Flag(true)),
-                                changed_at: None,
-                            }],
-                        }),
+                        state: Some(tracked(vec![value(Field::Completed, Value::Flag(true))])),
                         ..Default::default()
                     },
                 )
@@ -128,10 +118,9 @@ fn gaps_never_create_or_change_status_and_counting_is_explicit() {
 #[test]
 fn disagreement_and_equal_progress_cannot_supply_inferred_status() {
     let mut request = decision_request();
-    request.selections.push(Selected {
-        data: Selection::Status,
-        resolver: Resolver::Unanimous,
-    });
+    request
+        .selections
+        .push(selected(Selection::Status, Resolver::Unanimous));
     let items = [
         (A, list_entry(3, Status::Active)),
         (B, list_entry(3, Status::Dropped)),
@@ -168,41 +157,24 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
             count: 10,
             complete: true,
         }],
-        state: Some(State {
-            tracked: true,
-            fields: vec![
-                FieldValue {
-                    field: Field::Progress {
-                        axis: "position".into(),
-                    },
-                    value: Some(Value::Count(count)),
-                    changed_at: None,
+        state: Some(tracked(vec![
+            value(
+                Field::Progress {
+                    axis: "position".into(),
                 },
-                FieldValue {
-                    field: Field::Status,
-                    value: Some(Value::Status(Status::Active)),
-                    changed_at: None,
-                },
-                FieldValue {
-                    field: Field::Completed,
-                    value: Some(Value::Flag(false)),
-                    changed_at: None,
-                },
-            ],
-            ..Default::default()
-        }),
+                Value::Count(count),
+            ),
+            value(Field::Status, Value::Status(Status::Active)),
+            value(Field::Completed, Value::Flag(false)),
+        ])),
         ..Default::default()
     };
     let request = PreviewRequest {
-        sources: vec![A],
-        destinations: vec![B],
-        memberships: Vec::new(),
-        progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             decrease_completions: true,
             ..Rules::default()
         },
-        selections: policy::selections(),
+        ..request([A], [B])
     };
     let preview = |from, to| plan(&request, &[(A, from), (B, to)], []);
     let advanced = preview(counter(10, true), counter(2, true));
@@ -232,10 +204,7 @@ fn projected_progress_only_advances_compatible_counters_and_extents_do_not_prove
     let explicit = plan(
         &PreviewRequest {
             memberships: Vec::new(),
-            selections: vec![Selected {
-                data: Selection::Status,
-                resolver: Resolver::Precedence,
-            }],
+            selections: vec![selected(Selection::Status, Resolver::Precedence)],
             ..request
         },
         &items,
@@ -254,15 +223,7 @@ fn inconsistent_aliases_never_promote_a_weaker_observation() {
         addresses: vec![ContentAddress::Selection {
             selection: format!("{ANIME} :: episode(episode=1)"),
         }],
-        state: Some(State {
-            tracked: true,
-            fields: vec![FieldValue {
-                field: Field::Completed,
-                value: Some(Value::Flag(flag)),
-                changed_at: None,
-            }],
-            ..Default::default()
-        }),
+        state: Some(tracked(vec![value(Field::Completed, Value::Flag(flag))])),
         ..Item::default()
     };
     let mut items = [
@@ -273,10 +234,7 @@ fn inconsistent_aliases_never_promote_a_weaker_observation() {
     ];
     for resolver in [Resolver::Latest, Resolver::Precedence, Resolver::Union] {
         let mut request = decision_request();
-        request.selections = vec![Selected {
-            data: Selection::Progress,
-            resolver,
-        }];
+        request.selections = vec![selected(Selection::Progress, resolver)];
         for _ in 0..2 {
             items.swap(0, 1);
             let preview = plan(&request, &items, []);
@@ -302,10 +260,7 @@ fn no_status_depends_on_a_locked_progress_advance() {
         (TRACKER, list_entry(0, Status::Planning)),
     ];
     let mut request = decision_request();
-    request.selections = vec![Selected {
-        data: Selection::Progress,
-        resolver: Resolver::Union,
-    }];
+    request.selections = vec![selected(Selection::Progress, Resolver::Union)];
     let graph = planner::build_graph(&items, []);
     let lock = Lock {
         item_key: "media".into(),
@@ -341,15 +296,10 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
         title: title.into(),
         addresses: vec![ContentAddress::reference(reference)],
         capability_profile: "episode".into(),
-        state: Some(State {
-            tracked: true,
-            revision: None,
-            fields: vec![FieldValue {
-                field: Field::Completed,
-                value: Some(Value::Flag(completed)),
-                changed_at,
-            }],
-        }),
+        state: Some(tracked(vec![FieldValue {
+            changed_at,
+            ..value(Field::Completed, Value::Flag(completed))
+        }])),
         ..Default::default()
     };
     for (resolver, changed_at, expected) in [
@@ -373,25 +323,21 @@ fn explicit_unwatched_units_win_by_precedence_or_comparable_time_but_not_union()
             ),
         ];
         let mut items = items;
-        items[2].1.state.as_mut().unwrap().fields.push(FieldValue {
-            field: Field::Completed,
-            value: None,
-            changed_at: None,
-        });
+        items[2]
+            .1
+            .state
+            .as_mut()
+            .unwrap()
+            .fields
+            .push(value(Field::Completed, None));
         let preview = plan(
             &PreviewRequest {
-                sources: vec![A, B],
-                destinations: vec![TRACKER],
-                memberships: Vec::new(),
-                progress_counting: ProgressCounting::Contiguous,
                 rules: Rules {
                     derive_status: false,
                     ..Default::default()
                 },
-                selections: vec![Selected {
-                    data: Selection::Progress,
-                    resolver,
-                }],
+                selections: vec![selected(Selection::Progress, resolver)],
+                ..request([A, B], [TRACKER])
             },
             &items,
             [],
@@ -427,15 +373,10 @@ fn a_status_brings_the_known_watch_dates_for_services_that_would_enter_today() {
         addresses: vec![ContentAddress::Selection {
             selection: format!("{ANIME} :: episode(episode={position})"),
         }],
-        state: Some(State {
-            tracked: true,
-            fields: vec![FieldValue {
-                field: Field::Completed,
-                value: Some(Value::Flag(true)),
-                changed_at: dated.then_some(NOON + (position - 1) * DAY),
-            }],
-            ..Default::default()
-        }),
+        state: Some(tracked(vec![FieldValue {
+            changed_at: dated.then_some(NOON + (position - 1) * DAY),
+            ..value(Field::Completed, Value::Flag(true))
+        }])),
         ..Item::default()
     };
     let entry = |started: Option<&str>| {
@@ -446,36 +387,26 @@ fn a_status_brings_the_known_watch_dates_for_services_that_would_enter_today() {
             complete: true,
         }];
         entry.state.as_mut().unwrap().fields.extend(
-            [(Field::Started, started), (Field::Finished, None)].map(|(field, day)| FieldValue {
-                field,
-                value: day.map(|day| Value::Date(day.into())),
-                changed_at: None,
-            }),
+            [(Field::Started, started), (Field::Finished, None)]
+                .map(|(field, day)| value(field, day.map(|day| Value::Date(day.into())))),
         );
         entry
     };
-    let field = |field| FieldProfile {
-        field,
-        writable: true,
-        clearable: false,
-        list: None,
-        note_limit: None,
-        scale: None,
-    };
+    let field = |field| capability(field, true);
     let profile = |affects: &[Selection]| Profile {
         capability_profiles: vec![CapabilityProfile {
-            fields: vec![
-                field(Field::Progress {
-                    axis: "episode".into(),
-                }),
-                field(Field::Status),
-                field(Field::Started),
-                field(Field::Finished),
-            ],
-            id: String::new(),
             creatable: true,
-            removable: false,
-            append_history: false,
+            ..capabilities(
+                "",
+                vec![
+                    field(Field::Progress {
+                        axis: "episode".into(),
+                    }),
+                    field(Field::Status),
+                    field(Field::Started),
+                    field(Field::Finished),
+                ],
+            )
         }],
         maximum_writes: 1,
         write_effects: [(

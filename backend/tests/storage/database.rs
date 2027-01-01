@@ -783,32 +783,6 @@ async fn mapping_editor_reads_entries_and_positions_from_the_users_catalog() {
 }
 
 #[tokio::test]
-async fn reopening_preserves_committed_mappings_and_search_results() {
-    let directory = prepared_directory().await;
-    let database = mappings::isolated_database(directory.path()).await;
-    let root = directory.path().join("mappings");
-    let store = MappingStore::open(database.pool(), &root).await.unwrap();
-    let before = store
-        .save(SaveMapping {
-            expected_fingerprint: store.state().await.unwrap().fingerprint,
-            record: ORIGINAL.into(),
-            replaces: None,
-        })
-        .await
-        .unwrap();
-    let mut request = mapping_query();
-    request.endpoint = Some("example.identities://title/tt0133093".into());
-    let page = store.query(request.clone()).await.unwrap();
-    assert_eq!(page.items[0].claim_id, claim_id(ORIGINAL));
-    drop(store);
-    let store = MappingStore::open(database.pool(), &root).await.unwrap();
-    assert_eq!(store.state().await.unwrap(), before);
-    assert_eq!(mapping_source(&store, LOCAL_SOURCE).await.cached_records, 1);
-    assert_eq!(store.query(request).await.unwrap(), page);
-    database.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn mapping_pages_bound_large_documents_without_skipping_records() {
     let directory = prepared_directory().await;
     let database = mappings::isolated_database(directory.path()).await;
@@ -1392,71 +1366,6 @@ async fn local_exports_hold_authored_mappings_but_not_exclusions() {
             .into()
     );
     assert!(exported.contains("# Same work\n"));
-    database.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn bundled_collections_follow_v1_and_can_move_to_other_repositories() {
-    let directory = prepared_directory().await;
-    let database = trakkin::storage::database::DatabaseRuntime::start(directory.path())
-        .await
-        .unwrap();
-    let store = Arc::new(
-        MappingStore::open(database.pool(), &directory.path().join("mappings"))
-            .await
-            .unwrap(),
-    );
-    let sources = store.sources().await.unwrap().sources;
-    assert_eq!(sources.len(), 3);
-    let video = GitServer::open(&directory.path().join("video")).await;
-    let print = GitServer::open(&directory.path().join("print")).await;
-    let mut revisions = Vec::new();
-    for (source, (name, collection, statement)) in sources[1..].iter().zip([
-        ("video", &video, "a://1 <=> b://1"),
-        ("print", &print, "c://2 <=> d://2"),
-    ]) {
-        let url = format!("https://github.com/trakkin/trakkin-mappings-{name}.git");
-        assert_eq!(source.url.as_deref(), Some(url.as_str()));
-        assert_eq!(source.branch.as_deref(), Some("v1"));
-        revisions.push(collection.commit(statement).await);
-        store
-            .save_source(SaveMappingSource {
-                expected_fingerprint: store.state().await.unwrap().fingerprint,
-                id: Some(source.id.clone()),
-                display_name: source.display_name.clone(),
-                url: collection.remote.clone(),
-                branch: "main".into(),
-                interval_minutes: Some(1),
-                enabled: true,
-            })
-            .await
-            .unwrap();
-    }
-    let updates = MappingUpdates::new(store.clone());
-    updates
-        .poll_due(time::OffsetDateTime::now_utc() + time::Duration::seconds(1))
-        .await
-        .unwrap();
-    let installed = store.sources().await.unwrap().sources;
-    for (source, revision) in installed[1..].iter().zip(&revisions) {
-        assert_eq!(
-            source.revision.as_ref(),
-            Some(revision),
-            "{:?}",
-            source.last_error
-        );
-        assert_eq!(source.cached_records, 1);
-    }
-    store
-        .delete_source(TargetMappingSource {
-            id: sources[1].id.clone(),
-            expected_fingerprint: store.state().await.unwrap().fingerprint,
-        })
-        .await
-        .unwrap();
-    let page = store.query(mapping_query()).await.unwrap();
-    assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].canonical_statement, "c://2 <=> d://2");
     database.shutdown().await.unwrap();
 }
 

@@ -1,24 +1,19 @@
-use trakkin_mappings_language::parse;
-
 use super::fixtures::{A, B, evaluated, observed_item};
 use crate::{
-    models::catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value, State},
+    models::catalog::{ContentAddress, Extent, Field, FieldValue, Item, ItemValue as Value},
     services::sync::{
         FindingKind, Preview, PreviewRequest, ProgressCounting, Resolver, Rules,
         coverage::{Coverage, Graph, address_unit},
-        plan, policy,
+        plan,
     },
+    testing::{request, tracked, value},
 };
 
 fn completed_item(key: &str, address: ContentAddress) -> Item {
     Item {
         key: key.into(),
         addresses: vec![address],
-        ..observed_item(vec![FieldValue {
-            field: Field::Completed,
-            value: Some(Value::Flag(true)),
-            changed_at: None,
-        }])
+        ..observed_item(vec![value(Field::Completed, Value::Flag(true))])
     }
 }
 
@@ -29,15 +24,10 @@ fn reversible_ranges_preserve_explicit_negative_evidence() {
         addresses: vec![ContentAddress::Selection {
             selection: format!("{root} :: step(step={position})"),
         }],
-        state: Some(State {
-            tracked: true,
-            fields: vec![FieldValue {
-                field: Field::Completed,
-                value: Some(Value::Flag(flag)),
-                changed_at: Some(changed_at),
-            }],
-            revision: None,
-        }),
+        state: Some(tracked(vec![FieldValue {
+            changed_at: Some(changed_at),
+            ..value(Field::Completed, Value::Flag(flag))
+        }])),
         ..Default::default()
     };
     let a = state("a://1", 1, false, 20);
@@ -59,9 +49,8 @@ fn reversible_ranges_preserve_explicit_negative_evidence() {
             format!("{right} <=> {left}"),
             format!("{left} => {right}"),
         ] {
-            let record = parse(&text).unwrap();
             let mut graph = Graph::default();
-            graph.mapping(&evaluated(&record.records()[0]));
+            graph.mapping(&evaluated(&text));
             let mut yes = Coverage::default();
             let mut no = Coverage::default();
             yes.observe_completion(&b, B, A, false).unwrap();
@@ -87,10 +76,7 @@ fn reversible_ranges_preserve_explicit_negative_evidence() {
 #[test]
 fn progress_on_a_long_series_reaches_the_end_of_a_mapping_chain() {
     let mut graph = Graph::default();
-    let mut map = |text: &str| {
-        let document = parse(text).unwrap();
-        graph.mapping(&evaluated(&document.records()[0]));
-    };
+    let mut map = |text: &str| graph.mapping(&evaluated(text));
     map("a://1 :: step(step=1..500) <=> b://1 :: step(step=1..500)");
     map("b://1 :: step(step=500) => {c://1}");
     for index in (1..=24).rev() {
@@ -122,8 +108,7 @@ fn coverage_limits_fail_closed_even_after_reaching_a_destination() {
     let item = completed_item("start", ContentAddress::reference("a://0"));
     let mut graph = Graph::default();
     for index in (0..131).rev() {
-        let doc = parse(&format!("a://{index} => a://{}", index + 1)).unwrap();
-        graph.mapping(&evaluated(&doc.records()[0]));
+        graph.mapping(&evaluated(&format!("a://{index} => a://{}", index + 1)));
     }
     let mut coverage = Coverage::default();
     coverage.observe(&item, A, B, false).unwrap();
@@ -151,9 +136,10 @@ fn textual_coordinates_in_the_same_scope_are_distinct_positions() {
 
 #[test]
 fn collective_open_coverage_uses_an_observed_extent_for_numeric_progress() {
-    let document = parse("source://work/a => {catalog://show/2 :: episode(episode=1..)}").unwrap();
     let mut graph = Graph::default();
-    graph.mapping(&evaluated(&document.records()[0]));
+    graph.mapping(&evaluated(
+        "source://work/a => {catalog://show/2 :: episode(episode=1..)}",
+    ));
     let completed = completed_item("whole", ContentAddress::reference("source://work/a"));
     let mut coverage = Coverage::default();
     coverage.observe(&completed, A, B, false).unwrap();
@@ -188,8 +174,11 @@ fn collective_open_coverage_uses_an_observed_extent_for_numeric_progress() {
 
 #[test]
 fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
-    let document = parse("tracker://run/a :: episode(episode=1..) <=> hub://run/1 :: episode(episode=1..)\n\nhub://run/1 :: episode(episode=1..) <=> catalog://show/2 :: episode(episode=1..)").unwrap();
-    let records = document.records().iter().map(evaluated).collect::<Vec<_>>();
+    let records = [
+        "tracker://run/a :: episode(episode=1..) <=> hub://run/1 :: episode(episode=1..)",
+        "hub://run/1 :: episode(episode=1..) <=> catalog://show/2 :: episode(episode=1..)",
+    ]
+    .map(evaluated);
     let counter = |reference: &str, count: Option<u32>| Item {
         key: reference.into(),
         capability_profile: "show".into(),
@@ -197,16 +186,13 @@ fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
             ContentAddress::reference(reference),
             ContentAddress::counter(reference, "episode", "episode"),
         ],
-        state: count.map(|n| State {
-            tracked: true,
-            fields: vec![FieldValue {
-                field: Field::Progress {
+        state: count.map(|n| {
+            tracked(vec![value(
+                Field::Progress {
                     axis: "episode".into(),
                 },
-                value: Some(Value::Count(n)),
-                changed_at: None,
-            }],
-            revision: None,
+                Value::Count(n),
+            )])
         }),
         ..Default::default()
     };
@@ -214,18 +200,7 @@ fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
         (A, counter("tracker://run/a", Some(50))),
         (B, counter("catalog://show/2", None)),
     ];
-    let result = plan(
-        &PreviewRequest {
-            sources: vec![A],
-            destinations: vec![B],
-            memberships: Vec::new(),
-            rules: Rules::default(),
-            progress_counting: ProgressCounting::Contiguous,
-            selections: policy::selections(),
-        },
-        &items,
-        &records,
-    );
+    let result = plan(&request([A], [B]), &items, &records);
     assert_eq!(result.writes.len(), 1);
     assert_eq!(result.writes[0].fields[0].value, Some(Value::Count(50)));
 }
@@ -234,13 +209,10 @@ fn progress_flows_across_open_ranges_without_inventing_future_coverage() {
 fn whole_equivalence_does_not_align_alternative_counters() {
     const LEFT: &str = "reader.private://account-a/work";
     const RIGHT: &str = "reader.private://account-b/work";
-    let whole = parse(&format!("{LEFT} <=> {RIGHT}")).unwrap();
-    let identity = evaluated(&whole.records()[0]);
-    let record = parse(&format!(
+    let identity = evaluated(&format!("{LEFT} <=> {RIGHT}"));
+    let ordered = evaluated(&format!(
         "{LEFT} :: print(print=1..4) <=> [{RIGHT} :: audio(audio=3..4), {RIGHT} :: audio(audio=1..2)]"
-    ))
-    .unwrap();
-    let ordered = evaluated(&record.records()[0]);
+    ));
     let counter = |reference: &str, basis: &str, count| Item {
         key: reference.into(),
         addresses: vec![
@@ -252,17 +224,12 @@ fn whole_equivalence_does_not_align_alternative_counters() {
             count: 4,
             complete: true,
         }],
-        state: Some(State {
-            tracked: true,
-            fields: vec![FieldValue {
-                field: Field::Progress {
-                    axis: "position".into(),
-                },
-                value: Some(Value::Count(count)),
-                changed_at: None,
-            }],
-            ..Default::default()
-        }),
+        state: Some(tracked(vec![value(
+            Field::Progress {
+                axis: "position".into(),
+            },
+            Value::Count(count),
+        )])),
         ..Default::default()
     };
     let items = [
@@ -270,15 +237,11 @@ fn whole_equivalence_does_not_align_alternative_counters() {
         (B, counter(RIGHT, "audio", 0)),
     ];
     let mut request = PreviewRequest {
-        sources: vec![A],
-        destinations: vec![B],
-        memberships: Vec::new(),
-        progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             derive_status: false,
             ..Rules::default()
         },
-        selections: policy::selections(),
+        ..request([A], [B])
     };
     let unlinked = |preview: &Preview| {
         preview

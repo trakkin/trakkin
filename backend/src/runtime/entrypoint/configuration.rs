@@ -279,6 +279,11 @@ mod tests {
             }
         });
         assert_eq!(directory.path().read_dir().unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            let mode = path.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         for length in [0, 31, 33, 4096] {
             fs::write(&path, vec![42; length]).unwrap();
             assert!(load_or_create_master_key(&path).is_err());

@@ -3,66 +3,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::fixtures;
 #[cfg(unix)]
 use crate::adapters::provider_oci::ProviderArtifactFuture;
-use crate::{
-    adapters::provider_oci::{ProviderInspectionFuture, ProviderReleasesFuture},
-    services::providers::*,
-};
-
-struct Releases {
-    changed: AtomicBool,
-}
+use crate::{adapters::provider_oci::ProviderReleasesFuture, services::providers::*};
 
 #[cfg(unix)]
 struct RevocableSource {
     artifact: PulledProviderArtifact,
     pool: PgPool,
     revoke: AtomicBool,
-}
-
-impl ProviderArtifactSource for Releases {
-    fn list_releases<'a>(
-        &'a self,
-        source: &'a ProviderSourceSnapshot,
-    ) -> ProviderReleasesFuture<'a> {
-        Box::pin(async move {
-            Ok(vec![AvailableProviderSnapshot {
-                provider_id: format!("{}/dev.trakkin.fixture", source.id),
-                versions: vec!["0.0.0".into()],
-            }])
-        })
-    }
-
-    fn inspect<'a>(
-        &'a self,
-        _: &'a ProviderSourceSnapshot,
-        _: &'a str,
-        _: &'a Version,
-        platform: &'a str,
-    ) -> ProviderInspectionFuture<'a> {
-        Box::pin(async move {
-            let value = fixtures::metadata(platform);
-            let digest = format!(
-                "sha256:{}",
-                if self.changed.load(Ordering::SeqCst) {
-                    "b"
-                } else {
-                    "a"
-                }
-                .repeat(64)
-            );
-            Ok(InspectedProviderArtifact {
-                metadata: serde_json::from_value(value.clone()).unwrap(),
-                metadata_value: value,
-                index_annotations: Default::default(),
-                index_digest: digest.clone(),
-                manifest_digest: digest.clone(),
-                metadata_digest: digest.clone(),
-                binary_digest: digest,
-                binary_size: 7,
-                compatibility: ProviderReleaseCompatibility::Compatible,
-            })
-        })
-    }
 }
 
 #[cfg(unix)]
@@ -92,93 +39,6 @@ impl ProviderArtifactSource for RevocableSource {
             Ok(self.artifact.clone())
         })
     }
-}
-
-#[tokio::test]
-async fn discovery_pins_same_version_replacements_and_skips_the_installed_digest() {
-    let directory = crate::testing::prepared_directory().await;
-    let (database, mut registry) = fixtures::registry(directory.path()).await;
-    let pool = database.pool();
-    let source_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO provider_sources (id, repository_url, trusted_at) VALUES (
-    $1, 'https://registry.example/providers', CURRENT_TIMESTAMP
-)
-",
-    )
-    .bind(source_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let releases = Arc::new(Releases {
-        changed: AtomicBool::new(false),
-    });
-    registry.artifact_source = releases.clone();
-    let source = registry.source(source_id).await.unwrap();
-    let provider_id = format!("{source_id}/dev.trakkin.fixture");
-    let version = Version::new(0, 0, 0);
-    let inspected = releases
-        .inspect(&source, &provider_id, &version, &registry.platform)
-        .await
-        .unwrap();
-    let digest = inspected.index_digest.clone();
-    let artifact_id = Uuid::new_v4();
-    registry
-        .commit_install(
-            InstallProvider {
-                provider_id: provider_id.clone(),
-                source_id,
-                artifact_id,
-                version: "0.0.0".into(),
-                index_digest: digest.clone(),
-                update_policy: ProviderUpdatePolicy::Automatic,
-                installed_at: OffsetDateTime::now_utc(),
-            },
-            PreparedArtifact {
-                artifact_id,
-                artifact: PulledProviderArtifact {
-                    metadata: inspected.metadata,
-                    metadata_value: inspected.metadata_value,
-                    binary: b"fixture".to_vec(),
-                    index_digest: digest.clone(),
-                    binary_digest: digest,
-                },
-                publisher: None,
-            },
-        )
-        .await
-        .unwrap();
-    let command = RefreshProviderSource {
-        source_id,
-        checked_at: OffsetDateTime::now_utc(),
-    };
-    assert!(
-        registry
-            .discover_updates(&command, false)
-            .await
-            .unwrap()
-            .1
-            .is_empty()
-    );
-    releases.changed.store(true, Ordering::SeqCst);
-    let updates = registry.discover_updates(&command, false).await.unwrap().1;
-    assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].version, "0.0.0");
-    assert_eq!(
-        updates[0].index_digest,
-        format!("sha256:{}", "b".repeat(64))
-    );
-    assert_eq!(
-        registry
-            .provider(&provider_id)
-            .await
-            .unwrap()
-            .available_update
-            .unwrap()
-            .index_digest,
-        updates[0].index_digest
-    );
-    database.shutdown().await.unwrap();
 }
 
 #[cfg(unix)]

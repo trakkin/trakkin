@@ -2,22 +2,19 @@ use super::fixtures::{A, ANIME, B, TRACKER, membership, observed_item};
 use crate::{
     models::{
         catalog::{
-            CapabilityProfile, ContentAddress, Field, FieldProfile, FieldValue, ItemValue as Value,
-            ListProfile, Profile, WriteEffect,
+            ContentAddress, Field, FieldProfile, ItemValue as Value, ListProfile, Profile,
+            WriteEffect,
         },
         sync::{Lock, LockMode, MembershipRoute, PolicyDraft, WriteEffects},
     },
     services::sync::{
-        PreviewRequest, ProgressCounting, Rules, Selection, acquire, coverage::Graph, plan, policy,
-        routes, validate_routes,
+        PreviewRequest, Selection, acquire, coverage::Graph, plan, policy, routes, validate_routes,
     },
+    testing::{capabilities, capability, request, value},
 };
 
 fn membership_request(mirror: bool) -> PreviewRequest {
     PreviewRequest {
-        sources: vec![A],
-        destinations: vec![B],
-        selections: vec![],
         memberships: vec![MembershipRoute {
             source: A,
             source_list: "planned".into(),
@@ -25,8 +22,8 @@ fn membership_request(mirror: bool) -> PreviewRequest {
             destination_list: "weekend".into(),
             mirror,
         }],
-        rules: Rules::default(),
-        progress_counting: ProgressCounting::Contiguous,
+        selections: vec![],
+        ..request([A], [B])
     }
 }
 
@@ -68,11 +65,7 @@ fn lists_are_bound_explicitly_and_only_confirmed_absence_can_remove() {
 fn a_mixed_write_guards_only_the_lists_it_can_change() {
     let weekend = membership("weekend", false);
     let other = membership("other", true);
-    let note = FieldValue {
-        field: Field::Note,
-        value: Some(Value::Text("saved".into())),
-        changed_at: None,
-    };
+    let note = value(Field::Note, Value::Text("saved".into()));
     let item = observed_item(vec![weekend.clone(), other.clone(), note.clone()]);
     let fields = [membership("weekend", true), note.clone()];
     let lock = Lock {
@@ -165,25 +158,18 @@ fn membership_routes_guard_the_actual_list_and_detect_cycles() {
 fn list_permissions_control_mirroring_and_unattended_writes() {
     let profile = |list: &str, removable, auto_consumed| Profile {
         maximum_writes: 1,
-        capability_profiles: vec![CapabilityProfile {
-            id: "entry".into(),
-            fields: vec![FieldProfile {
-                field: membership(list, true).field,
-                writable: true,
-                clearable: false,
+        capability_profiles: vec![capabilities(
+            "entry",
+            vec![FieldProfile {
                 list: Some(ListProfile {
                     label: list.into(),
                     semantic: None,
                     removable,
                     auto_consumed,
                 }),
-                note_limit: None,
-                scale: None,
+                ..capability(membership(list, true).field, true)
             }],
-            removable: false,
-            creatable: false,
-            append_history: false,
-        }],
+        )],
         ..Default::default()
     };
     let supported = |mirror, review, removable, auto_consumed| {

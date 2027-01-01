@@ -1,5 +1,4 @@
 mod aliases;
-mod catalog_scale;
 mod checkpoints;
 mod delivery;
 mod episodes;

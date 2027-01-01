@@ -420,6 +420,7 @@ mod tests {
     use super::*;
 
     async fn tags_from(
+        transport: &OciTransport,
         list: impl Fn(Option<String>) -> Vec<&'static str> + Clone + Send + Sync + 'static,
         maximum: usize,
     ) -> Result<Vec<String>, String> {
@@ -445,9 +446,7 @@ mod tests {
             ),
         );
         let server = tokio::spawn(async move { axum::serve(listener, registry).await.unwrap() });
-        let tags = OciTransport::default()
-            .list_tags(&repository, maximum)
-            .await;
+        let tags = transport.list_tags(&repository, maximum).await;
         server.abort();
         tags.map(|tags| tags.into_iter().collect())
     }
@@ -463,9 +462,11 @@ mod tests {
         };
         let mut expected = PUSHED.map(String::from).to_vec();
         expected.sort();
-        assert_eq!(tags_from(paged, 5).await.unwrap(), expected);
-        assert!(tags_from(paged, 4).await.is_err());
-        assert_eq!(tags_from(|_| PUSHED.to_vec(), 5).await.unwrap(), expected);
+        let transport = OciTransport::default();
+        assert_eq!(tags_from(&transport, paged, 5).await.unwrap(), expected);
+        assert!(tags_from(&transport, paged, 4).await.is_err());
+        let unpaged = |_| PUSHED.to_vec();
+        assert_eq!(tags_from(&transport, unpaged, 5).await.unwrap(), expected);
     }
 
     #[tokio::test]
@@ -585,6 +586,8 @@ mod tests {
             "https://user:password@registry.example/team/data",
             "https://registry.example/team/%2e%2e/data",
             "https://registry.example/team/data?token=value",
+            "https://registry.example/team/data/",
+            "https://registry.example/",
         ] {
             assert!(parse_repository_url(location).is_err());
         }

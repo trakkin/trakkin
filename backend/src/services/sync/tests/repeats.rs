@@ -1,24 +1,26 @@
 use super::fixtures::{A, ANIME, B, TRACKER, decision_request, list_entry};
 use crate::{
     models::{
-        catalog::{ContentAddress, Field, FieldValue, Item, ItemValue as Value, Status},
+        catalog::{ContentAddress, Field, Item, ItemValue as Value, Status},
         sync::{Lock, LockMode},
     },
     services::sync::{
-        PreviewRequest, Resolver, Selected, Selection, plan,
+        PreviewRequest, Resolver, Selection, plan,
         planner::{build_graph, plan_with_graph},
         policy,
     },
+    testing::{selected, value},
 };
 
 fn pass_entry(status: Status, completed: u32, progress: u32) -> Item {
     let mut entry = list_entry(progress, status);
     if completed > 0 {
-        entry.state.as_mut().unwrap().fields.push(FieldValue {
-            field: Field::Completions,
-            value: Some(Value::Count(completed)),
-            changed_at: None,
-        });
+        entry
+            .state
+            .as_mut()
+            .unwrap()
+            .fields
+            .push(value(Field::Completions, Value::Count(completed)));
     }
     entry
 }
@@ -27,14 +29,8 @@ fn repeat_request() -> PreviewRequest {
     let mut request = decision_request();
     request.rules.start_repeats = true;
     request.selections.extend([
-        Selected {
-            data: Selection::Status,
-            resolver: Resolver::Precedence,
-        },
-        Selected {
-            data: Selection::Completions,
-            resolver: Resolver::Maximum,
-        },
+        selected(Selection::Status, Resolver::Precedence),
+        selected(Selection::Completions, Resolver::Maximum),
     ]);
     request
 }
@@ -141,13 +137,12 @@ fn pass_changes_require_all_declared_counters_including_unchanged_ones() {
             .addresses
             .push(ContentAddress::counter(ANIME, "extra", "extra"));
         if let Some(count) = extra {
-            entry.state.as_mut().unwrap().fields.push(FieldValue {
-                field: Field::Progress {
+            entry.state.as_mut().unwrap().fields.push(value(
+                Field::Progress {
                     axis: "extra".into(),
                 },
-                value: Some(Value::Count(count)),
-                changed_at: None,
-            });
+                Value::Count(count),
+            ));
         }
         entry
     };

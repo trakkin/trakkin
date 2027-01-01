@@ -162,18 +162,6 @@ impl LogStore {
         Ok(files)
     }
 
-    #[cfg(test)]
-    async fn records(&self) -> Result<Vec<LogRecord>, LogReadError> {
-        let mut records = Vec::new();
-        for file in self.files().await? {
-            let mut reader = LogReader::new(file, 0).await?;
-            while let Some(record) = reader.next().await? {
-                records.push(record);
-            }
-        }
-        Ok(records)
-    }
-
     pub async fn export(
         &self,
     ) -> Result<
@@ -338,71 +326,54 @@ mod tests {
 
     use super::*;
 
+    async fn tail(store: &LogStore, cursor: &str) -> Option<Vec<LogRecord>> {
+        match store.tail(cursor).await.unwrap() {
+            LogTail::Entries(records) => Some(records),
+            LogTail::Reset => None,
+        }
+    }
+
     #[tokio::test]
-    async fn tail_preserves_duplicate_events_and_survives_rotation() {
+    async fn a_tail_survives_rotation_and_damaged_lines_and_resets_when_its_file_is_gone() {
         let directory = tempfile::tempdir().unwrap();
         fs::create_dir(directory.path().join("logs")).unwrap();
         let path = directory.path().join("logs/trakkin.jsonl");
+        let archive = directory.path().join("logs/trakkin.jsonl.1");
         let event = b"{\"timestamp\":\"2026-11-05T00:00:00Z\",\"level\":\"INFO\",\"target\":\"trakkin\",\"fields\":{\"message\":\"Repeated event\"}}\n";
         fs::write(&path, event.repeat(2)).unwrap();
         let store = LogStore::new(directory.path());
-        let initial = store.records().await.unwrap();
-        assert_eq!(initial.len(), 2);
+        let initial = store.page(None, None, 10).await.unwrap().entries;
         assert_ne!(initial[0].cursor, initial[1].cursor);
-        let LogTail::Entries(next) = store.tail(&initial[0].cursor).await.unwrap() else {
-            panic!("cursor should be retained");
-        };
-        assert_eq!(next.len(), 1);
-        fs::rename(&path, directory.path().join("logs/trakkin.jsonl.1")).unwrap();
+        assert_eq!(tail(&store, &initial[0].cursor).await.unwrap().len(), 1);
+
+        fs::rename(&path, &archive).unwrap();
         fs::write(&path, event).unwrap();
-        let LogTail::Entries(next) = store.tail(&initial[1].cursor).await.unwrap() else {
-            panic!("rotated cursor should remain valid");
-        };
-        assert_eq!(next.len(), 1);
-        let newest = next[0].cursor.clone();
+        let rotated = tail(&store, &initial[1].cursor).await.unwrap();
+        assert_eq!(rotated.len(), 1);
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         file.write_all(&event[..event.len() - 1]).unwrap();
-        let LogTail::Entries(next) = store.tail(&newest).await.unwrap() else {
-            panic!("cursor should be retained");
-        };
-        assert!(next.is_empty());
+        let newest = &rotated[0].cursor;
+        assert!(tail(&store, newest).await.unwrap().is_empty());
         file.write_all(b"\n").unwrap();
-        let LogTail::Entries(next) = store.tail(&newest).await.unwrap() else {
-            panic!("cursor should be retained");
-        };
-        assert_eq!(next.len(), 1);
-        let after_partial = next[0].cursor.clone();
+        let completed = tail(&store, newest).await.unwrap();
+        assert_eq!(completed.len(), 1);
         file.write_all(&vec![b'x'; MAXIMUM_RECORD_BYTES + 1])
             .unwrap();
         file.write_all(b"\n").unwrap();
         file.write_all(event).unwrap();
-        let LogTail::Entries(recovered) = store.tail(&after_partial).await.unwrap() else {
-            panic!("cursor should remain valid after an oversized record");
-        };
+        let recovered = tail(&store, &completed[0].cursor).await.unwrap();
         assert_eq!(recovered.len(), 1);
-        fs::remove_file(directory.path().join("logs/trakkin.jsonl.1")).unwrap();
-        assert!(matches!(
-            store.tail(&initial[0].cursor).await.unwrap(),
-            LogTail::Reset
-        ));
-        drop(file);
+        fs::remove_file(archive).unwrap();
+        assert!(tail(&store, &initial[0].cursor).await.is_none());
+
         fs::write(&path, event.repeat(MAXIMUM_TAIL_RECORDS + 3)).unwrap();
-        let first = store
-            .page(None, None, MAXIMUM_TAIL_RECORDS + 3)
-            .await
-            .unwrap();
-        let LogTail::Entries(batch) = store.tail(&first.entries[0].cursor).await.unwrap() else {
-            panic!("catch-up cursor should remain valid");
-        };
+        let all = store.page(None, None, MAXIMUM_TAIL_RECORDS + 3).await;
+        let all = all.unwrap().entries;
+        let batch = tail(&store, &all[0].cursor).await.unwrap();
         assert_eq!(batch.len(), MAXIMUM_TAIL_RECORDS);
-        let LogTail::Entries(remainder) = store.tail(&batch.last().unwrap().cursor).await.unwrap()
-        else {
-            panic!("batched catch-up should resume after the last delivered event");
-        };
+        let last = &batch.last().unwrap().cursor;
+        let remainder = tail(&store, last).await.unwrap();
         assert_eq!(remainder.len(), 2);
-        assert_eq!(
-            remainder.last().unwrap().cursor,
-            first.entries.last().unwrap().cursor
-        );
+        assert_eq!(remainder[1].cursor, all.last().unwrap().cursor);
     }
 }

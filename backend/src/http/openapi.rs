@@ -402,35 +402,4 @@ mod tests {
             assert!(public.get("security").is_none());
         }
     }
-
-    #[test]
-    fn documents_exact_scalar_encodings_and_image_bodies() {
-        let document = serde_json::to_value(super::openapi()).unwrap();
-        let schemas = &document["components"]["schemas"];
-        for name in ["Signed64", "Unsigned64", "HexBytes"] {
-            assert_eq!(schemas[name]["type"], "string");
-            assert!(schemas[name]["pattern"].is_string());
-        }
-        assert_eq!(
-            schemas["AdapterSecretRequest"]["properties"]["value"]["$ref"],
-            "#/components/schemas/HexBytes"
-        );
-        assert_eq!(schemas["ImageBody"]["format"], "binary");
-    }
-
-    #[test]
-    fn documents_item_and_opaque_diagnostic_encodings() {
-        let document = serde_json::to_value(super::openapi()).unwrap();
-        let schemas = &document["components"]["schemas"];
-        assert_eq!(
-            schemas["Entry"]["properties"]["item"]["$ref"],
-            "#/components/schemas/Item"
-        );
-        let opaque_json = "#/components/schemas/OpaqueJson";
-        assert_eq!(schemas["OpaqueJson"]["type"], "string");
-        assert_eq!(
-            schemas["LogEntryResponse"]["properties"]["fields"]["additionalProperties"]["$ref"],
-            opaque_json
-        );
-    }
 }

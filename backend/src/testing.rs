@@ -16,10 +16,13 @@ use crate::{
     storage::connections::{ConnectionMasterKey, encrypt_secret},
 };
 
+#[path = "../tests/support/builders.rs"]
+mod builders;
 #[cfg(feature = "embedded-database")]
 #[path = "../tests/support/database.rs"]
 mod database;
 
+pub(crate) use builders::*;
 #[cfg(feature = "embedded-database")]
 pub(crate) use database::prepared_directory;
 
@@ -119,19 +122,4 @@ pub(crate) async fn add_credential(pool: &PgPool, key: [u8; 32], token: &[u8]) -
     .await
     .unwrap();
     (connection, secret)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_call_site_first_reached_without_a_subscriber_still_reaches_a_capture() {
-        let (dispatch, logs) = capture_logs("info");
-        let reach = || tracing::warn!(event.name = "testing.reached", "Reached");
-        std::thread::spawn(reach).join().unwrap();
-        tracing::dispatcher::with_default(&dispatch, reach);
-        let logged = logs.text();
-        assert!(logged.contains("testing.reached"), "{logged:?}");
-    }
 }

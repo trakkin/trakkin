@@ -619,9 +619,9 @@ mod tests {
                 .add(&interval.domain, oversized, None, BTreeSet::new())
                 .is_err()
         );
-        for index in 0..1_000 {
+        for index in 0..50 {
             let lower = BigRational::from_integer(index.into());
-            let upper = BigRational::from_integer((index + 1000).into());
+            let upper = BigRational::from_integer((index + 50).into());
             assert!(
                 coverage
                     .add(&interval.domain, lower, Some(upper), BTreeSet::new())

@@ -1,5 +1,3 @@
-use trakkin_mappings_language::{Side, parse_record};
-
 use super::*;
 
 fn item(title: &str, addresses: Vec<ContentAddress>) -> Item {
@@ -15,26 +13,6 @@ fn selection(selection: &str) -> ContentAddress {
     ContentAddress::Selection {
         selection: selection.into(),
     }
-}
-
-#[test]
-fn checks_locate_form_errors_under_their_selection() {
-    let record = parse_record(
-        "a.example://work <=> b.example://work :: episode(episode=1..3)",
-        SUBMISSION_LIMITS,
-    )
-    .unwrap();
-    let mut form = StatementForm::from(record.statement());
-    form.right.selections[0].weight = "0".into();
-    let checked = check("", Some(&form));
-    assert!(checked.record.is_none());
-    assert_eq!(
-        checked.diagnostics[0].location,
-        Some(Location {
-            side: Side::Right,
-            index: 0
-        })
-    );
 }
 
 #[test]

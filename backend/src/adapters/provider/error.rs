@@ -132,21 +132,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn timeout_has_retryable_public_details() {
-        let error = AdapterProcessError::RpcTimeout("ValidateConnection").into_application_error();
-        assert_eq!(error.code, ApplicationErrorCode::ProviderUnavailable);
-        assert_eq!(error.provider_code(), Some("provider_timeout"));
-        assert!(error.retry().is_some_and(|retry| retry.retryable));
-        assert!(!error.message.contains("ValidateConnection"));
-    }
-
-    #[test]
-    fn local_deadline_is_distinct_from_peer_cancellation() {
-        let local = tonic::Status::from_error(Box::new(tonic::TimeoutExpired(())));
-        assert!(matches!(
-            AdapterProcessError::control("Health", ClientError::Transport(local)),
-            AdapterProcessError::RpcTimeout("Health")
-        ));
+    fn a_timeout_can_be_retried_and_is_not_a_cancelled_call() {
+        for local in [
+            tonic::Status::from_error(Box::new(tonic::TimeoutExpired(()))),
+            tonic::Status::deadline_exceeded("provider control deadline elapsed"),
+        ] {
+            let error = AdapterProcessError::control("Health", ClientError::Transport(local));
+            assert!(matches!(error, AdapterProcessError::RpcTimeout("Health")));
+            let error = error.into_application_error();
+            assert_eq!(error.code, ApplicationErrorCode::ProviderUnavailable);
+            assert!(error.retry().is_some_and(|retry| retry.retryable));
+            assert!(!error.message.contains("Health"));
+        }
         let cancelled = tonic::Status::cancelled("Timeout expired");
         assert!(matches!(
             AdapterProcessError::control("Health", ClientError::Transport(cancelled)),

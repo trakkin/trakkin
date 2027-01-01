@@ -801,65 +801,43 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use trakkin_provider_sdk::common::FailureRetryAdvice;
 
     use super::*;
-    use crate::adapters::contract::{AdapterFailureCategory, AdapterFieldProblem};
+    use crate::adapters::{
+        contract::{AdapterFailureCategory, AdapterFieldProblem},
+        provider::AdapterProcessError,
+    };
 
     #[test]
-    fn provider_rejection_preserves_public_details() {
-        let rejection = AdapterCallError {
-            kind: AdapterFailureCategory::RateLimited,
-            code: "remote_rate_limit".to_owned(),
-            message: "provider request limit reached".to_owned(),
-            retry: FailureRetryAdvice::retry_after(std::time::Duration::from_secs(30)),
-            field_problems: vec![AdapterFieldProblem {
-                path: "account".to_owned(),
-                code: "temporarily_limited".to_owned(),
-                message: "account is temporarily limited".to_owned(),
-            }],
+    fn a_rejection_keeps_what_the_provider_said_and_a_transport_failure_stays_private() {
+        let rejection = || {
+            ConnectionCoordinatorError::<AdapterProcessError>::Rejected(AdapterCallError {
+                kind: AdapterFailureCategory::RateLimited,
+                code: "remote_rate_limit".into(),
+                message: "provider request limit reached".into(),
+                retry: FailureRetryAdvice::retry_after(Duration::from_secs(30)),
+                field_problems: vec![AdapterFieldProblem {
+                    path: "account".into(),
+                    code: "temporarily_limited".into(),
+                    message: "account is temporarily limited".into(),
+                }],
+            })
         };
-
-        let error =
-            ConnectionCoordinatorError::<crate::adapters::provider::AdapterProcessError>::Rejected(
-                rejection,
-            )
-            .into_application_error();
-
+        let error = rejection().into_application_error();
         assert_eq!(error.code, ApplicationErrorCode::ProviderRateLimited);
         assert_eq!(error.provider_code(), Some("remote_rate_limit"));
         assert_eq!(error.field_problems.len(), 1);
         assert!(error.retry().is_some_and(|retry| retry.retryable));
-    }
+        let discovery = discovery_failure(rejection());
+        assert_eq!(discovery.message, "provider request limit reached");
 
-    #[test]
-    fn discovery_preserves_safe_provider_rejection() {
-        let rejection = AdapterCallError {
-            kind: AdapterFailureCategory::Authentication,
-            code: "remote_authentication_failed".to_owned(),
-            message: "remote authentication failed".to_owned(),
-            retry: FailureRetryAdvice::NotRetryable,
-            field_problems: Vec::new(),
-        };
-
-        let failure = discovery_failure(ConnectionCoordinatorError::<
-            crate::adapters::provider::AdapterProcessError,
-        >::Rejected(rejection));
-
-        assert_eq!(failure.message, "remote authentication failed");
-        assert_eq!(failure.background_retry_seconds(), None);
-    }
-
-    #[test]
-    fn transport_failure_keeps_cause_private() {
-        let error = ConnectionCoordinatorError::Adapter(
-            crate::adapters::provider::AdapterProcessError::Rpc(tonic::Status::internal(
-                "private transport detail",
-            )),
-        )
-        .into_application_error();
-
+        let status = tonic::Status::internal("private transport detail");
+        let transport = ConnectionCoordinatorError::Adapter(AdapterProcessError::Rpc(status));
+        let error = transport.into_application_error();
         assert_eq!(error.code, ApplicationErrorCode::Internal);
-        assert_eq!(error.message, "connection adapter operation failed");
+        assert!(!error.message.contains("private"));
     }
 }

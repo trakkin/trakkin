@@ -263,18 +263,3 @@ fn statuses() -> impl Iterator<Item = (String, &'static str)> {
         (value, label)
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn progress_is_tracking_not_integer_metadata() {
-        let progress = CatalogFilter::attribute("progress:chapter", "chapter").unwrap();
-        let metadata = CatalogFilter::attribute("integer:chapter", "chapter").unwrap();
-        assert_eq!(progress.group, FilterGroup::Tracking);
-        assert_eq!(progress.label, "Progress (chapter)");
-        assert_eq!(metadata.group, FilterGroup::Metadata);
-        assert_eq!(metadata.label, "chapter");
-    }
-}

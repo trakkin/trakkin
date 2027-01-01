@@ -1,33 +1,19 @@
 use super::fixtures::{A, ANIME, B, TRACKER, list_entry, observed_item};
 use crate::{
     models::catalog::{
-        ContentAddress, Field, FieldValue, Item, ItemValue as Value, RatingScale, State, Status,
+        ContentAddress, Field, FieldValue, Item, ItemValue as Value, RatingScale, Status,
     },
-    services::sync::{
-        PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, plan, planner,
-    },
+    services::sync::{PreviewRequest, Resolver, Rules, Selection, plan, planner},
+    testing::{request, selected, tracked, value},
 };
 
 #[test]
 fn date_order_includes_unedited_instants_and_mixed_precision() {
     let mut target = list_entry(1, Status::Active);
-    let start = FieldValue {
-        field: Field::Started,
-        value: Some(Value::Instant(86_400_000)),
-        changed_at: None,
-    };
+    let start = value(Field::Started, Value::Instant(86_400_000));
     target.state.as_mut().unwrap().fields.push(start);
-    let valid = |finish| {
-        planner::dates_valid(
-            &target,
-            [&FieldValue {
-                field: Field::Finished,
-                value: finish,
-                changed_at: None,
-            }]
-            .into_iter(),
-        )
-    };
+    let valid =
+        |finish| planner::dates_valid(&target, [&value(Field::Finished, finish)].into_iter());
     assert!(!valid(Some(Value::Instant(86_399_999))));
     assert!(!valid(Some(Value::Date("1970-01-01".into()))));
     assert!(valid(Some(Value::Date("1970-01-02".into()))));
@@ -45,15 +31,10 @@ fn destinations_normalize_ratings_before_comparing_contributors() {
             maximum: maximum.into(),
             step: "1".into(),
         }),
-        state: Some(State {
-            tracked: true,
-            revision: None,
-            fields: vec![FieldValue {
-                field: Field::Rating,
-                value: Some(Value::Rating(rating.into())),
-                changed_at: None,
-            }],
-        }),
+        state: Some(tracked(vec![value(
+            Field::Rating,
+            Value::Rating(rating.into()),
+        )])),
         ..Default::default()
     };
     let items = [
@@ -62,18 +43,12 @@ fn destinations_normalize_ratings_before_comparing_contributors() {
         (TRACKER, item("Tracker", "0", "100")),
     ];
     let request = PreviewRequest {
-        sources: vec![A, B],
-        destinations: vec![TRACKER],
-        memberships: Vec::new(),
-        progress_counting: ProgressCounting::Contiguous,
         rules: Rules {
             overwrite_ratings: true,
             ..Default::default()
         },
-        selections: vec![Selected {
-            data: Selection::Rating,
-            resolver: Resolver::Unanimous,
-        }],
+        selections: vec![selected(Selection::Rating, Resolver::Unanimous)],
+        ..request([A, B], [TRACKER])
     };
     let preview = plan(&request, &items, []);
     assert_eq!(
@@ -101,25 +76,15 @@ fn destinations_normalize_ratings_before_comparing_contributors() {
 
 #[test]
 fn notes_preserve_text_and_guard_unknown_overwritten_and_cleared_values() {
-    let note = |text: Option<&str>| FieldValue {
-        field: Field::Note,
-        value: text.map(|text| Value::Text(text.into())),
-        changed_at: None,
-    };
+    let note = |text: Option<&str>| value(Field::Note, text.map(|text| Value::Text(text.into())));
     let changes = |source: Vec<FieldValue>, destination: Vec<FieldValue>, clear| {
         let request = PreviewRequest {
-            sources: vec![A],
-            destinations: vec![B],
-            memberships: Vec::new(),
-            progress_counting: ProgressCounting::Contiguous,
             rules: Rules {
                 clear_values: clear,
                 ..Default::default()
             },
-            selections: vec![Selected {
-                data: Selection::Notes,
-                resolver: Resolver::Unanimous,
-            }],
+            selections: vec![selected(Selection::Notes, Resolver::Unanimous)],
+            ..request([A], [B])
         };
         plan(
             &request,

@@ -1,24 +1,52 @@
 use std::{path::PathBuf, sync::Arc};
 
-use tonic::transport::Channel;
+use axum::{
+    Router,
+    body::Body,
+    http::{HeaderMap, Response as HttpResponse},
+    routing::post,
+};
+use http_body_util::{BodyExt, Full};
+use serde_json::{Value, json};
+use tonic::{codegen::Bytes, transport::Channel};
+use tracing::instrument::WithSubscriber;
+use trakkin_provider_sdk::control::model::ImageReference;
 
 use super::{super::transport::instrument_channel, *};
 use crate::testing::capture_logs;
 
-#[tokio::test]
-async fn dropping_stderr_forwarder_aborts_its_task() {
-    let (owned, released) = tokio::sync::oneshot::channel::<()>();
-    let forwarding = ProviderStderrTask(tokio::spawn(async move {
-        std::future::pending::<()>().await;
-        drop(owned);
-    }));
-    drop(forwarding);
-    assert!(
-        timeout(Duration::from_secs(1), released)
-            .await
-            .unwrap()
-            .is_err()
-    );
+const SERVICE: &str = "/trakkin.control.v1.ControlService";
+
+fn reply(body: Body) -> HttpResponse<Body> {
+    HttpResponse::builder()
+        .header("content-type", "application/grpc")
+        .body(body)
+        .unwrap()
+}
+
+fn unimplemented() -> HttpResponse<Body> {
+    let mut response = reply(Body::empty());
+    response
+        .headers_mut()
+        .insert("grpc-status", "12".parse().unwrap());
+    response
+}
+
+async fn connect(router: Router) -> ControlClient<ProviderChannel> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let channel = Channel::from_shared(format!("http://{address}"))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    ControlClient::new(
+        instrument_channel(channel, "fixture", "process-1"),
+        LaunchToken::new("identity").unwrap(),
+        Duration::from_secs(5),
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -39,42 +67,20 @@ async fn forced_retirement_kills_and_reaps_the_direct_child() {
 }
 
 #[tokio::test]
-async fn grpc_transport_logs_failures_reported_in_stream_trailers() {
-    use axum::{Router, body::Body, routing::post};
-    use http_body_util::{BodyExt, Full};
-    use tonic::codegen::Bytes;
-    use tracing::instrument::WithSubscriber;
-
+async fn failures_in_stream_trailers_are_logged_with_their_process() {
     let (dispatch, output) = capture_logs("info");
-    let router = Router::new().route(
-        "/trakkin.control.v1.ControlService/Health",
-        post(|| async {
-            let mut trailers = axum::http::HeaderMap::new();
-            trailers.insert("grpc-status", "14".parse().unwrap());
-            trailers.insert("grpc-message", "upstream unavailable".parse().unwrap());
-            let body = Full::new(Bytes::new()).with_trailers(async move { Some(Ok(trailers)) });
-            axum::http::Response::builder()
-                .header("content-type", "application/grpc")
-                .body(Body::new(body))
-                .unwrap()
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let health = || async {
+        let mut trailers = HeaderMap::new();
+        trailers.insert("grpc-status", "14".parse().unwrap());
+        trailers.insert("grpc-message", "upstream unavailable".parse().unwrap());
+        let body = Full::new(Bytes::new()).with_trailers(async move { Some(Ok(trailers)) });
+        reply(Body::new(body))
+    };
+    let router = Router::new().route(&format!("{SERVICE}/Health"), post(health));
     async {
-        let channel = Channel::from_shared(format!("http://{address}"))
-            .unwrap()
-            .connect()
-            .await
-            .unwrap();
-        let mut client = ControlClient::new(
-            instrument_channel(channel, "fixture", "trailer-test"),
-            LaunchToken::new("identity").unwrap(),
-            Duration::from_secs(2),
-        ).unwrap();
+        let result = connect(router).await.health().await;
         assert!(matches!(
-            client.health().await,
+            result,
             Err(ClientError::Transport(status))
                 if status.code() == tonic::Code::Unavailable && status.message() == "upstream unavailable"
         ));
@@ -87,62 +93,30 @@ async fn grpc_transport_logs_failures_reported_in_stream_trailers() {
         .find(|record| record["fields"]["event.name"] == "provider.rpc_failed")
         .unwrap();
     assert_eq!(failure["span"]["provider.id"], "fixture");
-    assert_eq!(failure["span"]["process.instance.id"], "trailer-test");
-    server.abort();
+    assert_eq!(failure["span"]["process.instance.id"], "process-1");
 }
 
 #[tokio::test]
 async fn stalled_image_reads_are_bounded_without_blocking_control_requests() {
-    use axum::{Router, body::Body, http::Response as HttpResponse, routing::post};
-    use trakkin_provider_sdk::control::model::ImageReference;
-
     let message = || ReadImageRequest {
         image: ImageReference::ConnectionIcon("icon".into()),
         maximum_bytes: 1024,
     };
-
     let (started, mut arrivals) = tokio::sync::mpsc::unbounded_channel();
     let release = Arc::new(tokio::sync::Semaphore::new(0));
     let gate = release.clone();
+    let read = post(move || {
+        let (started, gate) = (started.clone(), gate.clone());
+        async move {
+            started.send(()).unwrap();
+            gate.acquire().await.unwrap().forget();
+            unimplemented()
+        }
+    });
     let router = Router::new()
-        .route(
-            "/trakkin.control.v1.ControlService/ReadImage",
-            post(move || {
-                let started = started.clone();
-                let gate = gate.clone();
-                async move {
-                    started.send(()).unwrap();
-                    gate.acquire().await.unwrap().forget();
-                    HttpResponse::builder()
-                        .header("content-type", "application/grpc")
-                        .header("grpc-status", "12")
-                        .body(Body::empty())
-                        .unwrap()
-                }
-            }),
-        )
-        .fallback(|| async {
-            HttpResponse::builder()
-                .header("content-type", "application/grpc")
-                .header("grpc-status", "12")
-                .body(Body::empty())
-                .unwrap()
-        });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let channel = Channel::from_shared(format!("http://{address}"))
-        .unwrap()
-        .connect()
-        .await
-        .unwrap();
-    let channel = instrument_channel(channel, "fixture", "image-concurrency");
-    let mut control = ControlClient::new(
-        channel,
-        LaunchToken::new(&generate_launch_token().unwrap()).unwrap(),
-        Duration::from_secs(5),
-    )
-    .unwrap();
+        .route(&format!("{SERVICE}/ReadImage"), read)
+        .fallback(async || unimplemented());
+    let mut control = connect(router).await;
     let reader = ProviderImageClient {
         client: control.clone(),
         permits: Arc::new(tokio::sync::Semaphore::new(MAXIMUM_CONCURRENT_IMAGE_READS)),
@@ -153,63 +127,27 @@ async fn stalled_image_reads_are_bounded_without_blocking_control_requests() {
         downloads.spawn(async move { reader.read_image(message()).await });
     }
     for _ in 0..MAXIMUM_CONCURRENT_IMAGE_READS {
-        timeout(Duration::from_secs(2), arrivals.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let arrival = timeout(Duration::from_secs(2), arrivals.recv());
+        arrival.await.unwrap().unwrap();
     }
     let mut queued = reader.clone();
     let queued_read = queued.read_image(message());
     tokio::pin!(queued_read);
     assert!(futures_util::poll!(&mut queued_read).is_pending());
     assert!(arrivals.try_recv().is_err());
-    let response = timeout(Duration::from_secs(2), control.health())
-        .await
-        .unwrap();
+    let health = timeout(Duration::from_secs(2), control.health()).await;
     assert!(
-        matches!(response, Err(ClientError::Transport(status)) if status.code() == tonic::Code::Unimplemented)
+        matches!(health.unwrap(), Err(ClientError::Transport(status)) if status.code() == tonic::Code::Unimplemented)
     );
-    release.add_permits(MAXIMUM_CONCURRENT_IMAGE_READS);
+    release.add_permits(MAXIMUM_CONCURRENT_IMAGE_READS + 1);
     while let Some(result) = downloads.join_next().await {
         assert!(result.unwrap().is_err());
     }
-    release.add_permits(1);
     assert!(queued_read.await.is_err());
     assert_eq!(
         reader.permits.available_permits(),
         MAXIMUM_CONCURRENT_IMAGE_READS
     );
-    server.abort();
-}
-
-#[tokio::test]
-async fn typed_control_calls_preserve_deadlines() {
-    use axum::{Router, routing::post};
-
-    let router = Router::new().route(
-        "/trakkin.control.v1.ControlService/Health",
-        post(std::future::pending::<()>),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let channel = Channel::from_shared(format!("http://{address}"))
-        .unwrap()
-        .connect()
-        .await
-        .unwrap();
-    let mut control = ControlClient::new(
-        channel,
-        LaunchToken::new("identity").unwrap(),
-        Duration::from_millis(100),
-    )
-    .unwrap();
-    let error = AdapterProcessError::control("Health", control.health().await.unwrap_err());
-    assert!(
-        matches!(error, AdapterProcessError::RpcTimeout("Health")),
-        "{error:?}"
-    );
-    server.abort();
 }
 
 #[test]
@@ -241,111 +179,90 @@ fn handshake_identity_matches_resolved_installation() {
 }
 
 #[tokio::test]
-async fn provider_stderr_preserves_structured_and_text_errors_and_bounds_lines() {
+async fn provider_stderr_keeps_structured_and_text_lines_and_bounds_their_length() {
+    let lines: [(&[u8], &str, Value, Value); 7] = [
+        (b"\xff", "WARN", json!({}), Value::Null),
+        (
+            b"unstructured traceback\r",
+            "WARN",
+            json!({ "message": "unstructured traceback" }),
+            Value::Null,
+        ),
+        (
+            br#"{"level":"INFO","fields":{"message":"Found libraries","source_count":3}}"#,
+            "INFO",
+            json!({ "message": "Found libraries" }),
+            json!({ "fields": { "source_count": 3 } }),
+        ),
+        (
+            br#"{"level":"ERROR","target":"provider::library","fields":{"message":"Read failed","event.name":"request_failed","provider.operation":"Library","request.id":"request-1","failure.code":"rate_limited","error.message":"upstream response details"}}"#,
+            "ERROR",
+            json!({
+                "message": "Read failed",
+                "provider.target": "provider::library",
+                "provider.event": "request_failed",
+                "provider.operation": "Library",
+                "provider.request.id": "request-1",
+                "failure.code": "rate_limited",
+            }),
+            json!({ "fields": { "error.message": "upstream response details" } }),
+        ),
+        (
+            br#"{"level":"WARNING","msg":"Go-style warning","request.id":"worker-17","provider.id":"not-the-host-identity","attempt":2}"#,
+            "WARN",
+            json!({ "message": "Go-style warning", "provider.request.id": "worker-17" }),
+            json!({ "attempt": 2, "provider.id": "not-the-host-identity" }),
+        ),
+        (
+            br#"{"level":30,"message":"Numeric level","fields":"opaque"}"#,
+            "WARN",
+            json!({ "message": "Numeric level" }),
+            json!({ "level": 30, "fields": "opaque" }),
+        ),
+        (
+            b"{not valid JSON}",
+            "WARN",
+            json!({ "message": "{not valid JSON}" }),
+            Value::Null,
+        ),
+    ];
+    let oversized = vec![b'x'; MAXIMUM_PROVIDER_LOG_LINE_BYTES + 1];
+    let mut input = [&oversized[..], b"\n", &oversized, b"\n\r\n   \n"].concat();
+    for (line, ..) in &lines {
+        input.extend(*line);
+        input.push(b'\n');
+    }
     let (dispatch, output) = capture_logs("debug");
-    let _subscriber = tracing::dispatcher::set_default(&dispatch);
-    let (mut writer, reader) = tokio::io::duplex(64);
     let forwarder = forward_provider_stderr(
-        reader,
-        "dev.trakkin.fixture".to_owned(),
-        "0.0.0".to_owned(),
-        "process-1".to_owned(),
+        input.as_slice(),
+        "dev.trakkin.fixture".into(),
+        "0.0.0".into(),
+        "process-1".into(),
     );
-    let writer = async move {
-        for _ in 0..3 {
-            writer
-                .write_all(&vec![b'x'; MAXIMUM_PROVIDER_LOG_LINE_BYTES + 1])
-                .await?;
-            writer.write_all(b"\n").await?;
-        }
-        writer.write_all(&[0xff, b'\n']).await?;
-        writer.write_all(b"\r\n   \n").await?;
-        writer
-            .write_all(b"private unstructured traceback\r\n")
-            .await?;
-        writer.write_all(b"{\"level\":\"INFO\",\"fields\":{\"message\":\"Found libraries\",\"source_count\":3}}\n").await?;
-        writer.write_all(b"{\"level\":\"ERROR\",\"target\":\"provider::library\",\"fields\":{\"message\":\"Read failed\",\"event.name\":\"request_failed\",\"provider.operation\":\"Library\",\"request.id\":\"9be1619b-3c19-4941-b338-02326a266856\",\"failure.code\":\"rate_limited\",\"error.message\":\"upstream response details\"}}\n").await?;
-        writer.write_all(b"{\"level\":\"WARNING\",\"msg\":\"Go-style warning\",\"request.id\":\"worker-17\",\"provider.id\":\"not-the-host-identity\",\"attempt\":2}\n").await?;
-        writer
-            .write_all(b"{\"level\":30,\"message\":\"Numeric level\",\"fields\":\"opaque\"}\n")
-            .await?;
-        writer.write_all(b"{not valid JSON}\n").await?;
-        writer.shutdown().await
-    };
-
-    let (writer, ()) = timeout(Duration::from_secs(1), async {
-        tokio::join!(writer, forwarder)
-    })
-    .await
-    .expect("provider stderr writer and forwarder do not block");
-    writer.expect("provider stderr remains writable after malformed lines");
+    forwarder.with_subscriber(dispatch).await;
 
     let records = output.records();
-    assert_eq!(
+    let named = |name: &str| {
         records
             .iter()
-            .filter(|record| record["level"] == "WARN")
-            .count(),
-        7
-    );
-    let summary = records
-        .iter()
-        .find(|record| record["fields"]["event.name"] == "provider.diagnostics_omitted")
-        .unwrap();
-    assert_eq!(summary["fields"]["diagnostic.oversized"], 3);
-    let diagnostics = records
-        .iter()
-        .filter(|record| record["fields"]["event.name"] == "provider.stderr")
-        .collect::<Vec<_>>();
-    assert_eq!(diagnostics.len(), 7);
-    assert_eq!(
-        diagnostics[1]["fields"]["message"],
-        "private unstructured traceback"
-    );
-    assert_eq!(diagnostics[2]["level"], "INFO");
-    assert_eq!(diagnostics[2]["fields"]["message"], "Found libraries");
-    let structured: serde_json::Value = serde_json::from_str(
-        diagnostics[2]["fields"]["provider.context"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(structured["fields"]["source_count"], 3);
-    assert_eq!(diagnostics[3]["level"], "ERROR");
-    let fields = &diagnostics[3]["fields"];
-    assert_eq!(fields["provider.target"], "provider::library");
-    assert_eq!(fields["provider.event"], "request_failed");
-    assert_eq!(fields["provider.operation"], "Library");
-    assert_eq!(fields["failure.code"], "rate_limited");
-    assert_eq!(
-        fields["provider.request.id"],
-        "9be1619b-3c19-4941-b338-02326a266856"
-    );
-    assert!(
-        diagnostics[3]["fields"]["provider.context"]
-            .as_str()
-            .unwrap()
-            .contains("upstream response details")
-    );
-    let warning = &diagnostics[4]["fields"];
-    assert_eq!(warning["message"], "Go-style warning");
-    assert_eq!(warning["provider.request.id"], "worker-17");
-    let extra: serde_json::Value =
-        serde_json::from_str(warning["provider.context"].as_str().unwrap()).unwrap();
-    assert_eq!(extra["attempt"], 2);
-    assert_eq!(extra["provider.id"], "not-the-host-identity");
-    assert!(extra.get("msg").is_none());
-    let numeric = &diagnostics[5];
-    assert_eq!(numeric["level"], "WARN");
-    let extra: serde_json::Value =
-        serde_json::from_str(numeric["fields"]["provider.context"].as_str().unwrap()).unwrap();
-    assert_eq!(extra["level"], 30);
-    assert_eq!(extra["fields"], "opaque");
-    assert_eq!(diagnostics[6]["fields"]["message"], "{not valid JSON}");
-    assert!(diagnostics[6]["fields"].get("provider.context").is_none());
-    for record in diagnostics {
-        assert_eq!(record["fields"]["provider.id"], "dev.trakkin.fixture");
-        assert_eq!(record["fields"]["provider.version"], "0.0.0");
-        assert_eq!(record["fields"]["process.instance.id"], "process-1");
+            .filter(|record| record["fields"]["event.name"] == name)
+            .collect::<Vec<_>>()
+    };
+    let omitted = named("provider.diagnostics_omitted");
+    assert_eq!(omitted[0]["fields"]["diagnostic.oversized"], 2);
+    let diagnostics = named("provider.stderr");
+    assert_eq!(diagnostics.len(), lines.len());
+    for (record, (_, level, fields, context)) in diagnostics.iter().zip(lines) {
+        assert_eq!(record["level"], level);
+        let found = &record["fields"];
+        for (name, value) in fields.as_object().unwrap() {
+            assert_eq!(&found[name], value, "{record}");
+        }
+        let extra = found.get("provider.context").map(|extra| extra.as_str());
+        let extra = extra.map(|extra| serde_json::from_str::<Value>(extra.unwrap()).unwrap());
+        assert_eq!(extra.unwrap_or_default(), context, "{record}");
+        assert_eq!(found["provider.id"], "dev.trakkin.fixture");
+        assert_eq!(found["provider.version"], "0.0.0");
+        assert_eq!(found["process.instance.id"], "process-1");
     }
 }

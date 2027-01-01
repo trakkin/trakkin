@@ -104,21 +104,16 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn worker_supervision_reports_unexpected_exit_by_name() {
+    async fn supervision_names_the_worker_that_stopped_or_panicked() {
         let mut workers = RuntimeWorkers::default();
         workers.spawn("watch", async {});
-        let failure = workers.wait_for_failure().await;
-        assert_eq!(failure.worker, "watch");
-        assert!(failure.error.is_none());
-    }
-
-    #[tokio::test]
-    async fn worker_supervision_reports_panic_by_name() {
-        let mut workers = RuntimeWorkers::default();
+        let stopped = workers.wait_for_failure().await;
+        assert_eq!(stopped.worker, "watch");
+        assert!(stopped.error.is_none());
         workers.spawn("apply", async { panic!("test worker failure") });
-        let failure = workers.wait_for_failure().await;
-        assert_eq!(failure.worker, "apply");
-        assert!(failure.error.unwrap().is_panic());
+        let panicked = workers.wait_for_failure().await;
+        assert_eq!(panicked.worker, "apply");
+        assert!(panicked.error.unwrap().is_panic());
     }
 
     #[tokio::test]

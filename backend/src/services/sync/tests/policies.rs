@@ -2,9 +2,9 @@ use super::fixtures::{A, B, TRACKER};
 use crate::{
     models::{catalog::Field, sync::PolicyDraft},
     services::sync::{
-        PreviewRequest, ProgressCounting, Resolver, Rules, Selected, Selection, policy, routes,
-        validate_routes,
+        PreviewRequest, ProgressCounting, Resolver, Selection, routes, validate_routes,
     },
+    testing::{request, selected},
 };
 
 #[test]
@@ -14,12 +14,8 @@ fn unattended_progress_cannot_reuse_a_lossy_prefix_in_either_order() {
         enabled: true,
         review,
         request: PreviewRequest {
-            sources: vec![source],
-            destinations: vec![destination],
-            memberships: Vec::new(),
             progress_counting: counting,
-            rules: Rules::default(),
-            selections: policy::selections(),
+            ..request([source], [destination])
         },
     };
     for mode in [ProgressCounting::Highest, ProgressCounting::Cumulative] {
@@ -57,15 +53,8 @@ fn channel_contract_requires_evidence_in_the_selected_direction() {
 #[test]
 fn policies_allow_chains_but_reject_cycles_aliases_and_native_side_effect_feedback() {
     let request = |source, destination, data| PreviewRequest {
-        sources: vec![source],
-        destinations: vec![destination],
-        memberships: Vec::new(),
-        progress_counting: ProgressCounting::Contiguous,
-        rules: Rules::default(),
-        selections: vec![Selected {
-            data,
-            resolver: Resolver::Precedence,
-        }],
+        selections: vec![selected(data, Resolver::Precedence)],
+        ..request([source], [destination])
     };
     let side_effects = |native, selection| match (native, selection) {
         (B, Selection::Progress) => &[Selection::Completions][..],
