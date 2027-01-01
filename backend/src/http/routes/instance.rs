@@ -3,10 +3,11 @@ use axum::{
     extract::{DefaultBodyLimit, State},
     routing::{get, post},
 };
+use trakkin_web::{ApiQuery, JsonBody};
 
 use crate::{
     http::{
-        error::{ApiQuery, ErrorResponse, HttpError, JsonBody},
+        error::{HttpError, ProviderProblem},
         state::HttpState,
     },
     models::auth::User,
@@ -14,14 +15,21 @@ use crate::{
     storage::audit::{AuditEvent, AuditQuery},
 };
 
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AuditPage {
+    events: Vec<AuditEvent>,
+    next_cursor: Option<i64>,
+}
+
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
-        .route("/api/v1/admin/overview", get(server_overview))
-        .route("/api/v1/admin/release", post(latest_release))
-        .route("/api/v1/admin/audit", get(audit_history))
+        .route("/api/v1/admin/overview", get(get_server_overview))
+        .route("/api/v1/admin/release", post(check_release))
+        .route("/api/v1/admin/audit", get(list_audit_events))
         .route(
             "/api/v1/settings/instance",
-            get(instance_settings).put(update_instance_settings),
+            get(get_instance_settings).put(update_instance_settings),
         )
         .layer(DefaultBodyLimit::max(8192))
 }
@@ -35,7 +43,7 @@ pub(super) fn router() -> Router<HttpState> {
         (status = 200, description = "Current instance settings.", body = InstanceSettings)
     )
 )]
-pub(super) async fn instance_settings(
+pub(super) async fn get_instance_settings(
     State(state): State<HttpState>,
 ) -> Result<Json<InstanceSettings>, HttpError> {
     Ok(Json(state.application.instance.get().await?))
@@ -49,8 +57,8 @@ pub(super) async fn instance_settings(
     request_body = UpdateInstanceSettings,
     responses(
         (status = 200, description = "Saved instance settings.", body = InstanceSettings),
-        (status = 400, description = "The setting is invalid or required by OpenID Connect.", body = ErrorResponse),
-        (status = 403, description = "Insufficient permissions, invalid origin or environment-managed value.", body = ErrorResponse)
+        (status = 400, description = "The setting is invalid or required by OpenID Connect.", body = ProviderProblem),
+        (status = 403, description = "Insufficient permissions, invalid origin or environment-managed value.", body = ProviderProblem)
     )
 )]
 pub(super) async fn update_instance_settings(
@@ -73,7 +81,7 @@ pub(super) async fn update_instance_settings(
     description = "Returns runtime and storage information for this installation.",
     responses((status = 200, description = "Server status.", body = Overview))
 )]
-pub(super) async fn server_overview(State(state): State<HttpState>) -> Json<Overview> {
+pub(super) async fn get_server_overview(State(state): State<HttpState>) -> Json<Overview> {
     Json(
         state
             .application
@@ -88,9 +96,9 @@ pub(super) async fn server_overview(State(state): State<HttpState>) -> Json<Over
     summary = "Check for updates",
     description = "Contact GitHub for the latest public Trakkin release.",
     responses((status = 200, description = "Published release.", body = Release),
-              (status = 500, description = "Release information unavailable.", body = ErrorResponse))
+              (status = 500, description = "Release information unavailable.", body = ProviderProblem))
 )]
-pub(super) async fn latest_release(
+pub(super) async fn check_release(
     State(state): State<HttpState>,
 ) -> Result<Json<Release>, HttpError> {
     Ok(Json(state.application.instance.check_release().await?))
@@ -100,16 +108,22 @@ pub(super) async fn latest_release(
     get, path = "/api/v1/admin/audit", tag = "settings",
     summary = "List administrative actions",
     description = "Lists up to 100 actions, most recent first.",
-    params(("before" = Option<i64>, Query, description = "Return events older than this event ID."),
-        ("limit" = Option<i64>, Query, description = "Number of events to return, from 1 to 100."),
+    params(("cursor" = Option<i64>, Query, description = "Return events older than this event ID."),
+        ("limit" = Option<u32>, Query, description = "Number of events to return, from 1 to 100."),
         ("search" = Option<String>, Query, description = "Match actor, action, target, resource or request ID."),
         ("resource" = Option<String>, Query, description = "Filter by resource."),
         ("failed" = Option<bool>, Query, description = "Show only failures or successes.")),
-    responses((status = 200, description = "Audit history.", body = [AuditEvent]))
+    responses((status = 200, description = "Audit history.", body = AuditPage))
 )]
-pub(super) async fn audit_history(
+pub(super) async fn list_audit_events(
     State(state): State<HttpState>,
     ApiQuery(query): ApiQuery<AuditQuery>,
-) -> Result<Json<Vec<AuditEvent>>, HttpError> {
-    Ok(Json(state.application.instance.history(query).await?))
+) -> Result<Json<AuditPage>, HttpError> {
+    let limit = query.limit();
+    let mut events = state.application.instance.history(query).await?;
+    let next_cursor = super::next_cursor(&mut events, limit, |event| event.id);
+    Ok(Json(AuditPage {
+        events,
+        next_cursor,
+    }))
 }

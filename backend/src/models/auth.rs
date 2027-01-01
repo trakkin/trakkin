@@ -1,18 +1,49 @@
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use url::Url;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 pub const ADMIN_ID: Uuid = Uuid::from_u128(1);
 
-#[derive(Clone, Serialize, sqlx::FromRow)]
+#[derive(Clone, Serialize, sqlx::FromRow, ToSchema)]
+#[schema(description = "The user whose data is available to this request.")]
 pub struct User {
     pub id: Uuid,
     pub name: String,
     pub admin: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(
+    description = "A workspace account, its sign-in methods, and its last sign-in in Unix milliseconds."
+)]
+pub(crate) struct Account {
+    id: Uuid,
+    name: String,
+    admin: bool,
+    disabled: bool,
+    password: bool,
+    oidc: bool,
+    active_sessions: i64,
+    #[serde(with = "time::serde::timestamp::milliseconds::option")]
+    #[schema(value_type = Option<i64>)]
+    last_sign_in_at: Option<OffsetDateTime>,
+}
+
+pub(crate) enum AccountChange {
+    ResetPassword(String),
+    Disable(bool),
+    RevokeSessions,
+    Delete,
+}
+
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[schema(
+    description = "An OpenID Connect client registered for this Trakkin origin. Omit the secret to retain it for the same issuer and client ID. An empty secret selects a public client."
+)]
 pub struct OidcClient {
     pub issuer: String,
     pub client_id: String,

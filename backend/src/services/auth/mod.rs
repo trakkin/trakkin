@@ -8,11 +8,11 @@ use uuid::Uuid;
 
 use crate::{
     error::{ApplicationError, ApplicationErrorCode},
-    models::auth::{OidcSettings, User},
+    models::auth::{Account, AccountChange, OidcSettings, User},
     storage::auth::{ActiveSession, AuthStore},
 };
 
-pub(crate) use crate::storage::auth::{Account, AccountChange, SessionSource};
+pub(crate) use crate::storage::auth::SessionSource;
 pub(crate) use oidc::{Authorization, FLOW_SECONDS, OIDC_CALLBACK, OidcOutcome, SignInSettings};
 
 #[derive(Default)]
@@ -45,8 +45,9 @@ pub struct AuthService {
     oidc: oidc::Oidc,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(description = "The current account, if signed in, and available sign-in methods.")]
 pub struct Session {
     pub(crate) user: Option<User>,
     pub(crate) setup_required: bool,

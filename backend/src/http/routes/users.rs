@@ -6,18 +6,19 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use serde::Deserialize;
+use trakkin_web::{ApiPath, JsonBody};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
     http::{
         auth::{oidc_response, origin, session_token, sign_in_required},
-        dto::auth::{Credentials, LoginRedirect, OidcClient},
-        error::{ApiPath, ErrorResponse, HttpError, JsonBody},
+        dto::auth::{Credentials, SignInRedirect},
+        error::{HttpError, ProviderProblem},
         state::HttpState,
     },
-    models::auth::User,
-    services::auth::{Account, AccountChange, SignInSettings},
+    models::auth::{Account, AccountChange, OidcClient, User},
+    services::auth::SignInSettings,
 };
 
 #[derive(Deserialize, ToSchema)]
@@ -45,14 +46,14 @@ pub(super) struct AccountAccess {
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
         .route("/api/v1/users", get(list_users).post(create_user))
-        .route("/api/v1/users/{id}", delete(delete_user))
-        .route("/api/v1/users/{id}/access", put(set_user_access))
-        .route("/api/v1/users/{id}/password", put(reset_password))
-        .route("/api/v1/users/{id}/sessions", delete(revoke_sessions))
-        .route("/api/v1/settings/sign-in", get(sign_in_settings))
+        .route("/api/v1/users/{user_id}", delete(delete_user))
+        .route("/api/v1/users/{user_id}/access", put(update_user_access))
+        .route("/api/v1/users/{user_id}/password", put(reset_password))
+        .route("/api/v1/users/{user_id}/sessions", delete(revoke_sessions))
+        .route("/api/v1/settings/sign-in", get(get_sign_in_settings))
         .route(
             "/api/v1/settings/sign-in/password",
-            post(add_password).put(change_password),
+            post(add_password).put(update_password),
         )
         .route(
             "/api/v1/settings/sign-in/oidc",
@@ -80,7 +81,7 @@ pub(super) async fn list_users(
     request_body = Credentials,
     responses(
         (status = 204, description = "Account created."),
-        (status = 400, description = "Invalid credentials or username already taken.", body = ErrorResponse)
+        (status = 400, description = "Invalid credentials or username already taken.", body = ProviderProblem)
     )
 )]
 pub(super) async fn create_user(
@@ -96,15 +97,18 @@ pub(super) async fn create_user(
 }
 
 #[utoipa::path(
-    put, path = "/api/v1/users/{id}/access", tag = "authentication",
+    put, path = "/api/v1/users/{user_id}/access", tag = "authentication",
     summary = "Change user access",
     description = "Enables or disables sign-in and ends existing sessions. Workspace data is kept.",
-    params(("id" = Uuid, Path, description = "Member account ID.")),
+    params(("user_id" = Uuid, Path, description = "Member account ID.")),
     request_body = AccountAccess,
-    responses((status = 204, description = "Access updated."),
-              (status = 400, description = "Invalid account.", body = ErrorResponse))
+    responses(
+        (status = 204, description = "Access updated."),
+        (status = 400, description = "Invalid account.", body = ProviderProblem),
+        (status = 404, description = "The user does not exist.", body = ProviderProblem)
+    )
 )]
-pub(super) async fn set_user_access(
+pub(super) async fn update_user_access(
     State(state): State<HttpState>,
     ApiPath(id): ApiPath<Uuid>,
     JsonBody(input): JsonBody<AccountAccess>,
@@ -118,13 +122,16 @@ pub(super) async fn set_user_access(
 }
 
 #[utoipa::path(
-    put, path = "/api/v1/users/{id}/password", tag = "authentication",
+    put, path = "/api/v1/users/{user_id}/password", tag = "authentication",
     summary = "Reset a local password",
     description = "Replaces a member's local password and ends all their sessions.",
-    params(("id" = Uuid, Path, description = "Member account ID.")),
+    params(("user_id" = Uuid, Path, description = "Member account ID.")),
     request_body = ResetPassword,
-    responses((status = 204, description = "Password reset."),
-              (status = 400, description = "Invalid account or password.", body = ErrorResponse))
+    responses(
+        (status = 204, description = "Password reset."),
+        (status = 400, description = "Invalid account or password.", body = ProviderProblem),
+        (status = 404, description = "The user does not exist.", body = ProviderProblem)
+    )
 )]
 pub(super) async fn reset_password(
     State(state): State<HttpState>,
@@ -140,12 +147,15 @@ pub(super) async fn reset_password(
 }
 
 #[utoipa::path(
-    delete, path = "/api/v1/users/{id}/sessions", tag = "authentication",
+    delete, path = "/api/v1/users/{user_id}/sessions", tag = "authentication",
     summary = "Sign out a member",
     description = "Revokes all sessions for the selected account.",
-    params(("id" = Uuid, Path, description = "Member account ID.")),
-    responses((status = 204, description = "Sessions revoked."),
-              (status = 400, description = "Invalid account.", body = ErrorResponse))
+    params(("user_id" = Uuid, Path, description = "Member account ID.")),
+    responses(
+        (status = 204, description = "Sessions revoked."),
+        (status = 400, description = "Invalid account.", body = ProviderProblem),
+        (status = 404, description = "The user does not exist.", body = ProviderProblem)
+    )
 )]
 pub(super) async fn revoke_sessions(
     State(state): State<HttpState>,
@@ -160,12 +170,15 @@ pub(super) async fn revoke_sessions(
 }
 
 #[utoipa::path(
-    delete, path = "/api/v1/users/{id}", tag = "authentication",
+    delete, path = "/api/v1/users/{user_id}", tag = "authentication",
     summary = "Delete a user account",
     description = "Permanently removes a member and their workspace, connections and credentials.",
-    params(("id" = Uuid, Path, description = "Member account ID.")),
-    responses((status = 204, description = "Account deleted."),
-              (status = 400, description = "Invalid account.", body = ErrorResponse))
+    params(("user_id" = Uuid, Path, description = "Member account ID.")),
+    responses(
+        (status = 204, description = "Account deleted."),
+        (status = 400, description = "Invalid account.", body = ProviderProblem),
+        (status = 404, description = "The user does not exist.", body = ProviderProblem)
+    )
 )]
 pub(super) async fn delete_user(
     State(state): State<HttpState>,
@@ -193,7 +206,7 @@ pub(super) async fn delete_user(
         (status = 200, description = "Current sign-in settings.", body = SignInSettings)
     )
 )]
-pub(super) async fn sign_in_settings(
+pub(super) async fn get_sign_in_settings(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
 ) -> Result<Json<SignInSettings>, HttpError> {
@@ -232,10 +245,10 @@ pub(super) async fn add_password(
     request_body = ChangePassword,
     responses(
         (status = 204, description = "Password changed."),
-        (status = 400, description = "Invalid current or replacement password.", body = ErrorResponse)
+        (status = 400, description = "Invalid current or replacement password.", body = ProviderProblem)
     )
 )]
-pub(super) async fn change_password(
+pub(super) async fn update_password(
     State(state): State<HttpState>,
     Extension(user): Extension<User>,
     headers: HeaderMap,
@@ -258,7 +271,7 @@ pub(super) async fn change_password(
         way to sign in as this administrator.",
     request_body = OidcClient,
     responses(
-        (status = 200, description = "Open the authorization URL in the same browser.", body = LoginRedirect)
+        (status = 200, description = "Open the authorization URL in the same browser.", body = SignInRedirect)
     )
 )]
 pub(super) async fn connect_oidc(
@@ -268,9 +281,7 @@ pub(super) async fn connect_oidc(
 ) -> Result<Response, HttpError> {
     let auth = &state.application.auth;
     let token = session_token(&headers).ok_or_else(sign_in_required)?;
-    let authorization = auth
-        .connect_oidc(token, origin(&headers), input.into())
-        .await?;
+    let authorization = auth.connect_oidc(token, origin(&headers), input).await?;
     Ok(oidc_response(auth, authorization))
 }
 

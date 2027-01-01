@@ -1,4 +1,3 @@
-pub(super) mod accounts;
 pub(super) mod activity;
 mod audit;
 pub(super) mod auth;
@@ -14,6 +13,7 @@ pub(super) mod providers;
 pub(super) mod setup;
 pub(super) mod sources;
 pub(super) mod sync;
+pub(super) mod users;
 
 use axum::{Router, extract::DefaultBodyLimit, middleware, routing::get};
 
@@ -48,11 +48,11 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
         .merge(logs::router());
     let sign_in = auth::router().merge(setup::router());
     let accounts = Router::new()
-        .route("/api/v1/auth/session", get(auth::session))
+        .route("/api/v1/auth/session", get(auth::get_session))
         .merge(protect(Access::SignIn, sign_in))
         .merge(protect(
             Access::Accounts,
-            audit("Users").failures(accounts::router()),
+            audit("Users").failures(users::router()),
         ))
         .layer(DefaultBodyLimit::max(8192));
 
@@ -69,4 +69,12 @@ pub(super) fn router(state: HttpState) -> Router<HttpState> {
             super::router::check_origin,
         ))
         .merge(callbacks::router())
+}
+
+fn next_cursor<T, C>(rows: &mut Vec<T>, limit: u32, cursor: impl FnOnce(&T) -> C) -> Option<C> {
+    if rows.len() <= limit as usize {
+        return None;
+    }
+    rows.truncate(limit as usize);
+    rows.last().map(cursor)
 }

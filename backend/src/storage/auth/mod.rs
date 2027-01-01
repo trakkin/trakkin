@@ -1,7 +1,5 @@
 mod accounts;
 
-pub(crate) use accounts::{Account, AccountChange};
-
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -59,16 +57,17 @@ impl Login<'_> {
             Self::External { provider, subject } => (provider, subject, None),
         };
         let result = sqlx::query(
-            "INSERT INTO login_identities (provider, subject, password_hash, user_id)
-VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+            r#"
+INSERT INTO login_identities (provider, subject, password_hash, user_id)
+VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
+"#,
         )
         .bind(provider)
         .bind(subject)
         .bind(hash)
         .bind(id)
         .execute(tx)
-        .await
-        .map_err(unavailable)?;
+        .await?;
         Ok(result.rows_affected() == 1)
     }
 }
@@ -114,17 +113,8 @@ pub(crate) async fn remove_unreadable_oidc(
     Ok(unreadable)
 }
 
-fn invalid(message: &str) -> ApplicationError {
-    ApplicationError::new(ApplicationErrorCode::InvalidRequest, message)
-}
-
 fn settings_error() -> ApplicationError {
-    ApplicationError::internal("Sign-in settings are unavailable")
-}
-
-fn unavailable(error: sqlx::Error) -> ApplicationError {
-    tracing::error!(sqlstate = ?error.as_database_error().and_then(|e| e.code()), "account storage operation failed");
-    ApplicationError::internal("Account storage is unavailable")
+    ApplicationError::internal("Sign-in settings are unavailable.")
 }
 
 async fn has_login(
@@ -133,28 +123,31 @@ async fn has_login(
     provider: &str,
 ) -> Result<bool, ApplicationError> {
     sqlx::query_scalar(
-        "SELECT EXISTS(
+        r#"
+SELECT EXISTS(
     SELECT 1 FROM login_identities WHERE user_id = $1 AND provider = $2
-)",
+)
+"#,
     )
     .bind(id)
     .bind(provider)
     .fetch_one(conn)
     .await
-    .map_err(unavailable)
+    .map_err(ApplicationError::from)
 }
 
 async fn complete_setup(conn: &mut PgConnection, enabled: bool) -> Result<(), ApplicationError> {
     let result = sqlx::query(
-        "INSERT INTO login_setup (authentication_enabled) VALUES ($1)
-ON CONFLICT DO NOTHING",
+        r#"
+INSERT INTO login_setup (authentication_enabled) VALUES ($1)
+ON CONFLICT DO NOTHING
+"#,
     )
     .bind(enabled)
     .execute(conn)
-    .await
-    .map_err(unavailable)?;
+    .await?;
     if result.rows_affected() == 0 {
-        return Err(invalid(
+        return Err(ApplicationError::invalid(
             "Setup is already complete. Reload Trakkin to continue.",
         ));
     }
@@ -178,27 +171,25 @@ impl AuthStore {
         sqlx::query_scalar("SELECT authentication_enabled FROM login_setup")
             .fetch_optional(&self.pool)
             .await
-            .map_err(unavailable)
+            .map_err(ApplicationError::from)
     }
 
     pub async fn disable_authentication(&self) -> Result<(), ApplicationError> {
-        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut conn = self.pool.acquire().await?;
         complete_setup(&mut conn, false).await
     }
 
     pub async fn require_authentication(&self) -> Result<(), ApplicationError> {
         sqlx::query("DELETE FROM login_setup WHERE NOT authentication_enabled")
             .execute(&self.pool)
-            .await
-            .map_err(unavailable)?;
+            .await?;
         Ok(())
     }
 
     pub async fn revoke_sessions(&self) -> Result<(), ApplicationError> {
         sqlx::query("DELETE FROM login_sessions")
             .execute(&self.pool)
-            .await
-            .map_err(unavailable)?;
+            .await?;
         Ok(())
     }
 
@@ -207,8 +198,7 @@ impl AuthStore {
             "SELECT id, nonce, ciphertext FROM login_oidc",
         )
         .fetch_optional(&self.pool)
-        .await
-        .map_err(unavailable)?
+        .await?
         else {
             return Ok(None);
         };
@@ -230,42 +220,47 @@ impl AuthStore {
         let (nonce, ciphertext) =
             encrypt_secret(&self.master_key, id, OIDC_KEY, &data).map_err(|_| settings_error())?;
         let result = sqlx::query(
-            "INSERT INTO login_oidc (id, nonce, ciphertext) VALUES ($1, $2, $3)
-ON CONFLICT DO NOTHING",
+            r#"
+INSERT INTO login_oidc (id, nonce, ciphertext) VALUES ($1, $2, $3)
+ON CONFLICT DO NOTHING
+"#,
         )
         .bind(id)
         .bind(nonce)
         .bind(ciphertext)
         .execute(tx)
-        .await
-        .map_err(unavailable)?;
+        .await?;
         if result.rows_affected() == 0 {
-            return Err(invalid("OpenID Connect is already configured"));
+            return Err(ApplicationError::invalid(
+                "OpenID Connect is already configured.",
+            ));
         }
         Ok(())
     }
 
     pub async fn has_login(&self, id: Uuid, provider: &str) -> Result<bool, ApplicationError> {
-        let mut conn = self.pool.acquire().await.map_err(unavailable)?;
+        let mut conn = self.pool.acquire().await?;
         has_login(&mut conn, id, provider).await
     }
 
     pub async fn add_password(&self, id: Uuid, login: Login<'_>) -> Result<(), ApplicationError> {
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await?;
         self.link_identity(&mut tx, id, login, None).await?;
         audit::owner(&mut tx, "Added administrator password", None).await?;
-        tx.commit().await.map_err(unavailable)
+        tx.commit().await.map_err(ApplicationError::from)
     }
 
     pub async fn password_hash(&self, id: Uuid) -> Result<Option<String>, ApplicationError> {
         sqlx::query_scalar(
-            "SELECT password_hash FROM login_identities
-WHERE user_id = $1 AND provider = 'password'",
+            r#"
+SELECT password_hash FROM login_identities
+WHERE user_id = $1 AND provider = 'password'
+"#,
         )
         .bind(id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(unavailable)
+        .map_err(ApplicationError::from)
     }
 
     pub async fn replace_password(
@@ -275,28 +270,30 @@ WHERE user_id = $1 AND provider = 'password'",
         previous: &str,
         replacement: &str,
     ) -> Result<(), ApplicationError> {
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await?;
         let changed = sqlx::query(
-            "UPDATE login_identities SET password_hash = $1
-WHERE user_id = $2 AND provider = 'password' AND password_hash = $3",
+            r#"
+UPDATE login_identities SET password_hash = $1
+WHERE user_id = $2 AND provider = 'password' AND password_hash = $3
+"#,
         )
         .bind(replacement)
         .bind(id)
         .bind(previous)
         .execute(&mut *tx)
-        .await
-        .map_err(unavailable)?;
+        .await?;
         if changed.rows_affected() != 1 {
-            return Err(invalid("Password changed during the request. Try again."));
+            return Err(ApplicationError::invalid(
+                "Password changed during the request. Try again.",
+            ));
         }
         sqlx::query("DELETE FROM login_sessions WHERE user_id = $1 AND token_hash <> $2")
             .bind(id)
             .bind(Sha256::digest(token).as_slice())
             .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+            .await?;
         audit::owner(&mut tx, "Changed administrator password", None).await?;
-        tx.commit().await.map_err(unavailable)
+        tx.commit().await.map_err(ApplicationError::from)
     }
 
     pub async fn connect_oidc(
@@ -307,35 +304,36 @@ WHERE user_id = $2 AND provider = 'password' AND password_hash = $3",
         previous: Option<(Uuid, String)>,
         session: &[u8; 32],
     ) -> Result<(), ApplicationError> {
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await?;
         let mut keep_session = false;
         let action = if let Some((old, issuer)) = previous {
             keep_session = sqlx::query(
-                "UPDATE login_sessions SET oidc_id = NULL
-WHERE token_hash = $1 AND oidc_id = $2 AND user_id = $3",
+                r#"
+UPDATE login_sessions SET oidc_id = NULL
+WHERE token_hash = $1 AND oidc_id = $2 AND user_id = $3
+"#,
             )
             .bind(session.as_slice())
             .bind(old)
             .bind(id)
             .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?
+            .await?
             .rows_affected()
                 == 1;
             let deleted = sqlx::query("DELETE FROM login_oidc WHERE id = $1")
                 .bind(old)
                 .execute(&mut *tx)
-                .await
-                .map_err(unavailable)?;
+                .await?;
             if deleted.rows_affected() != 1 {
-                return Err(invalid("The identity provider changed. Try again."));
+                return Err(ApplicationError::invalid(
+                    "The identity provider changed. Try again.",
+                ));
             }
             sqlx::query("DELETE FROM login_identities WHERE user_id = $1 AND provider = $2")
                 .bind(id)
                 .bind(issuer)
                 .execute(&mut *tx)
-                .await
-                .map_err(unavailable)?;
+                .await?;
             "Updated OpenID Connect"
         } else {
             "Connected OpenID Connect"
@@ -355,11 +353,10 @@ WHERE token_hash = $1 AND oidc_id = $2 AND user_id = $3",
                 .bind(settings.id)
                 .bind(session.as_slice())
                 .execute(&mut *tx)
-                .await
-                .map_err(unavailable)?;
+                .await?;
         }
         audit::owner(&mut tx, action, None).await?;
-        tx.commit().await.map_err(unavailable)
+        tx.commit().await.map_err(ApplicationError::from)
     }
 
     async fn link_identity(
@@ -370,7 +367,9 @@ WHERE token_hash = $1 AND oidc_id = $2 AND user_id = $3",
         settings: Option<&OidcSettings>,
     ) -> Result<(), ApplicationError> {
         if !login.insert(tx, id).await? {
-            return Err(invalid("This sign-in identity is already in use"));
+            return Err(ApplicationError::invalid(
+                "This sign-in identity is already in use.",
+            ));
         }
         if let Some(settings) = settings {
             self.save_oidc(tx, settings).await?;
@@ -383,33 +382,30 @@ WHERE token_hash = $1 AND oidc_id = $2 AND user_id = $3",
         admin: Uuid,
         provider: &OidcSettings,
     ) -> Result<(), ApplicationError> {
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT singleton FROM instance_settings FOR UPDATE")
             .fetch_one(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+            .await?;
         if !self.preferences.borrow().password_enabled
             || !has_login(&mut tx, admin, "password").await?
         {
-            return Err(invalid(
-                "Enable an administrator password before disconnecting OpenID Connect",
+            return Err(ApplicationError::invalid(
+                "Enable an administrator password before disconnecting OpenID Connect.",
             ));
         }
         let result = sqlx::query("DELETE FROM login_oidc WHERE id = $1")
             .bind(provider.id)
             .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+            .await?;
         if result.rows_affected() > 0 {
             audit::owner(&mut tx, "Disconnected OpenID Connect", None).await?;
             sqlx::query("DELETE FROM login_identities WHERE user_id = $1 AND provider = $2")
                 .bind(admin)
                 .bind(&provider.issuer)
                 .execute(&mut *tx)
-                .await
-                .map_err(unavailable)?;
+                .await?;
         }
-        tx.commit().await.map_err(unavailable)
+        tx.commit().await.map_err(ApplicationError::from)
     }
 
     pub async fn sign_in_options(&self) -> Result<SignInOptions, ApplicationError> {
@@ -426,7 +422,7 @@ SELECT
         .bind(enabled)
         .fetch_one(&self.pool)
         .await
-        .map_err(unavailable)
+        .map_err(ApplicationError::from)
     }
 
     pub async fn password(
@@ -435,17 +431,19 @@ SELECT
     ) -> Result<Option<(Uuid, String)>, ApplicationError> {
         let enabled = self.preferences.borrow().password_enabled;
         sqlx::query_as(
-            "SELECT i.user_id, i.password_hash FROM login_identities AS i
+            r#"
+SELECT i.user_id, i.password_hash FROM login_identities AS i
 INNER JOIN app_users AS u ON i.user_id = u.id
 WHERE
     i.provider = 'password' AND i.subject = $1 AND NOT u.disabled
-    AND $2",
+    AND $2
+"#,
         )
         .bind(username)
         .bind(enabled)
         .fetch_optional(&self.pool)
         .await
-        .map_err(unavailable)
+        .map_err(ApplicationError::from)
     }
 
     pub async fn identity(
@@ -460,7 +458,7 @@ WHERE
         .bind(subject)
         .fetch_optional(&self.pool)
         .await
-        .map_err(unavailable)
+        .map_err(ApplicationError::from)
     }
 
     pub async fn create_admin(
@@ -469,17 +467,16 @@ WHERE
         login: Login<'_>,
         settings: Option<&OidcSettings>,
     ) -> Result<(), ApplicationError> {
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await?;
         complete_setup(&mut tx, true).await?;
         sqlx::query("UPDATE app_users SET name = $2 WHERE id = $1")
             .bind(ADMIN_ID)
             .bind(name)
             .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+            .await?;
         self.link_identity(&mut tx, ADMIN_ID, login, settings)
             .await?;
-        tx.commit().await.map_err(unavailable)
+        tx.commit().await.map_err(ApplicationError::from)
     }
 
     pub async fn create_user(
@@ -487,7 +484,7 @@ WHERE
         name: &str,
         login: Login<'_>,
     ) -> Result<Option<Uuid>, ApplicationError> {
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await?;
         let external = matches!(login, Login::External { .. });
         if external && !self.preferences.borrow().allow_registration {
             return Err(ApplicationError::new(
@@ -498,8 +495,7 @@ WHERE
         let id = sqlx::query_scalar("INSERT INTO app_users (name) VALUES ($1) RETURNING id")
             .bind(name)
             .fetch_one(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+            .await?;
         if !login.insert(&mut tx, id).await? {
             return Ok(None);
         }
@@ -508,7 +504,7 @@ WHERE
         } else {
             audit::owner(&mut tx, "Created account", Some(name)).await?;
         }
-        tx.commit().await.map_err(unavailable)?;
+        tx.commit().await?;
         Ok(Some(id))
     }
 
@@ -519,19 +515,20 @@ WHERE
         previous: Option<&str>,
         source: SessionSource,
     ) -> Result<Option<i64>, ApplicationError> {
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await?;
         let account = sqlx::query(
-            "UPDATE app_users SET last_sign_in_at = current_timestamp
-WHERE id = $1 AND NOT disabled",
+            r#"
+UPDATE app_users SET last_sign_in_at = current_timestamp
+WHERE id = $1 AND NOT disabled
+"#,
         )
         .bind(user)
         .execute(&mut *tx)
-        .await
-        .map_err(unavailable)?;
+        .await?;
         let denied = || {
             ApplicationError::new(
                 ApplicationErrorCode::SignInRequired,
-                "Sign-in is unavailable for this account",
+                "Sign-in is unavailable for this account.",
             )
         };
         if account.rows_affected() == 0 {
@@ -548,35 +545,39 @@ WHERE id = $1 AND NOT disabled",
         };
         if let Some(hash) = hash {
             let valid: bool = sqlx::query_scalar(
-                "SELECT EXISTS(
+                r#"
+SELECT EXISTS(
     SELECT 1 FROM login_identities
     WHERE user_id = $1 AND provider = 'password' AND password_hash = $2
-) AS valid",
+) AS valid
+"#,
             )
             .bind(user)
             .bind(hash)
             .fetch_one(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+            .await?;
             if !password_enabled || !valid {
                 return Err(denied());
             }
         }
         sqlx::query(
-            "DELETE FROM login_sessions
+            r#"
+DELETE FROM login_sessions
 WHERE
     expires_at <= current_timestamp OR token_hash = $1
-    OR last_active_at + idle_seconds * INTERVAL '1 second' <= current_timestamp",
+    OR last_active_at + idle_seconds * INTERVAL '1 second' <= current_timestamp
+"#,
         )
         .bind(previous.map(|token| Sha256::digest(token).to_vec()))
         .execute(&mut *tx)
-        .await
-        .map_err(unavailable)?;
+        .await?;
         sqlx::query(
-            "INSERT INTO login_sessions (
+            r#"
+INSERT INTO login_sessions (
     token_hash, user_id, expires_at, oidc_id, idle_seconds
 )
-VALUES ($1, $2, current_timestamp + $3::BIGINT * INTERVAL '1 second', $4, $5)",
+VALUES ($1, $2, current_timestamp + $3::BIGINT * INTERVAL '1 second', $4, $5)
+"#,
         )
         .bind(Sha256::digest(token).as_slice())
         .bind(user)
@@ -584,9 +585,8 @@ VALUES ($1, $2, current_timestamp + $3::BIGINT * INTERVAL '1 second', $4, $5)",
         .bind(oidc_id)
         .bind(idle)
         .execute(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        tx.commit().await.map_err(unavailable)?;
+        .await?;
+        tx.commit().await?;
         Ok(lifetime)
     }
 
@@ -596,7 +596,8 @@ VALUES ($1, $2, current_timestamp + $3::BIGINT * INTERVAL '1 second', $4, $5)",
         active: bool,
     ) -> Result<Option<ActiveSession>, ApplicationError> {
         sqlx::query_as(
-            "WITH valid AS (
+            r#"
+WITH valid AS (
     SELECT user_id, token_hash, issued_at, expires_at, idle_seconds
     FROM login_sessions
     WHERE
@@ -616,21 +617,21 @@ touched AS (
 )
 
 SELECT u.id, u.name, u.admin, v.issued_at, v.expires_at
-FROM valid AS v JOIN app_users AS u ON u.id = v.user_id WHERE NOT u.disabled",
+FROM valid AS v JOIN app_users AS u ON u.id = v.user_id WHERE NOT u.disabled
+"#,
         )
         .bind(Sha256::digest(token).as_slice())
         .bind(active)
         .fetch_optional(&self.pool)
         .await
-        .map_err(unavailable)
+        .map_err(ApplicationError::from)
     }
 
     pub async fn end_session(&self, token: &str) -> Result<(), ApplicationError> {
         sqlx::query("DELETE FROM login_sessions WHERE token_hash = $1")
             .bind(Sha256::digest(token).as_slice())
             .execute(&self.pool)
-            .await
-            .map_err(unavailable)?;
+            .await?;
         Ok(())
     }
 }

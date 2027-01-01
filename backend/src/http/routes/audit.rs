@@ -77,7 +77,7 @@ async fn record(
             status: status.as_u16(),
         };
         if let Err(error) = audit.application.instance.record(event).await {
-            tracing::error!(%error, "Administrative action could not be recorded");
+            tracing::error!(%error, "audit recording failed");
         }
     }
     response

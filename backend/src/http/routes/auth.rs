@@ -6,6 +6,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::Deserialize;
+use trakkin_web::{ApiQuery, JsonBody};
 
 use crate::{
     http::{
@@ -13,11 +14,11 @@ use crate::{
             clear_session, flow_cookie, flow_token, issue, oidc_response, session_response,
             session_token,
         },
-        dto::auth::{Credentials, LoginRedirect, Session},
-        error::{ApiQuery, ErrorResponse, HttpError, JsonBody},
+        dto::auth::{Credentials, SignInRedirect},
+        error::{HttpError, ProviderProblem},
         state::HttpState,
     },
-    services::auth::{AuthService, OIDC_CALLBACK, OidcOutcome, SessionSource},
+    services::auth::{AuthService, OIDC_CALLBACK, OidcOutcome, Session, SessionSource},
 };
 
 #[derive(Deserialize)]
@@ -28,15 +29,14 @@ struct Callback {
 
 pub(super) fn router() -> Router<HttpState> {
     Router::new()
-        .route("/api/v1/auth/login", post(login))
-        .route("/api/v1/auth/logout", post(logout))
+        .route("/api/v1/auth/login", post(sign_in))
+        .route("/api/v1/auth/logout", post(sign_out))
         .route("/api/v1/auth/oidc", post(start_oidc))
         .route(OIDC_CALLBACK, get(callback))
 }
 
 #[utoipa::path(
     get, path = "/api/v1/auth/session",
-    operation_id = "get_session",
     tag = "authentication",
     summary = "Check the current session",
     description = "Returns a null user when sign-in is required. With authentication disabled, \
@@ -45,7 +45,7 @@ pub(super) fn router() -> Router<HttpState> {
         (status = 200, description = "Sign-in options and current account.", body = Session)
     )
 )]
-pub(super) async fn session(
+pub(super) async fn get_session(
     State(state): State<HttpState>,
     headers: HeaderMap,
 ) -> Result<Json<Session>, HttpError> {
@@ -54,8 +54,7 @@ pub(super) async fn session(
             .application
             .auth
             .session(session_token(&headers))
-            .await?
-            .into(),
+            .await?,
     ))
 }
 
@@ -67,11 +66,11 @@ pub(super) async fn session(
     request_body = Credentials,
     responses(
         (status = 204, description = "Signed in."),
-        (status = 401, description = "Invalid credentials.", body = ErrorResponse),
-        (status = 429, description = "Too many sign-in attempts.", body = ErrorResponse)
+        (status = 401, description = "Invalid credentials.", body = ProviderProblem),
+        (status = 429, description = "Too many sign-in attempts.", body = ProviderProblem)
     )
 )]
-pub(super) async fn login(
+pub(super) async fn sign_in(
     State(state): State<HttpState>,
     headers: HeaderMap,
     JsonBody(input): JsonBody<Credentials>,
@@ -90,7 +89,7 @@ pub(super) async fn login(
         (status = 204, description = "Signed out.")
     )
 )]
-pub(super) async fn logout(
+pub(super) async fn sign_out(
     State(state): State<HttpState>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
@@ -106,7 +105,7 @@ pub(super) async fn logout(
     description = "Open the URL in the same browser. The provider redirects to the instance base URL plus \
         /api/v1/auth/oidc/callback.",
     responses(
-        (status = 200, description = "The authorization URL.", body = LoginRedirect)
+        (status = 200, description = "The authorization URL.", body = SignInRedirect)
     )
 )]
 pub(super) async fn start_oidc(State(state): State<HttpState>) -> Result<Response, HttpError> {

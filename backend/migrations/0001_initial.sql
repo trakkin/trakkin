@@ -12,7 +12,7 @@ CREATE TABLE instance_settings (
 
 INSERT INTO instance_settings (singleton) VALUES (TRUE);
 
-CREATE TABLE administration_events (
+CREATE TABLE audit_events (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT current_timestamp,
     actor TEXT NOT NULL,

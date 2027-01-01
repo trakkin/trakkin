@@ -1,40 +1,17 @@
-use serde::Serialize;
-use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{AuthStore, invalid, unavailable};
+use super::AuthStore;
 use crate::{
-    error::ApplicationError,
+    error::{ApplicationError, ApplicationErrorCode},
+    models::auth::{Account, AccountChange},
     storage::{audit, connections::clear_connection_secrets},
 };
-
-#[derive(Serialize, sqlx::FromRow, ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(
-    description = "A workspace account, its sign-in methods, and its last sign-in in Unix milliseconds."
-)]
-pub(crate) struct Account {
-    id: Uuid,
-    name: String,
-    admin: bool,
-    disabled: bool,
-    password: bool,
-    oidc: bool,
-    active_sessions: i64,
-    last_sign_in_at: Option<i64>,
-}
-
-pub(crate) enum AccountChange {
-    ResetPassword(String),
-    Disable(bool),
-    RevokeSessions,
-    Delete,
-}
 
 impl AuthStore {
     pub(crate) async fn accounts(&self) -> Result<Vec<Account>, ApplicationError> {
         sqlx::query_as(
-            "SELECT
+            r#"
+SELECT
     u.id,
     u.name,
     u.admin,
@@ -58,13 +35,14 @@ impl AuthStore {
                 > CURRENT_TIMESTAMP
             )
     ) AS active_sessions,
-    (EXTRACT(EPOCH FROM u.last_sign_in_at) * 1000)::BIGINT AS last_sign_in_at
+    u.last_sign_in_at
 FROM app_users AS u
-ORDER BY u.admin DESC, LOWER(u.name), u.id",
+ORDER BY u.admin DESC, LOWER(u.name), u.id
+"#,
         )
         .fetch_all(&self.pool)
         .await
-        .map_err(unavailable)
+        .map_err(ApplicationError::from)
     }
 
     pub(crate) async fn change_account(
@@ -72,28 +50,40 @@ ORDER BY u.admin DESC, LOWER(u.name), u.id",
         id: Uuid,
         change: AccountChange,
     ) -> Result<Vec<Uuid>, ApplicationError> {
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
-        let name: String =
-            sqlx::query_scalar("SELECT name FROM app_users WHERE id = $1 AND NOT admin FOR UPDATE")
+        let mut tx = self.pool.begin().await?;
+        let (name, admin): (String, bool) =
+            sqlx::query_as("SELECT name, admin FROM app_users WHERE id = $1 FOR UPDATE")
                 .bind(id)
                 .fetch_optional(&mut *tx)
-                .await
-                .map_err(unavailable)?
-                .ok_or_else(|| invalid("Choose an existing non-administrator account"))?;
+                .await?
+                .ok_or_else(|| {
+                    ApplicationError::new(
+                        ApplicationErrorCode::UserNotFound,
+                        "This user no longer exists.",
+                    )
+                })?;
+        if admin {
+            return Err(ApplicationError::invalid(
+                "Choose a non-administrator account.",
+            ));
+        }
         let mut connections = Vec::new();
         let action = match change {
             AccountChange::ResetPassword(hash) => {
                 let result = sqlx::query(
-                    "UPDATE login_identities SET password_hash = $2
-WHERE user_id = $1 AND provider = 'password'",
+                    r#"
+UPDATE login_identities SET password_hash = $2
+WHERE user_id = $1 AND provider = 'password'
+"#,
                 )
                 .bind(id)
                 .bind(hash)
                 .execute(&mut *tx)
-                .await
-                .map_err(unavailable)?;
+                .await?;
                 if result.rows_affected() == 0 {
-                    return Err(invalid("This account has no local password"));
+                    return Err(ApplicationError::invalid(
+                        "This account has no local password.",
+                    ));
                 }
                 "Reset password"
             }
@@ -102,8 +92,7 @@ WHERE user_id = $1 AND provider = 'password'",
                     .bind(id)
                     .bind(disabled)
                     .execute(&mut *tx)
-                    .await
-                    .map_err(unavailable)?;
+                    .await?;
                 if disabled {
                     "Disabled account"
                 } else {
@@ -117,26 +106,23 @@ WHERE user_id = $1 AND provider = 'password'",
                 )
                 .bind(id)
                 .fetch_all(&mut *tx)
-                .await
-                .map_err(unavailable)?;
+                .await?;
                 for connection in &connections {
                     clear_connection_secrets(&mut tx, *connection).await?;
                 }
                 sqlx::query("DELETE FROM app_users WHERE id = $1")
                     .bind(id)
                     .execute(&mut *tx)
-                    .await
-                    .map_err(unavailable)?;
+                    .await?;
                 "Deleted account"
             }
         };
         sqlx::query("DELETE FROM login_sessions WHERE user_id = $1")
             .bind(id)
             .execute(&mut *tx)
-            .await
-            .map_err(unavailable)?;
+            .await?;
         audit::owner(&mut tx, action, Some(&name)).await?;
-        tx.commit().await.map_err(unavailable)?;
+        tx.commit().await?;
         Ok(connections)
     }
 }

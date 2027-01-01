@@ -5,12 +5,13 @@ use axum::{
     response::Response,
     routing::post,
 };
+use trakkin_web::JsonBody;
 
 use crate::{
     http::{
         auth::{issue, oidc_response, origin, session_response},
-        dto::auth::{LoginRedirect, SetupCode, SetupOidc, SetupPassword},
-        error::{ErrorResponse, HttpError, JsonBody},
+        dto::auth::{SetupOidcRequest, SetupPasswordRequest, SignInRedirect, VerifySetupRequest},
+        error::{HttpError, ProviderProblem},
         state::HttpState,
     },
     services::auth::SessionSource,
@@ -32,15 +33,15 @@ pub(super) fn router() -> Router<HttpState> {
     tag = "authentication",
     summary = "Check the setup code",
     description = "Validates access to the server console without creating an account.",
-    request_body = SetupCode,
+    request_body = VerifySetupRequest,
     responses(
         (status = 204, description = "Ready for setup."),
-        (status = 403, description = "Invalid code or setup already completed.", body = ErrorResponse)
+        (status = 403, description = "Invalid code or setup already completed.", body = ProviderProblem)
     )
 )]
 pub(super) async fn verify_setup(
     State(state): State<HttpState>,
-    JsonBody(input): JsonBody<SetupCode>,
+    JsonBody(input): JsonBody<VerifySetupRequest>,
 ) -> Result<StatusCode, HttpError> {
     state.application.auth.verify_setup(&input.code).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -51,16 +52,16 @@ pub(super) async fn verify_setup(
     tag = "authentication",
     summary = "Create the first administrator",
     description = "Sets the administrator's username and password and signs them in.",
-    request_body = SetupPassword,
+    request_body = SetupPasswordRequest,
     responses(
         (status = 204, description = "Administrator created and signed in."),
-        (status = 400, description = "Invalid credentials or setup already completed.", body = ErrorResponse)
+        (status = 400, description = "Invalid credentials or setup already completed.", body = ProviderProblem)
     )
 )]
 pub(super) async fn setup_password(
     State(state): State<HttpState>,
     headers: HeaderMap,
-    JsonBody(input): JsonBody<SetupPassword>,
+    JsonBody(input): JsonBody<SetupPasswordRequest>,
 ) -> Result<Response, HttpError> {
     let auth = &state.application.auth;
     let id = auth
@@ -80,19 +81,19 @@ pub(super) async fn setup_password(
     tag = "authentication",
     summary = "Set up an administrator with OpenID Connect",
     description = "Only a successful provider callback creates the first account and activates the provider.",
-    request_body = SetupOidc,
+    request_body = SetupOidcRequest,
     responses(
-        (status = 200, description = "Open the authorization URL in the same browser.", body = LoginRedirect)
+        (status = 200, description = "Open the authorization URL in the same browser.", body = SignInRedirect)
     )
 )]
 pub(super) async fn setup_oidc(
     State(state): State<HttpState>,
     headers: HeaderMap,
-    JsonBody(input): JsonBody<SetupOidc>,
+    JsonBody(input): JsonBody<SetupOidcRequest>,
 ) -> Result<Response, HttpError> {
     let auth = &state.application.auth;
     let authorization = auth
-        .setup_oidc(&input.code, origin(&headers), input.client.map(Into::into))
+        .setup_oidc(&input.code, origin(&headers), input.client)
         .await?;
     Ok(oidc_response(auth, authorization))
 }
@@ -103,15 +104,15 @@ pub(super) async fn setup_oidc(
     summary = "Finish setup without sign-in",
     description = "Only for trusted networks. Everyone who can reach this instance gains administrator \
         access to the shared workspace. Requires a valid setup code.",
-    request_body = SetupCode,
+    request_body = VerifySetupRequest,
     responses(
         (status = 204, description = "Authentication disabled."),
-        (status = 403, description = "Invalid setup code or sign-in required by the server.", body = ErrorResponse)
+        (status = 403, description = "Invalid setup code or sign-in required by the server.", body = ProviderProblem)
     )
 )]
 pub(super) async fn setup_without_authentication(
     State(state): State<HttpState>,
-    JsonBody(input): JsonBody<SetupCode>,
+    JsonBody(input): JsonBody<VerifySetupRequest>,
 ) -> Result<StatusCode, HttpError> {
     state.application.auth.setup_shared(&input.code).await?;
     Ok(StatusCode::NO_CONTENT)

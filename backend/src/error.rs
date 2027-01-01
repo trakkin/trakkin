@@ -101,7 +101,7 @@ impl ApplicationErrorCode {
             Self::SignInRequired => "sign_in_required",
             Self::AccessDenied => "access_denied",
             Self::InvalidOrigin => "invalid_origin",
-            Self::SignInRateLimited => "login_rate_limited",
+            Self::SignInRateLimited => "sign_in_rate_limited",
             Self::InvalidRequest => "invalid_request",
             Self::InvalidField => "invalid_field",
             Self::ConnectionBusy => "connection_busy",
@@ -219,7 +219,12 @@ impl From<getrandom::Error> for ApplicationError {
 impl From<sqlx::Error> for ApplicationError {
     #[track_caller]
     fn from(error: sqlx::Error) -> Self {
-        tracing::error!(%error, location = %Location::caller(), "database operation failed");
+        // PostgreSQL diagnostics can include values from a rejected account or credential row.
+        if let Some(database) = error.as_database_error() {
+            tracing::error!(sqlstate = ?database.code(), location = %Location::caller(), "database operation failed");
+        } else {
+            tracing::error!(%error, location = %Location::caller(), "database operation failed");
+        }
         Self::internal("Trakkin couldn't read or save its data. Try again.")
     }
 }

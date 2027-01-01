@@ -265,9 +265,11 @@ async fn administrators_manage_users_and_policies_and_the_audit_keeps_no_secrets
     assert_eq!(status_code(login("second password")).await, 401);
 
     let search = |query: String| json_response(admin(client.get(format!("{audit}?{query}"))));
-    let events = json_response(admin(client.get(&audit))).await;
+    let page = json_response(admin(client.get(&audit))).await;
+    let events = &page["events"];
     let recent = search("limit=2".into()).await;
-    assert_eq!(recent, json!([events[0], events[1]]));
+    assert_eq!(recent["events"], json!([events[0], events[1]]));
+    assert_eq!(recent["nextCursor"], events[1]["id"]);
     for (field, value) in [
         ("action", "Deleted account"),
         ("target", "Alice"),
@@ -279,17 +281,18 @@ async fn administrators_manage_users_and_policies_and_the_audit_keeps_no_secrets
     assert_eq!(events[0]["status"], 204);
     let request = events[0]["requestId"].as_str().unwrap();
     let related = search(format!("search={request}")).await;
-    assert_eq!(related, json!([events[0]]));
+    assert_eq!(related["events"], json!([events[0]]));
     let changes = "resource=Configuration&search=SESSION_LIFETIME&failed=false";
     let changes = search(changes.into()).await;
-    assert_eq!(changes[0]["previousValue"], "24h");
-    assert_eq!(changes[0]["newValue"], "2h");
+    assert_eq!(changes["events"][0]["previousValue"], "24h");
+    assert_eq!(changes["events"][0]["newValue"], "2h");
     let failures = search("resource=Users&failed=true".into()).await;
-    assert_eq!(failures[0]["status"], 400);
-    let earlier = search(format!("before={}", events[0]["id"])).await;
-    assert_eq!(earlier[0], events[1]);
+    assert_eq!(failures["events"][0]["status"], 400);
+    let earlier = search(format!("cursor={}", recent["nextCursor"])).await;
+    assert_eq!(earlier["events"][0], events[2]);
     assert!(!events.to_string().contains("second password"));
     assert!(!events.to_string().contains(&member));
+    assert_eq!(status_code(admin(client.delete(&user))).await, 404);
     stop(child).await;
 }
 
@@ -422,7 +425,10 @@ async fn a_new_administrator_password_needs_the_current_one_and_ends_other_sessi
     };
     assert_eq!(status_code(events(&other)).await, 401);
     let records = json_response(events(session)).await;
-    assert_eq!(records[0]["action"], "Changed administrator password");
+    assert_eq!(
+        records["events"][0]["action"],
+        "Changed administrator password"
+    );
     assert!(!records.to_string().contains("replacement passphrase"));
     stop(child).await;
 
