@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -79,6 +79,7 @@ jobs:
 
   docker:
     name: Docker build
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -94,3 +95,15 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  release:
+    if: github.event_name == 'push' && github.ref_protected
+    needs: [core, browser]
+    permissions:
+      contents: write
+      pull-requests: read
+      actions: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yaml

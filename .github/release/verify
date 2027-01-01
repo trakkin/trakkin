@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ -z "$RELEASE_DIR" ]]
+grep -Fxq "version = \"$VERSION\"" backend/Cargo.toml
+for file in frontend/package.json docs/package.json; do
+    jq -e --arg version "$VERSION" '.version == $version' "$file" > /dev/null
+done

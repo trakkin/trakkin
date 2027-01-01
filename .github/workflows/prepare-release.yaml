@@ -1,0 +1,22 @@
+name: Prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version (patch, minor, major or an exact version such as 0.2.0-rc.1)
+        type: string
+        required: true
+        default: minor
+
+permissions:
+  contents: read
+  pull-requests: read
+  id-token: write
+
+jobs:
+  prepare:
+    uses: trakkin/.github/.github/workflows/prepare-release.yaml@main
+    with:
+      version: ${{ inputs.version }}
+      tools: core:rust

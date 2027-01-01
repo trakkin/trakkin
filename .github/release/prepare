@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+sed -i -E "s/^version = \"[^\"]+\"/version = \"$VERSION\"/" backend/Cargo.toml
+sed -i -E "s/^(  \"version\": )\"[^\"]+\"/\\1\"$VERSION\"/" frontend/package.json docs/package.json
+cargo metadata --format-version 1 --manifest-path backend/Cargo.toml --filter-platform x86_64-unknown-linux-gnu > /dev/null
+git add backend/Cargo.toml backend/Cargo.lock frontend/package.json docs/package.json
