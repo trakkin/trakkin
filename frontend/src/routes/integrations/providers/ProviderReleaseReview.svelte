@@ -1,4 +1,5 @@
 <script lang="ts">
+import CodeXml from "@lucide/svelte/icons/code-xml";
 import ExternalLink from "@lucide/svelte/icons/external-link";
 import Plug from "@lucide/svelte/icons/plug";
 import ShieldAlert from "@lucide/svelte/icons/shield-alert";
@@ -198,13 +199,13 @@ const incompatibility = $derived(
     {/if}
   </Panel>
 
-  <Panel class="p-3">
-    <Disclosure label="Technical details">
-      <div class="mt-3 border-t border-border-subtle pt-3">
-        <MetadataGrid items={details} />
-      </div>
-    </Disclosure>
-  </Panel>
+  <Disclosure
+    icon={CodeXml}
+    label="Technical details"
+    class="space-y-3 border-t border-border-subtle pt-4"
+  >
+    <MetadataGrid items={details} />
+  </Disclosure>
 
   {#if links.length}
     <div class="flex min-w-0 flex-wrap gap-x-4 gap-y-2 pt-1 text-label">

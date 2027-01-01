@@ -21,17 +21,14 @@ const images = $derived(artworkImages(event.artwork, "portrait"));
 </script>
 
 <li
-  class="group/event grid grid-cols-[2rem_1.25rem_minmax(0,1fr)] items-center gap-1.5 sm:grid-cols-[4.5rem_1.5rem_minmax(0,1fr)] sm:gap-2.5"
+  class="group/event grid grid-cols-[3rem_1.25rem_minmax(0,1fr)] items-center gap-1.5 sm:grid-cols-[4.5rem_1.5rem_minmax(0,1fr)] sm:gap-2.5"
 >
   <time
-    class="text-right text-meta text-text-muted tabular-nums"
+    class="text-right text-meta whitespace-nowrap text-text-muted tabular-nums"
     datetime={date.toISOString()}
     title={formatTimestamp(event.occurredAt)}
   >
-    <span class="hidden sm:inline">{date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</span>
-    <span class="sm:hidden">
-      {date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
-    </span>
+    {date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
   </time>
   <span
     aria-hidden="true"

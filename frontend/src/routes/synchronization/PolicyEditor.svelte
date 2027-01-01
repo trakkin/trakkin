@@ -352,7 +352,7 @@ async function save() {
                     {warning.fields.join(", ")}
                   </p>
                   {#each warning.descriptions as description}
-                    <p>{warning.name} {description}</p>
+                    <p>{warning.name}. {description}</p>
                   {/each}
                 </li>
               {/each}
