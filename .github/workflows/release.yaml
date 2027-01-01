@@ -103,7 +103,7 @@ jobs:
           path: digests
           merge-multiple: true
       - id: release
-        uses: trakkin/.github/release@ba2b5bd19a5b1226044da50f8f0f44d5bd6c88e4
+        uses: trakkin/.github/release@4eea638a38f9afc41d3fd957a28a70e5378d0f1b
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
       - name: Assemble the tested images
