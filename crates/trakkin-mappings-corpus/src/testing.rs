@@ -58,14 +58,27 @@ impl Repository {
     }
 
     pub fn commit(&self) -> Commit {
+        self.commit_with_env(&[])
+    }
+
+    pub fn commit_at(&self, date: &str) -> Commit {
+        self.commit_with_env(&[("GIT_AUTHOR_DATE", date), ("GIT_COMMITTER_DATE", date)])
+    }
+
+    fn commit_with_env(&self, env: &[(&str, &str)]) -> Commit {
         self.run(&["add", "--all"]);
-        self.run(&["commit", "-m", "fixture"]);
+        git_with_env(self.root(), &["commit", "-m", "fixture"], env);
         self.run(&["rev-parse", "HEAD"]).trim().parse().unwrap()
     }
 }
 
 pub fn git(path: &Path, args: &[&str]) -> String {
+    git_with_env(path, args, &[])
+}
+
+fn git_with_env(path: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
     let out = Command::new("git")
+        .envs(env.iter().copied())
         .current_dir(path)
         .args([
             "-c",
