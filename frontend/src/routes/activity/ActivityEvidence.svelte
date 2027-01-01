@@ -8,7 +8,8 @@ import { countLabel, formatTimestamp, sentenceLabel } from "@trakkin/svelte/form
 import type { Activity, ActivityEvidence } from "#/lib/api/generated/client.ts";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
-import { changeLabels, findingLabels, writeChanges } from "#/lib/presentation/synchronization.ts";
+import { findingInfo } from "#/lib/presentation/findings.ts";
+import { changeLabels, writeChanges } from "#/lib/presentation/synchronization.ts";
 
 type Props = { event: Activity; evidence: ActivityEvidence };
 
@@ -101,7 +102,7 @@ const changes = $derived.by(() => {
       <ul class="list-disc space-y-1 pl-4 text-label text-text-secondary">
         {#each evidence.data.findings as finding (`${finding.kind}:${finding.libraryId ?? ""}`)}
           <li>
-            {findingLabels[finding.kind]}
+            {findingInfo[finding.kind].label}
             <span class="text-text-muted">&middot; {finding.count.toLocaleString()}</span>
           </li>
         {/each}

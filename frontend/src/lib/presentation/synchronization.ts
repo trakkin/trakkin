@@ -2,7 +2,6 @@ import { countLabel, formatTimestamp, sentenceLabel } from "@trakkin/svelte/form
 import type {
   Coordinate,
   Field,
-  FindingKind,
   ItemValue,
   ObservedField,
   ProgressCounter,
@@ -56,24 +55,6 @@ export const lockOptions: { value: Protection; label: string }[] = [
   { value: "permanent", label: "Lock permanently" },
   { value: "none", label: "Don't lock" },
 ];
-
-export const findingLabels: Record<FindingKind, string> = {
-  no_destination_match: "No destination match",
-  progress_gap: "Progress gaps",
-  conflict: "Conflicting observations",
-  precedence_fallback: "Used source order instead of timestamps",
-  unsupported_direction: "Unsupported direction",
-  safeguard: "Blocked by safeguards",
-  entry_creation_disabled: "Not in the destination library",
-  unsupported_field: "Unsupported changes",
-  destination_unavailable: "Destination unavailable",
-  lookup_failed: "Destination lookup failed",
-  mapping_diagnostic: "Mapping issues",
-  identifier_conflict: "Conflicting identifiers",
-  history_unsupported: "History not supported",
-  locked: "Locked fields",
-  planning_failed: "Planning failed",
-};
 
 export const isSimpleReference = (value: string) => /^[a-z\d][a-z\d._-]*:\/\/[\w./~%+-]+$/i.test(value);
 

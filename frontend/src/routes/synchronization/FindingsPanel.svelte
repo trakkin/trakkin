@@ -11,7 +11,7 @@ import { listFindings, type Finding, type Policy } from "#/lib/api/generated/cli
 import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { libraryName } from "#/lib/presentation/connections.ts";
-import { findingLabels } from "#/lib/presentation/synchronization.ts";
+import { findingInfo } from "#/lib/presentation/findings.ts";
 import { PagedResults } from "#/lib/state/paged-results.svelte.ts";
 import FindingGroupDetails from "#/routes/synchronization/FindingGroupDetails.svelte";
 
@@ -27,32 +27,15 @@ type Props = {
 let { runId, revision = 0, directory, policies, onopen, onedit }: Props = $props();
 
 const categories = [
-  { label: "Needs attention", icon: CircleAlert, tone: "text-warning" },
-  { label: "Skipped", icon: SkipForward, tone: "text-text-secondary" },
-  { label: "For information", icon: Info, tone: "text-text-secondary" },
+  { id: "attention", label: "Needs attention", icon: CircleAlert, tone: "text-warning" },
+  { id: "skipped", label: "Skipped", icon: SkipForward, tone: "text-text-secondary" },
+  { id: "information", label: "For information", icon: Info, tone: "text-text-secondary" },
 ] as const;
-
-const category: Record<Finding["kind"], (typeof categories)[number]["label"]> = {
-  no_destination_match: "Needs attention",
-  conflict: "Needs attention",
-  destination_unavailable: "Needs attention",
-  lookup_failed: "Needs attention",
-  mapping_diagnostic: "Needs attention",
-  identifier_conflict: "Needs attention",
-  planning_failed: "Needs attention",
-  unsupported_direction: "Skipped",
-  safeguard: "Skipped",
-  entry_creation_disabled: "Skipped",
-  unsupported_field: "Skipped",
-  history_unsupported: "Skipped",
-  locked: "For information",
-  progress_gap: "For information",
-  precedence_fallback: "For information",
-};
 
 const id = $props.id();
 const results = new PagedResults<Finding, string>("Couldn't load findings.");
 let open = $state<string>();
+const byCategory = $derived(Object.groupBy(results.items, (item) => findingInfo[item.kind].category));
 
 $effect(() => {
   void revision;
@@ -72,9 +55,9 @@ $effect(() => {
   class="min-w-0 space-y-5"
 >
   {#if results.items.length}
-    {#each categories as group (group.label)}
-      {const items = $derived(results.items.filter((item) => category[item.kind] === group.label))}
-      {#if items.length}
+    {#each categories as group (group.id)}
+      {const items = $derived(byCategory[group.id])}
+      {#if items?.length}
         <div class="space-y-2">
           <h3 class="flex items-center gap-2 text-label font-semibold">
             <group.icon
@@ -102,7 +85,9 @@ $effect(() => {
                       class="interactive-row flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-control px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent sm:gap-3"
                     >
                       <span class="min-w-0">
-                        <span class="block wrap-anywhere text-label font-semibold">{findingLabels[finding.kind]}</span>
+                        <span class="block wrap-anywhere text-label font-semibold">
+                          {findingInfo[finding.kind].label}
+                        </span>
                         {#if finding.libraryId || !runId}
                           <span class="mt-0.5 block wrap-anywhere text-meta text-text-muted">
                             {joined(
