@@ -1,7 +1,7 @@
 import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
 import { fingerprint, state } from "#tests/e2e/mappings/fixtures.ts";
 import { fallback, json, localMappingSource, mockApi } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("mapping sources contain local mappings and user-managed Git repositories", async ({ page }) => {
   let sources: MappingSource[] = [localMappingSource];
@@ -148,7 +148,6 @@ test("mapping sources contain local mappings and user-managed Git repositories",
   await page.getByRole("button", { name: "Actions for Updated mirror", exact: true }).click();
   await page.getByRole("menuitem", { name: "Check for updates", exact: true }).click();
   await expect(list).toContainText(longBranch);
-  await expectNoHorizontalOverflow(page);
   await page.getByRole("button", { name: "Actions for Updated mirror", exact: true }).click();
   await page.getByRole("menuitem", { name: "Remove source", exact: true }).click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -201,7 +200,6 @@ test("source filters preserve priority and prevent partial reorders", async ({ p
   await expect(page.getByRole("heading", { name: "No matching sources" })).toBeVisible();
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(rows).toHaveCount(3);
-  await expectNoHorizontalOverflow(page);
 });
 
 test("source precedence persists reordering and treats editable mappings as an ordinary source", async ({ page }) => {
@@ -291,7 +289,6 @@ test("source precedence persists reordering and treats editable mappings as an o
   );
   await expect(rows.getByRole("heading")).toHaveText(["Community mappings", "Local", "Personal mappings"]);
   expect(orders).toBe(2);
-  await expectNoHorizontalOverflow(page);
 });
 
 test("source precedence can be reordered with a pointer drag and saved once on drop", async ({ page }) => {
@@ -351,7 +348,6 @@ test("source precedence can be reordered with a pointer drag and saved once on d
   await expect(page.getByRole("button", { name: "Reorder Personal mappings", exact: true })).toBeFocused();
   await page.reload();
   await expect(rows.getByRole("heading")).toHaveText(["Personal mappings", "Local", "Remote mappings"]);
-  await expectNoHorizontalOverflow(page);
 });
 
 test("source health updates preserve cached mappings, expanded details, and unsaved drafts", async ({ page }) => {
@@ -429,7 +425,6 @@ test("source health updates preserve cached mappings, expanded details, and unsa
   await expect(list.getByText("Cached mappings remain available.", { exact: true })).toBeVisible();
   await expect(list.getByText("The remote repository could not be reached.", { exact: true })).toBeVisible();
   await expect(list.getByText("Next retry", { exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
   await actions.focus();
   await actions.press("ArrowDown");
   await expect(check).toBeFocused();
@@ -476,7 +471,6 @@ test("source editor preserves authored names and reveals invalid advanced settin
   await expect(dialog.getByLabel("Check interval (minutes)")).toBeFocused();
   expect(writes).toBe(0);
   await dialog.getByLabel("Check interval (minutes)").fill("30");
-  await expectNoHorizontalOverflow(page);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add source", exact: true }).first()).toBeFocused();

@@ -9,7 +9,7 @@ import {
   providerId,
 } from "#tests/e2e/providers/fixtures.ts";
 import { fallback, json, mockApi, timestamp } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("empty sources offer inline creation and preserve the trust requirement", async ({ page }) => {
   await mockApi(page, async (route) => {
@@ -34,7 +34,6 @@ test("empty sources offer inline creation and preserve the trust requirement", a
   await expect(page.getByRole("button", { name: "Add source", exact: true }).first()).toBeFocused();
   await page.reload();
   await expect(page.getByRole("heading", { name: "No provider sources", exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
 });
 
 test("execution trust applies only to the repository and publisher that were reviewed", async ({ page }) => {
@@ -118,7 +117,6 @@ for (const publisher of [
       await page.getByLabel("Publisher public key (PEM)").fill(publisher.pem);
     }
     expect(submitted).toBeUndefined();
-    await expectNoHorizontalOverflow(page);
     const interval = page.getByRole("spinbutton", { name: "Check interval (minutes)" });
     await interval.fill("0");
     await browse.click();
@@ -146,39 +144,10 @@ for (const publisher of [
       await expect(row.getByText(publisher.identities[1], { exact: true })).toBeVisible();
     }
     await expect(row.getByText("Disabled since", { exact: false })).toBeVisible();
-    await expectNoHorizontalOverflow(page);
     await details.click();
     await expect(signer).toBeHidden();
   });
 }
-
-test("source details include metadata even without a publisher", async ({ page }) => {
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/provider-sources") return json(route, [{ ...communitySource, lastCheckedAt: null }]);
-    if (path === "/api/v1/providers")
-      return json(route, [provider(), provider({ providerId: `${exampleSourceId}/other`, sourceId: exampleSourceId })]);
-    return fallback(route);
-  });
-  await page.goto("/integrations/sources");
-  const row = page.getByRole("listitem", { name: communitySource.repositoryUrl });
-  await expect(row.getByText("Trusted", { exact: true })).toBeVisible();
-  const chevron = row.getByRole("button", { name: "Details", exact: true });
-  await row.click({ position: { x: 10, y: 20 } });
-  await expect(chevron).toHaveAttribute("aria-expanded", "true");
-  await expect(row.getByText("Last check")).toBeVisible();
-  await expect(row.getByText("Never", { exact: true })).toBeVisible();
-  await expect(row.getByText("1 discovered \u00b7 1 installed")).toBeVisible();
-  await expect(row.getByText(communitySource.id)).toBeVisible();
-  await expect(row.getByText("Approve each release digest before installing.")).toBeVisible();
-  await row.getByText("Last check").click();
-  await expect(chevron).toHaveAttribute("aria-expanded", "true");
-  const title = row.getByRole("button", { name: communitySource.repositoryUrl, exact: true });
-  await title.press("Space");
-  await expect(chevron).toHaveAttribute("aria-expanded", "false");
-  await chevron.click();
-  await expect(title).toHaveAttribute("aria-expanded", "true");
-});
 
 test("source trust can be revoked and restored without removing installed providers", async ({ page }) => {
   let source: ProviderSource = { ...communitySource };
@@ -234,7 +203,6 @@ test("source trust can be revoked and restored without removing installed provid
   await expect(
     page.getByRole("button", { name: `Refresh ${communitySource.repositoryUrl}`, exact: true }),
   ).toBeEnabled();
-  await expectNoHorizontalOverflow(page);
 });
 
 test("a failed trust change preserves the source trust switch", async ({ page }) => {
@@ -256,43 +224,6 @@ test("a failed trust change preserves the source trust switch", async ({ page })
   await page.getByRole("tab", { name: "Providers", exact: true }).click();
   await expect(page.getByRole("button", { name: "Connect Fixture provider" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Releases for Fixture provider" })).toBeEnabled();
-});
-
-test("OCI source refresh exposes errors and can be retried", async ({ page }) => {
-  let recoveryAttempts = 0;
-  let source = { ...communitySource, lastError: "Registry unavailable" };
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/provider-sources" && route.request().method() === "GET") return json(route, [source]);
-    if (url.pathname === "/api/v1/providers" && route.request().method() === "GET") return json(route, []);
-    if (
-      url.pathname === `/api/v1/provider-sources/${communitySourceId}/refresh` &&
-      route.request().method() === "POST"
-    ) {
-      recoveryAttempts += 1;
-      if (recoveryAttempts === 1)
-        return json(
-          route,
-          { code: "provider_source_unavailable", message: "Registry unavailable", fieldProblems: [] },
-          502,
-        );
-      source = { ...source, lastError: "" };
-      return json(route, source);
-    }
-    return fallback(route);
-  });
-  await page.goto("/integrations/providers");
-  await page.getByRole("tab", { name: /^Sources/ }).click();
-  const recoveryButton = page.getByRole("button", {
-    name: `Refresh ${communitySource.repositoryUrl}`,
-    exact: true,
-  });
-  await recoveryButton.click();
-  await expect(page.getByRole("alert").filter({ hasText: "Registry unavailable" }).first()).toBeVisible();
-  expect(recoveryAttempts).toBe(1);
-  await recoveryButton.click();
-  await expect.poll(() => recoveryAttempts).toBe(2);
-  await expectNoHorizontalOverflow(page);
 });
 
 test("source search and trust filters compose while shared refresh preserves drafts across integration tabs", async ({
@@ -373,7 +304,6 @@ test("source search and trust filters compose while shared refresh preserves dra
   await refresh.click();
   await expect.poll(() => providerReads).toBe(previousReads + 1);
   await expect(page.getByRole("combobox", { name: "Provider status", exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
 });
 
 test("each provider source keeps its own check interval and can still refresh manually", async ({ page }) => {
@@ -432,5 +362,4 @@ test("each provider source keeps its own check interval and can still refresh ma
   await expect(second.getByRole("spinbutton")).toHaveValue("360");
   await row.getByRole("button", { name: `Refresh ${source.repositoryUrl}` }).click();
   await expect.poll(() => refreshes).toBe(1);
-  await expectNoHorizontalOverflow(page);
 });

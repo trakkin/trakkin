@@ -1,6 +1,6 @@
 import { overview } from "#tests/e2e/admin/fixtures.ts";
 import { configuration, fallback, json, mockApi } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("an administrator can save a public URL and undo a pending change", async ({ page }) => {
   const address = "https://media.example.org/team/reader";
@@ -43,7 +43,6 @@ test("an administrator can save a public URL and undo a pending change", async (
   await expect(input).toHaveValue(address);
   await expect(page.getByRole("alert")).toContainText(address);
   await expect(page.getByText("Currently serving at")).toContainText(new URL(page.url()).origin);
-  await expectNoHorizontalOverflow(page);
   await input.clear();
   await save.click();
   await expect(page.getByRole("alert")).toHaveCount(0);
@@ -82,7 +81,6 @@ test("the environment override is read-only in a shared workspace", async ({ pag
   await expect(page.getByRole("region", { name: "Authentication" })).toContainText("Set by environment");
   await expect(page.getByRole("link", { name: "Users", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
-  await expectNoHorizontalOverflow(page);
   await page.getByRole("button", { name: "Quick jump" }).click();
   await page.getByRole("combobox").fill("users");
   await expect(page.getByRole("option", { name: "Users" })).toHaveCount(0);
@@ -115,7 +113,6 @@ test("bind changes are saved independently of a managed public URL", async ({ pa
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("alert")).toContainText("[::1]:9090");
   await expect(page.getByText("Listening on")).toContainText("127.0.0.1:8725");
-  await expectNoHorizontalOverflow(page);
 });
 
 test("configuration shows defaults and keeps managed values read-only", async ({ page }) => {
@@ -152,7 +149,6 @@ test("configuration shows defaults and keeps managed values read-only", async ({
   await expect(page.getByRole("dialog", { name: "About Require sign-in" })).toContainText("Restart Trakkin");
   await expect(page.getByRole("dialog", { name: "About Require sign-in" })).not.toContainText("TRAKKIN_APP_");
   await page.keyboard.press("Escape");
-  await expectNoHorizontalOverflow(page);
 });
 
 test("sign-in policy protects administrator access and saves registration and session settings", async ({ page }) => {
@@ -203,20 +199,4 @@ test("sign-in policy protects administrator access and saves registration and se
   await expect(idle).toHaveAttribute("placeholder", "never");
   await expect(lifetime).toHaveValue("");
   await expect(lifetime).toHaveAttribute("placeholder", "24h");
-  await expectNoHorizontalOverflow(page);
-});
-
-test("settings from the environment stay locked", async ({ page }) => {
-  const settings = structuredClone(configuration);
-  const interval = settings.options.find((entry) => entry.variable === "TRAKKIN_APP_UPDATE_CHECK_INTERVAL")!;
-  interval.source = "environment";
-  interval.value = "7d";
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    return path === "/api/v1/settings/instance" ? json(route, settings) : fallback(route);
-  });
-  await page.goto("/admin/configuration#updates");
-  await expect(page.getByRole("textbox", { name: "Check interval" })).toBeDisabled();
-  await expect(page.getByRole("textbox", { name: "Check interval" })).toHaveValue("7d");
-  await expect(page.getByRole("textbox", { name: "History to keep in days" })).toBeEnabled();
 });

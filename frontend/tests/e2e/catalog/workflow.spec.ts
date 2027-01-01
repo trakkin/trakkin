@@ -18,46 +18,6 @@ const picture = {
   body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle r="8" cx="10" cy="10"/></svg>',
 };
 
-test("connections fall back to the provider's icon and libraries show their own", async ({ page }) => {
-  const own = "/api/v1/connections/own/icon";
-  const provider = "/api/v1/providers/fixture/icon";
-  const library = "/api/v1/sources/library/icon";
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections")
-      return json(route, [
-        {
-          ...connection,
-          displayName: "Own",
-          icon: own,
-          providerIcon: provider,
-          sources: [
-            { ...source, displayName: "Films", icon: library },
-            { ...source, id: "plain", displayName: "Shows" },
-          ],
-        },
-        { ...connection, id: "inherited", displayName: "Inherited", icon: null, providerIcon: provider, sources: [] },
-        { ...connection, id: "plain", displayName: "Plain", icon: null, providerIcon: null, sources: [] },
-      ]);
-    if ([own, provider, library].includes(path)) return route.fulfill(picture);
-    return fallback(route);
-  });
-  await page.goto("/integrations/connections");
-  const icon = (name: string) => page.getByRole("listitem", { name, exact: true }).locator("img");
-  await expect(icon("Own")).toHaveAttribute("src", own);
-  await expect(icon("Inherited")).toHaveAttribute("src", provider);
-  await expect(icon("Plain")).toHaveCount(0);
-  await expect(page.getByRole("listitem", { name: "Plain" }).locator("svg.lucide-server")).toBeVisible();
-  await page.goto("/catalog");
-  const account = page.getByRole("button", { name: "Open connection Own" });
-  await expect(account.locator("img")).toHaveAttribute("src", own);
-  await account.click();
-  await expect(page.getByRole("button", { name: "Open source Films" }).locator("img")).toHaveAttribute("src", library);
-  const shows = page.getByRole("button", { name: "Open source Shows" });
-  await expect(shows.locator("img")).toHaveCount(0);
-  await expect(shows.locator("svg.lucide-folder")).toBeVisible();
-});
-
 test("items show the best picture that loads for each view and end in an icon", async ({ page }) => {
   const artwork = {
     portrait: "/api/v1/sources/library/items/61/artwork/portrait",

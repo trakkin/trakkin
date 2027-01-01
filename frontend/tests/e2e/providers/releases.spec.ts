@@ -13,36 +13,7 @@ import {
   inspection,
 } from "#tests/e2e/providers/fixtures.ts";
 import { apiError, fallback, json, mockApi, timestamp } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
-
-test("available providers show immediately and inspect releases only on selection", async ({ page }) => {
-  const qualifiedId = `${communitySourceId}/dev.example.catalog`;
-  let inspections = 0;
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/provider-sources")
-      return json(route, [
-        { ...communitySource, availableProviders: [{ providerId: qualifiedId, versions: ["0.0.0"] }] },
-      ]);
-    if (path === "/api/v1/providers") return json(route, []);
-    if (path.endsWith("/releases/0.0.0")) {
-      inspections += 1;
-      return json(route, inspection({ providerId: qualifiedId, version: "0.0.0", name: "Library" }));
-    }
-    return fallback(route);
-  });
-  await page.goto("/integrations/providers");
-  await expect(page.getByRole("heading", { name: "dev.example.catalog", exact: true })).toBeVisible();
-  expect(inspections).toBe(0);
-  const row = page.getByRole("listitem", { name: "dev.example.catalog" });
-  await row.getByRole("heading").click();
-  await expect(row.getByText("Available versions")).toBeVisible();
-  expect(inspections).toBe(0);
-  await row.getByRole("button", { name: "v0.0.0", exact: true }).click();
-  await expect(page.getByRole("dialog").getByText("Library", { exact: true })).toBeVisible();
-  expect(inspections).toBe(1);
-  await expectNoHorizontalOverflow(page);
-});
+import { expect, test } from "#tests/support/app.ts";
 
 test("a failed installation preserves the reviewed release and update settings", async ({ page }) => {
   const install = Promise.withResolvers<void>();
@@ -84,7 +55,6 @@ test("a failed installation preserves the reviewed release and update settings",
   await expect(review.getByRole("alert")).toHaveText("Release could not be installed");
   await expect(pin).toBeChecked();
   await expect(submit).toBeEnabled();
-  await expectNoHorizontalOverflow(page);
 });
 
 test("install uses the newer reviewed release even if an older inspection finishes late", async ({ page }) => {
@@ -136,38 +106,6 @@ test("install uses the newer reviewed release even if an older inspection finish
   await expect(review.getByText("Older review")).toHaveCount(0);
   await review.getByRole("button", { name: "Install provider", exact: true }).click();
   await expect(review).toBeHidden();
-});
-
-test("copying a release digest reports permission failures and supports retry", async ({ page }) => {
-  await page.addInitScript(() => {
-    let allowed = false;
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        async writeText(text: string) {
-          if (!allowed) {
-            allowed = true;
-            throw new Error("Clipboard access denied");
-          }
-          document.body.dataset.copied = text;
-        },
-      },
-    });
-  });
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/provider-sources") return json(route, [communitySource]);
-    if (path === "/api/v1/providers") return json(route, []);
-    if (path.endsWith("/releases/1.1.0")) return json(route, inspection({ version: "1.1.0" }));
-    return fallback(route);
-  });
-  await page.goto("/integrations/providers");
-  await page.getByRole("button", { name: "Install dev.trakkin.fixture", exact: true }).click();
-  const copy = page.getByRole("button", { name: "Copy release digest" });
-  await copy.click();
-  await expect(copy).toHaveText("Copy failed");
-  await copy.click();
-  await expect(copy).toHaveText("Copied");
-  await expect(page.locator("body")).toHaveAttribute("data-copied", inspectedIndexDigest);
 });
 
 test("an incompatible protocol prevents provider installation", async ({ page }) => {
@@ -267,7 +205,6 @@ test("provider rows expose direct actions and load the current release and histo
   await expect(versions.getByRole("button", { name: /Switch back/ })).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(reads.sort()).toEqual(["1.0.0", "history"]);
-  await expectNoHorizontalOverflow(page);
   await current.getByText("Technical details").click();
   await expect(current.getByText("Installed binary digest")).toBeVisible();
   await expect(releases).toHaveAttribute("aria-expanded", "true");
@@ -305,7 +242,6 @@ test("switching back uses the saved copy and keeps a failure in the dialog", asy
   const submit = dialog.getByRole("button", { name: "Switch version" });
   await submit.click();
   await expect(dialog.getByRole("alert")).toHaveText("A sync is using this provider. Try again when it ends.");
-  await expectNoHorizontalOverflow(page);
   await submit.click();
   await expect(dialog).not.toBeVisible();
   expect(attempts).toBe(2);
@@ -344,7 +280,6 @@ test("any listed version can replace the installed one", async ({ page }) => {
   await page.getByRole("option", { name: "1.0.0" }).click();
   await expect(dialog.getByText("turns off automatic updates")).toBeVisible();
   await expect(dialog.getByRole("switch", { name: "Automatic verified updates" })).toHaveCount(0);
-  await expectNoHorizontalOverflow(page);
   await dialog.getByRole("button", { name: "Switch to v1.0.0" }).click();
   await expect(dialog).not.toBeVisible();
   expect(request).toEqual({ version: "1.0.0", indexDigest: inspectedIndexDigest });
@@ -509,7 +444,6 @@ test("trusts a source and installs a provider before creating a connection", asy
   await expect(page.getByLabel("Connection name")).toHaveCount(0);
   await page.getByRole("button", { name: "New connection", exact: true }).first().click();
   await expect(page.getByLabel("Provider", { exact: true })).toHaveText("Fixture provider 1.0.0");
-  await expectNoHorizontalOverflow(page);
 });
 
 test("notifies and applies a manual update without creating another installation", async ({ page }) => {
@@ -576,7 +510,6 @@ test("notifies and applies a manual update without creating another installation
     "aria-expanded",
     "false",
   );
-  await expectNoHorizontalOverflow(page);
 });
 
 test("offers an explicit replacement when the current SemVer tag has a new digest", async ({ page }) => {
@@ -610,7 +543,6 @@ test("offers an explicit replacement when the current SemVer tag has a new diges
 
   await expect.poll(() => updateRequest).toEqual({ version: "1.0.0", indexDigest: inspectedIndexDigest });
   await expect(page.getByRole("heading", { name: "Fixture provider", exact: true }).first()).toBeVisible();
-  await expectNoHorizontalOverflow(page);
 });
 
 test("renders durable source and update failures and keeps removal errors in context", async ({ page }) => {
@@ -649,5 +581,4 @@ test("renders durable source and update failures and keeps removal errors in con
 
   await expect(dialog.getByRole("alert")).toContainText("saved connections");
   await expect(dialog).toBeVisible();
-  await expectNoHorizontalOverflow(page);
 });

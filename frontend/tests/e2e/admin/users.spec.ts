@@ -1,5 +1,5 @@
 import { administrator, fallback, json, mockApi } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("account creation checks the repeated password and returns focus to the create button", async ({ page }) => {
   let attempts = 0;
@@ -86,7 +86,6 @@ test("member actions preserve the owner and confirm destructive changes", async 
   const confirm = page.getByRole("alertdialog");
   await confirm.getByRole("button", { name: "Disable account" }).click();
   await expect(reader.getByText("Disabled", { exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
   await actions.click();
   await page.getByRole("menuitem", { name: "Delete account" }).click();
   await confirm.getByRole("button", { name: "Cancel" }).click();

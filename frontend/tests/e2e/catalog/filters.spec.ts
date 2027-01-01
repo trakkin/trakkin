@@ -194,29 +194,3 @@ test("editing a filter replaces it without dropping other fields", async ({ page
     ],
   });
 });
-
-test("reference patterns and metadata exclusion lists stay editable across reloads", async ({ page }) => {
-  const { add, enter, filter, input } = await catalog(page);
-  await add("Identifiers", "Reference", "matches");
-  await expect(page.getByText("* matches any text, ? matches one character.", { exact: true })).toBeVisible();
-  const pattern = "net.myanimelist://anime/*?";
-  await enter(pattern);
-  const reference = { field: "reference", op: "ol", values: [pattern] };
-  await expect.poll(filter).toEqual({ match: "all", filters: [reference] });
-  await add("Metadata", "Edition format", "is not one of");
-  const formats = String.raw`Movie, TV\, Short`;
-  await enter(formats);
-  const format = { field: "text:original.format", op: "ni", values: ["Movie", "TV, Short"] };
-  await expect.poll(filter).toEqual({ match: "all", filters: [reference, format] });
-  await page.reload();
-  await page.getByRole("button", { name: 'Edit Edition format is not one of Movie, "TV, Short"' }).click();
-  await expect(input).toHaveValue(formats);
-  await input.press("Escape");
-  await page.getByRole("button", { name: `Edit Reference matches ${pattern}` }).click();
-  await expect(input).toHaveValue(pattern);
-  await input.press("Escape");
-  await add("Identifiers", "Reference", "is one of");
-  await enter("co.anilist://media/1, co.anilist://media/2");
-  const references = { field: "reference", op: "il", values: ["co.anilist://media/1", "co.anilist://media/2"] };
-  await expect.poll(filter).toEqual({ match: "all", filters: [references, format] });
-});

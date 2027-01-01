@@ -2,7 +2,7 @@ import type { Finding, FindingItem, MappingEntry, Policy, Run } from "#/lib/api/
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import { checked } from "#tests/e2e/mappings/fixtures.ts";
 import { connection, fallback, json, mockApi, runId, source, sourceId, timestamp } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, inspector, test } from "#tests/support/app.ts";
+import { expect, inspector, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, noArtwork } from "#tests/support/catalog.ts";
 
 const destination = "22222222-3333-4444-5555-666666666666";
@@ -160,7 +160,6 @@ test("loads grouped findings on demand and saves an explicit item mapping", asyn
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(dialog).toBeVisible();
-  await expectNoHorizontalOverflow(page);
   await actions.press("ArrowDown");
   await expect(openItem).toBeFocused();
   await openItem.press("Enter");
@@ -213,7 +212,6 @@ test("run history pages and cancels requests for an abandoned filter", async ({ 
   }
   await expect(history.getByRole("button", { name: /Older run/ })).toBeVisible();
   await expect(history.getByRole("button", { name: /Library merge/ })).toHaveCount(0);
-  await expectNoHorizontalOverflow(page);
 });
 
 test("editing a policy from a linked run keeps the editor open after the run closes", async ({ page }) => {

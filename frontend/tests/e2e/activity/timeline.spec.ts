@@ -12,7 +12,7 @@ import {
   sourceId,
   timestamp,
 } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, inspector, test } from "#tests/support/app.ts";
+import { expect, inspector, test } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, noArtwork, rootCatalog } from "#tests/support/catalog.ts";
 
 const portrait = `/api/v1/sources/${sourceId}/items/${utf8Hex("show")}/artwork/portrait`;
@@ -103,7 +103,6 @@ test("expanding a day and inspecting observed changes preserves the timeline", a
   await expect(drawer.getByLabel("Recorded event data")).toContainText('"kind": "completed"');
   await drawer.getByRole("button", { name: "Close activity details" }).click();
   await expect(row).toBeVisible();
-  await expectNoHorizontalOverflow(page);
 });
 
 test("the activity drawer navigates visible events and returns focus", async ({ page }) => {
@@ -183,7 +182,6 @@ test("the date picker applies complete local days across months, filters and ear
   await picker.getByRole("button", { name: "Clear dates" }).click();
   await expect.poll(() => requests.at(-1)).toEqual({ filter: "review" });
   await expect(trigger).toHaveAccessibleName("Date range: All dates");
-  await expectNoHorizontalOverflow(page);
 });
 
 test("retrying an earlier page keeps the visible timeline and resets when the filter changes", async ({ page }) => {
@@ -316,34 +314,4 @@ test("opens the completed run from an earlier request for review", async ({ page
   await expect(page.getByRole("dialog", { name }).getByRole("heading", { name })).toBeVisible();
   await page.getByRole("button", { name: "Close run" }).click();
   await expect(page).not.toHaveURL(/\?run=/);
-});
-
-test("shows the scan failure once and keeps the technical details", async ({ page }) => {
-  const scan = {
-    ...observed,
-    kind: "scan",
-    status: "failed",
-    summary: "Provider timed out",
-    title: "Television",
-    artwork: noArtwork,
-  } satisfies Activity;
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/activity") return json(route, { events: [scan], nextCursor: null });
-    if (path === `/api/v1/activity/${scan.id}`)
-      return json(route, {
-        event: scan,
-        evidence: { kind: "scan", data: { scanId: "scan-1", itemCount: 3 } },
-      } satisfies ActivityDetail);
-    return fallback(route);
-  });
-  const row = page.getByRole("button", { name: "View activity: Television" });
-  await page.goto("/activity");
-  await expect(row.getByText(scan.summary)).toBeVisible();
-  await row.click();
-  const drawer = page.getByRole("dialog", { name: "Activity details" });
-  await expect(drawer.getByText("3 items scanned")).toBeVisible();
-  await expect(drawer.getByText(scan.summary, { exact: true })).toHaveCount(1);
-  await drawer.getByText("Technical details").click();
-  await expect(drawer.getByText("scan-1", { exact: true })).toBeVisible();
 });

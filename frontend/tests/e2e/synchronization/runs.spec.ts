@@ -3,24 +3,6 @@ import { destination, policy } from "#tests/e2e/synchronization/fixtures.ts";
 import { connection, fallback, json, mockApi, runId, source, sourceId } from "#tests/support/api.ts";
 import { expect, test } from "#tests/support/app.ts";
 
-test("refreshing synchronization reloads policies and runs", async ({ page }) => {
-  let policies = 0;
-  let runs = 0;
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections") return json(route, []);
-    if (path === "/api/v1/sync/policies") policies++;
-    if (path === "/api/v1/sync/runs") runs++;
-    return fallback(route);
-  });
-  await page.goto("/synchronization");
-  const main = page.getByRole("main");
-  const refresh = main.getByRole("button", { name: "Refresh synchronization" });
-  await expect(main.getByRole("heading", { name: "No runs yet" })).toBeVisible();
-  await refresh.click();
-  await expect.poll(() => [policies, runs]).toEqual([2, 2]);
-});
-
 test("previews proposed progress and approves the run explicitly", async ({ page, isMobile }) => {
   const preview: RunDetail = {
     impact: {

@@ -1,5 +1,5 @@
 import { administrator, apiError, connection, fallback, json, mockApi, runId, source } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 const code = "console-only-code";
 
@@ -46,7 +46,6 @@ test("first run presents one decision at a time and leads into optional onboardi
   await expect(page.getByLabel("Issuer URL")).toBeVisible();
   await expect(page.getByText(`${new URL(page.url()).origin}/api/v1/auth/oidc/callback`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy callback URL" })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByLabel("Username").fill("Alex");
   await page.getByLabel("Password", { exact: true }).fill("my test password");

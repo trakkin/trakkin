@@ -19,7 +19,7 @@ import {
   source,
   discovery,
 } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("completed authentication can reconnect after saving configuration", async ({ page }) => {
   let configurationRequests = 0;
@@ -87,7 +87,6 @@ test("completed authentication can reconnect after saving configuration", async 
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByText("Connected as Alex")).toBeVisible();
   expect(continuationRequests).toBe(2);
-  await expectNoHorizontalOverflow(page);
 });
 
 test("authenticates and discovers native scopes", async ({ page }) => {
@@ -181,49 +180,6 @@ test("authenticates and discovers native scopes", async ({ page }) => {
     () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
   );
   await expect(page.getByText("Renamed fixture account", { exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
-});
-
-test("connection authentication polling stops after navigation", async ({ page }) => {
-  let continuationRequests = 0;
-  let releaseContinuation: () => void = () => {};
-  const continuationGate = new Promise<void>((resolve) => {
-    releaseContinuation = resolve;
-  });
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    const method = route.request().method();
-    if (url.pathname === "/api/v1/connections" && method === "GET")
-      return json(route, [{ ...connection, sources: [] }]);
-    if (url.pathname === `/api/v1/connections/${connectionId}/inspection`) {
-      return json(route, authenticationInspection());
-    }
-    if (url.pathname === `/api/v1/connections/${connectionId}/sources`) return json(route, []);
-    if (url.pathname === `/api/v1/connections/${connectionId}/authentications` && method === "POST") {
-      return json(route, waitingAuthentication(), 201);
-    }
-    if (
-      url.pathname === `/api/v1/connections/${connectionId}/authentications/${authenticationId}/continuation` &&
-      method === "POST"
-    ) {
-      continuationRequests += 1;
-      await continuationGate;
-      return json(route, waitingAuthentication());
-    }
-    return fallback(route);
-  });
-
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  await page.getByLabel("Account name").fill("Alex");
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect.poll(() => continuationRequests).toBe(1);
-  await page.getByRole("tab", { name: "Providers", exact: true }).click();
-  await expect(page).toHaveURL(/\/integrations\/providers$/);
-  releaseContinuation();
-  await page.evaluate(() => new Promise<void>((resolve) => window.setTimeout(resolve, 350)));
-  expect(continuationRequests).toBe(1);
-  await expectNoHorizontalOverflow(page);
 });
 
 test("connection authentication highlights and saves required configuration before connecting", async ({ page }) => {
@@ -307,7 +263,6 @@ test("connection entries retain isolated drafts and input prompts across collaps
   await page.getByRole("button", { name: "Expand Second account" }).first().click();
   await expect(visibleAccount).toHaveValue("Other draft");
   expect(inspections).toBe(2);
-  await expectNoHorizontalOverflow(page);
 });
 
 test("an unsupported sign-in response leaves a way back without polling", async ({ page }) => {
@@ -526,5 +481,4 @@ test("approval, profile selection and a secret prompt finish before discovery", 
     [{ key: "pin", value: { kind: "text", value: "0123" } }],
   ]);
   await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
 });

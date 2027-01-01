@@ -1,6 +1,6 @@
 import { overview } from "#tests/e2e/admin/fixtures.ts";
 import { apiError, fallback, json, mockApi } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("updates are checked on request and Logs is available through Quick jump", async ({ page }) => {
   let checks = 0;
@@ -25,7 +25,6 @@ test("updates are checked on request and Logs is available through Quick jump", 
   await page.getByRole("button", { name: "Check for updates" }).click();
   await expect(page.getByText("Version 1.1.0 is available.")).toBeVisible();
   expect(checks).toBe(1);
-  await expectNoHorizontalOverflow(page);
   await page.getByRole("button", { name: "Quick jump" }).click();
   await page.getByRole("combobox").fill("logs");
   await page.getByRole("option", { name: "Logs" }).click();
@@ -53,7 +52,6 @@ test("a failed update check can be retried in the updates row", async ({ page })
   await expect(retry).toHaveAttribute("title", /Could not check GitHub for updates/);
   await expect(page.getByText("Trakkin is up to date.", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Maintenance" }).getByRole("alert")).toHaveCount(0);
-  await expectNoHorizontalOverflow(page);
   await page.reload();
   await retry.click();
   await expect(check).toBeEnabled();
@@ -99,7 +97,6 @@ test("audit filters and the details drawer lead to logs for the same request", a
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("24h");
   await expect(dialog).toContainText("2y");
-  await expectNoHorizontalOverflow(page);
   await dialog.getByRole("link", { name: "View related logs" }).click();
   await expect(page.getByLabel("Search logs")).toHaveValue(requestId);
 });

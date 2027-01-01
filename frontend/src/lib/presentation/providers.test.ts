@@ -10,8 +10,9 @@ test("chooses installed providers and the newest stable releases without rewriti
     version: "1.0.0",
   };
   const available = "repo/org.example.external-library";
+  const unlisted = { providerId: "gone/org.example.catalog", name: null, version: "2.0.0" };
   const choices = providerChoices(
-    [installed],
+    [installed, unlisted],
     [
       {
         id: "repo",
@@ -30,6 +31,7 @@ test("chooses installed providers and the newest stable releases without rewriti
   );
   assert.deepEqual(choices, [
     { value: installed.providerId, name: "Media Service", label: "Media Service 1.0.0" },
+    { value: unlisted.providerId, name: "org.example.catalog", label: "org.example.catalog 2.0.0" },
     {
       value: available,
       name: "org.example.external-library",

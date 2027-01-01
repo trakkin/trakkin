@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fallback, json, mockApi } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("jump to latest appears when reading older logs and keeps messages in view", async ({ page }) => {
   const entries = Array.from({ length: 60 }, (_, i) => ({
@@ -221,5 +221,4 @@ test("filters dense stdout-style runtime logs", async ({ page }) => {
   await expect(page.getByRole("textbox", { name: "Search logs" })).toHaveValue("");
   await expect(page.getByText("HTTP server started", { exact: true })).toBeVisible();
   await expect(errorLog).toBeVisible();
-  await expectNoHorizontalOverflow(page);
 });

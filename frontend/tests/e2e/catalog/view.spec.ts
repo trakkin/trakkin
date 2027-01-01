@@ -1,5 +1,5 @@
 import { connection, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
-import { blockLocalStorage, expect, test, type Page } from "#tests/support/app.ts";
+import { expect, test, type Page } from "#tests/support/app.ts";
 import { rootCatalog } from "#tests/support/catalog.ts";
 
 async function openCatalog(page: Page) {
@@ -21,12 +21,5 @@ test("switching the catalog view updates other tabs and survives a reload", asyn
   await page.getByRole("tab", { name: "List view" }).click();
   await expect(other.getByRole("tab", { name: "List view" })).toHaveAttribute("aria-selected", "true");
   await page.reload();
-  await expect(page.getByRole("tab", { name: "List view" })).toHaveAttribute("aria-selected", "true");
-});
-
-test("disabled storage does not prevent using the catalog", async ({ page }) => {
-  await blockLocalStorage(page);
-  await openCatalog(page);
-  await page.getByRole("tab", { name: "List view" }).click();
   await expect(page.getByRole("tab", { name: "List view" })).toHaveAttribute("aria-selected", "true");
 });

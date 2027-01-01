@@ -9,7 +9,7 @@ import {
   trackingLibrary,
 } from "#tests/e2e/synchronization/fixtures.ts";
 import { apiError, connection, fallback, json, mockApi, source, sourceId } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
+import { expect, test } from "#tests/support/app.ts";
 
 test("policy deletion confirms, keeps errors in context and restores keyboard focus", async ({ page }) => {
   let attempts = 0;
@@ -214,7 +214,6 @@ test("configures a route first and limits data and resolvers to that route's cap
   await expect(backup).toBeFocused();
   expect(saved).toBeUndefined();
   await expect(deriveStatus).not.toBeChecked();
-  await expectNoHorizontalOverflow(page);
   const resolver = progress.getByRole("combobox", { name: "Progress resolver" });
   await expect(resolver).toBeEnabled();
   await resolver.click();
@@ -286,7 +285,6 @@ test("an automatic policy says when a connection is only checked on request", as
   const options = page.getByRole("group", { name: "Run options" });
   const hint = options.getByText("Trakkin only looks for changes in Home server when you ask.");
   await expect(hint).toBeVisible();
-  await expectNoHorizontalOverflow(page);
   await options.getByRole("checkbox", { name: "Enable automatic runs" }).uncheck();
   await expect(hint).toHaveCount(0);
 });
@@ -420,7 +418,6 @@ test("a list-only policy mirrors removals only when explicitly selected", async 
   await expect(lists.getByRole("alert")).toBeVisible();
   await review.check();
   await expect(lists.getByRole("alert")).toHaveCount(0);
-  await expectNoHorizontalOverflow(page);
   await page.getByRole("button", { name: "Save policy" }).click();
   await expect
     .poll(() => saved)

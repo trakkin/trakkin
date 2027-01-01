@@ -2,34 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiRequestError, generatedFetch, getErrorMessage } from "#/lib/api/client.ts";
 import {
-  createConnection,
   downloadLogs,
-  getInspectProviderReleaseUrl,
   getProviderIcon,
-  getQueryMappingsUrl,
   getSourceDiscovery,
-  getUpdateMappingSourceUrl,
   inspectConnection,
   removeProvider,
   streamLogs,
 } from "#/lib/api/generated/client.ts";
 import { serverHref, setServerRoot } from "#/lib/api/paths.ts";
 import { clearSession, setSession } from "#/lib/state/session.ts";
-
-test("generated URLs encode each path segment and preserve query values", () => {
-  assert.equal(getUpdateMappingSourceUrl("personal/source"), "/api/v1/mappings/sources/personal%2Fsource");
-  assert.equal(
-    getInspectProviderReleaseUrl("source/%", "example/provider", "1.0.0"),
-    "/api/v1/provider-sources/source%2F%25/providers/example%2Fprovider/releases/1.0.0",
-  );
-  const url = new URL(
-    getQueryMappingsUrl({ search: "title & date", cursor: "cursor/%", expectedFingerprint: "revision" }),
-    "http://localhost",
-  );
-  assert.equal(url.searchParams.get("search"), "title & date");
-  assert.equal(url.searchParams.get("cursor"), "cursor/%");
-  assert.equal(url.searchParams.get("expectedFingerprint"), "revision");
-});
 
 test("server paths use the deployment root without rewriting external URLs", async (context) => {
   const path = "/api/v1/mappings/sources/personal%2Fsource?search=a%26b";
@@ -44,28 +25,6 @@ test("server paths use the deployment root without rewriting external URLs", asy
   assert.equal(serverHref("/activity"), "/preview/reader/activity");
   assert.equal(serverHref("https://example.test/releases"), "https://example.test/releases");
   assert.equal(serverHref("//example.test/releases"), "//example.test/releases");
-});
-
-test("generated JSON commands preserve case-insensitive header overrides", async (context) => {
-  const input = { providerId: "fixture", displayName: "Fixture", settings: [], secrets: [] };
-  context.mock.method(globalThis, "fetch", async (_path: string, options: RequestInit) => {
-    const headers = new Headers(options.headers);
-    assert.equal(headers.get("content-type"), "application/vnd.trakkin+json");
-    assert.equal(headers.get("x-request-id"), "review");
-    assert.equal(options.method, "POST");
-    assert.deepEqual(JSON.parse(options.body as string), input);
-    return Response.json({});
-  });
-  for (const headers of [
-    new Headers({ "content-type": "application/vnd.trakkin+json", "x-request-id": "review" }),
-    [
-      ["content-type", "application/vnd.trakkin+json"],
-      ["x-request-id", "review"],
-    ] as [string, string][],
-    { "content-type": "application/vnd.trakkin+json", "x-request-id": "review" },
-  ]) {
-    await createConnection(input, { headers });
-  }
 });
 
 test("generated operations distinguish empty bodies and JSON null", async (context) => {

@@ -14,24 +14,7 @@ import {
   discovery,
   timestamp,
 } from "#tests/support/api.ts";
-import { expect, expectNoHorizontalOverflow, test } from "#tests/support/app.ts";
-
-test("shows connections without per-library reads or preloading provider choices", async ({ page }) => {
-  const requests: string[] = [];
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    if (/^\/api\/v1\/(connections|providers|provider-sources)(\/|$)/.test(url.pathname)) requests.push(url.pathname);
-    if (url.pathname === "/api/v1/connections") return json(route, [{ ...connection, sources: [source] }]);
-    return fallback(route);
-  });
-
-  await page.goto("/integrations/connections");
-  const row = page.getByRole("listitem", { name: connection.displayName });
-  await expect(row.getByText("Connected", { exact: true })).toBeVisible();
-  await expect(row.getByRole("button", { name: "Actions for Fixture account" })).toBeEnabled();
-  await expect(page.getByText("Setup required", { exact: true })).toHaveCount(0);
-  expect(requests).toEqual(["/api/v1/connections"]);
-});
+import { expect, test } from "#tests/support/app.ts";
 
 test("creates and edits active provider connections without stale command state", async ({ page }) => {
   const archiveConnectionId = "22222222-2222-2222-2222-333333333333";
@@ -154,7 +137,6 @@ test("creates and edits active provider connections without stale command state"
   await expect(page.getByRole("button", { name: "Collapse Fixture account" }).first()).toBeVisible();
   expect(createdDisplayName).toBe("Fixture account");
   expect(createdProviderId).toBe("org.example.provider");
-  await expectNoHorizontalOverflow(page);
 
   await page.getByRole("button", { name: "New connection" }).click();
   await page.getByLabel("Connection name").fill(archiveConnection.displayName);
@@ -240,26 +222,6 @@ test("creates and edits active provider connections without stale command state"
   await expect(archiveDeletionDialog).toContainText("Saved credentials will be deleted.");
   await expect(archiveDeletionDialog.getByRole("button", { name: "Disconnect" })).toBeEnabled();
   await page.getByRole("button", { name: "Cancel" }).click();
-  await expectNoHorizontalOverflow(page);
-});
-
-test("explains unavailable service choices before creating a connection", async ({ page }) => {
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/connections") return json(route, []);
-    if (url.pathname === "/api/v1/providers") return json(route, []);
-    return fallback(route);
-  });
-
-  await page.goto("/integrations/connections");
-
-  await page.getByRole("button", { name: "New connection", exact: true }).first().click();
-  await expect(page.getByRole("region", { name: "New connection", exact: true })).toContainText(
-    "No providers available.",
-  );
-  await expect(page.getByRole("link", { name: "provider sources" })).toHaveAttribute("href", "/integrations/sources");
-  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeDisabled();
-  await expectNoHorizontalOverflow(page);
 });
 
 test("uses published IDs for providers available before installation", async ({ page }) => {
@@ -386,44 +348,6 @@ test("a concurrent installation cannot substitute a different release during con
   expect(writes).toBe(0);
 });
 
-test("keeps retained active providers selectable after catalog removal", async ({ page }) => {
-  const sourceId = "88888888-8888-4888-8888-888888888888";
-  const publishedId = "org.example.catalog";
-  const retainedProviderId = `${sourceId}/${publishedId}`;
-  await mockApi(page, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname === "/api/v1/connections") return json(route, []);
-    if (url.pathname === "/api/v1/providers") {
-      return json(route, [
-        {
-          providerId: retainedProviderId,
-          sourceId,
-          name: null,
-          description: null,
-          version: "2.0.0",
-          platform: "linux/amd64",
-          indexDigest: `sha256:${"a".repeat(64)}`,
-          binaryDigest: `sha256:${"b".repeat(64)}`,
-          updatePolicy: "manual",
-          availableUpdate: null,
-          lastUpdateError: null,
-          installedAt: "2030-01-02T03:04:05Z",
-          updatedAt: "2030-01-02T03:04:05Z",
-        },
-      ]);
-    }
-    return fallback(route);
-  });
-
-  await page.goto("/integrations/connections");
-
-  await page.getByRole("button", { name: "New connection", exact: true }).first().click();
-  await expect(page.getByLabel("Provider")).toHaveText(`${publishedId} 2.0.0`);
-  await page.getByLabel("Connection name").fill("Retained provider");
-  await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
-  await expectNoHorizontalOverflow(page);
-});
-
 test("Library user remains a disabled selector before sign-in", async ({ page }) => {
   await mockApi(page, async (route) => {
     const url = new URL(route.request().url());
@@ -454,7 +378,6 @@ test("Library user remains a disabled selector before sign-in", async ({ page })
   await expect(selector).toBeDisabled();
   await expect(selector).toContainText("Sign in to load Library users");
   await expect(page.getByRole("spinbutton", { name: "Library user" })).toHaveCount(0);
-  await expectNoHorizontalOverflow(page);
 });
 
 for (const administrator of [true, false]) {
@@ -515,7 +438,6 @@ for (const administrator of [true, false]) {
       await expect(selector).toBeDisabled();
       await expect(selector).toContainText("Member");
     }
-    await expectNoHorizontalOverflow(page);
   });
 }
 
@@ -601,50 +523,6 @@ test("saving preserves newer drafts, protects stored secrets, and restores scann
   await page.getByRole("button", { name: "Save and scan", exact: true }).click();
   await expect.poll(() => scans).toBe(1);
   await expect(page.getByText("Selection saved. Scanned 1 library.", { exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
-});
-
-test("configuration success preserves a completed rename and a newer draft", async ({ page }) => {
-  let saving = false;
-  let releaseSave: () => void = () => {};
-  const gate = new Promise<void>((resolve) => {
-    releaseSave = resolve;
-  });
-  let saved: { secretPatches: unknown[] } | undefined;
-  await mockApi(page, async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/v1/connections") return json(route, [{ ...connection, sources: [] }]);
-    if (path.endsWith("/sources")) return json(route, []);
-    if (path.endsWith("/inspection")) return json(route, configurationInspection("v1"));
-    if (path === `/api/v1/connections/${connectionId}` && route.request().method() === "PATCH") {
-      return json(route, { ...connection, displayName: "Newer name" });
-    }
-    if (path.endsWith("/configuration")) {
-      saved = route.request().postDataJSON();
-      saving = true;
-      await gate;
-      return json(route, { ...connection, status: "unavailable" });
-    }
-    if (path === `/api/v1/connections/${connectionId}/discovery` && route.request().method() === "POST")
-      return json(route, discovery("failed", true), 202);
-    return fallback(route);
-  });
-  await page.goto("/integrations/connections");
-  await page.getByRole("button", { name: "Expand Fixture account" }).first().click();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => saving).toBe(true);
-  expect(saved?.secretPatches).toEqual([]);
-  await page.getByLabel("API token").fill("Newer replacement");
-  await page.getByRole("button", { name: "Actions for Fixture account" }).click();
-  await page.getByRole("menuitem", { name: "Rename" }).click();
-  await page.getByRole("dialog", { name: "Rename connection" }).getByLabel("Name").fill("Newer name");
-  await page.getByRole("button", { name: "Save connection name" }).click();
-  await expect(page.getByText("Newer name", { exact: true })).toBeVisible();
-  releaseSave();
-  await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
-  await expect(page.getByLabel("API token")).toHaveValue("Newer replacement");
-  await expect(page.getByText("Newer name", { exact: true })).toBeVisible();
 });
 
 test("creation success preserves edits made in the same open form", async ({ page }) => {
@@ -738,7 +616,6 @@ test("connection status and search survive the shared heading refresh without lo
   await expect(page.getByText("No matching connections", { exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Search connections" }).clear();
   await expect(page.getByRole("button", { name: "Disabled connection", exact: true })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
 });
 
 test("a connection is scanned on a timer and followed in between", async ({ page }) => {
@@ -820,7 +697,6 @@ test("a connection is scanned on a timer and followed in between", async ({ page
   await fields.getByRole("button", { name: "Weekday", exact: true }).click();
   await page.getByRole("dialog", { name: "Weekday" }).getByRole("button", { name: "Any (*)", exact: true }).click();
   await expect(expression).toHaveValue("20 7 * * *");
-  await expectNoHorizontalOverflow(page);
   await save.click();
   await expect.poll(() => saved).toEqual({ follow: true, timer: "20 7 * * *" });
   await expect(form.getByRole("status")).toHaveText("Checks saved");

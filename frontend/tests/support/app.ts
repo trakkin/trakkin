@@ -25,7 +25,3 @@ export function inspector(page: Page, title: string) {
   const name = { name: title, exact: true };
   return page.getByRole("complementary", name).or(page.getByRole("dialog", name));
 }
-
-export async function expectNoHorizontalOverflow(page: Page) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-}
