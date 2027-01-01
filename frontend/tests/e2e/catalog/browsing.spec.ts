@@ -133,8 +133,12 @@ test("another library opens without the previous search and shows its progress",
     "GET /libraries/*/items": catalogPage([]),
   });
   await page.goto(`${libraryPage}&q=absent&scope=descendants`);
-  await page.getByRole("button", { name: "Switch library" }).click();
-  await page.getByRole("menuitem", { name: /Series.*Home/ }).click();
+  await page
+    .getByRole("navigation", { name: "Catalog hierarchy" })
+    .getByRole("button", { name: "Connections" })
+    .click();
+  await page.getByRole("button", { name: "Open connection Home" }).click();
+  await page.getByRole("button", { name: "Open library Series" }).click();
   await expect(page).toHaveURL(/\/catalog\?connection=second&library=shows$/);
   const item = page.getByRole("button", { name: "Inspect Northstar" });
   await expect(item).toContainText("Episode 4 of 12");
@@ -142,7 +146,7 @@ test("another library opens without the previous search and shows its progress",
   await expect(item).toHaveAccessibleDescription(/Rating 8.5/);
 });
 
-test("a scan started elsewhere is followed until its items appear", async ({ page }) => {
+test("a scan started elsewhere is followed until its items appear", { tag: "@mobile" }, async ({ page }) => {
   await page.clock.install();
   let latest = () => scan({ status: "failed", error: "Server offline", retryAt: Date.now() + 10_000 });
   let items = catalogPage([]);
@@ -152,20 +156,26 @@ test("a scan started elsewhere is followed until its items appear", async ({ pag
     "GET /libraries/*/items": () => items,
   });
   await page.goto(libraryPage);
-  const details = page.getByRole("button", { name: "Scan details" });
+  const controls = page.getByRole("group", { name: "Library scan" });
+  const details = controls.getByRole("button", { name: "Scan details" });
+  await expect(details).toHaveAccessibleDescription("Retry scheduled");
   await details.click();
   await expect(page.getByText("Server offline")).toBeVisible();
   await expect(page.getByText(/Trakkin will scan again/)).toBeVisible();
   await page.keyboard.press("Escape");
-  latest = () => scan({ id: "retry", status: "running" });
+  latest = () => scan({ id: "retry", status: "running", itemCount: 0 });
   await page.clock.fastForward(16_000);
   await expect(page.getByText(/Scanning library/)).toBeVisible();
+  await expect(controls.getByRole("button", { name: "Scan Fixture Catalog" })).toBeDisabled();
+  await details.click();
+  await expect(page.getByRole("dialog", { name: "Scan details" })).toHaveText("Scanning");
   latest = () => scan({ id: "retry" });
   items = catalogPage([catalogEntry("New arrival", "new")]);
   await page.clock.fastForward(16_000);
   await expect(page.getByRole("button", { name: "Inspect New arrival" })).toBeVisible();
-  await details.click();
   await expect(page.getByText("1 item scanned.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(details).toBeFocused();
 });
 
 test("the chosen view applies to other tabs and survives a reload", async ({ page, context }) => {
