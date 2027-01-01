@@ -6,30 +6,34 @@ import { connection, profile } from "#tests/support/connections.ts";
 import { claim, fingerprint, mappingPage, original } from "#tests/support/mappings.ts";
 import { runDetail, runId } from "#tests/support/synchronization.ts";
 
-test("items can be stepped through without taking the arrow keys from the tabs", async ({ page }) => {
-  const entries = [catalogEntry("Sunrise", "first"), catalogEntry("Sunset", "second")];
-  await mockApi(page, {
-    "GET /connections": [connection()],
-    "GET /sources/*/items": catalogPage(entries),
-    "GET /sources/*/items/*": ({ params }) => entries.find(({ item }) => utf8Hex(item.key) === params[1])!.item,
-  });
-  await page.goto(libraryPage);
-  await page.getByRole("button", { name: "Inspect Sunrise" }).click();
-  const first = inspector(page, "Sunrise");
-  const second = inspector(page, "Sunset");
-  const next = page.getByRole("button", { name: "Next catalog item" });
-  await first.getByRole("tab", { name: "Overview" }).press("ArrowRight");
-  await expect(first.getByRole("tab", { name: "State & history" })).toBeFocused();
-  await next.click();
-  await expect(second).toBeVisible();
-  await expect(next).toHaveAttribute("aria-disabled", "true");
-  await expect(page).toHaveURL(/entry=second/);
-  await page.keyboard.press("ArrowLeft");
-  await expect(first).toBeVisible();
-  await page.keyboard.press("ArrowRight");
-  await second.getByRole("button", { name: "Close details" }).click();
-  await expect(page.getByRole("button", { name: "Inspect Sunset" })).toBeFocused();
-});
+test(
+  "items can be stepped through without taking the arrow keys from the tabs",
+  { tag: "@mobile" },
+  async ({ page }) => {
+    const entries = [catalogEntry("Sunrise", "first"), catalogEntry("Sunset", "second")];
+    await mockApi(page, {
+      "GET /connections": [connection()],
+      "GET /sources/*/items": catalogPage(entries),
+      "GET /sources/*/items/*": ({ params }) => entries.find(({ item }) => utf8Hex(item.key) === params[1])!.item,
+    });
+    await page.goto(libraryPage);
+    await page.getByRole("button", { name: "Inspect Sunrise" }).click();
+    const first = inspector(page, "Sunrise");
+    const second = inspector(page, "Sunset");
+    const next = page.getByRole("button", { name: "Next catalog item" });
+    await first.getByRole("tab", { name: "Overview" }).press("ArrowRight");
+    await expect(first.getByRole("tab", { name: "State & history" })).toBeFocused();
+    await next.click();
+    await expect(second).toBeVisible();
+    await expect(next).toHaveAttribute("aria-disabled", "true");
+    await expect(page).toHaveURL(/entry=second/);
+    await page.keyboard.press("ArrowLeft");
+    await expect(first).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await second.getByRole("button", { name: "Close details" }).click();
+    await expect(page.getByRole("button", { name: "Inspect Sunset" })).toBeFocused();
+  },
+);
 
 test("an item's mappings load when they are opened and never mix two revisions", async ({ page }) => {
   const { item, ...entry } = catalogEntry("Northstar", "movie/1");

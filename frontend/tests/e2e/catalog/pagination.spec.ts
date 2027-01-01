@@ -58,7 +58,7 @@ async function openCatalog(page: Page) {
   return { entries, pages, next, previous, requests, checkPage };
 }
 
-test("a catalog page fills the screen with complete rows in every layout", async ({ page }) => {
+test("a catalog page fills the screen with complete rows in every layout", { tag: "@firefox" }, async ({ page }) => {
   const { requests, checkPage } = await openCatalog(page);
   const grid = await checkPage();
   expect(grid.columns).toBeGreaterThan(1);

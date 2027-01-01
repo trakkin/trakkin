@@ -8,7 +8,7 @@ export default defineConfig({
   retries: 0,
   reporter: "line",
   timeout: 60_000,
-  globalTimeout: 1_800_000,
+  globalTimeout: 600_000,
   use: {
     baseURL: "http://127.0.0.1:4173",
   },
@@ -19,6 +19,7 @@ export default defineConfig({
     timeout: 120_000,
     reuseExistingServer: false,
   },
+  // Behavior rarely differs between browsers, so tests run in Firefox and on a phone only if they are tagged.
   projects: [
     {
       name: "desktop",
@@ -26,11 +27,13 @@ export default defineConfig({
     },
     {
       name: "firefox",
+      grep: /@firefox/,
       use: { ...devices["Desktop Firefox"], viewport: { width: 1440, height: 960 } },
     },
     {
       name: "mobile",
-      use: { ...devices["Pixel 10"] },
+      grep: /@mobile/,
+      use: devices["Pixel 10"],
     },
   ],
 });

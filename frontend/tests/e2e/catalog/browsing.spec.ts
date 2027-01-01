@@ -89,7 +89,7 @@ test("an item falls back to another picture and then to an icon", async ({ page 
   await expect(entry("Complete").locator("img")).toHaveAttribute("src", artwork.square);
 });
 
-test("keyboard focus follows from a library to its item and back", async ({ page }) => {
+test("keyboard focus follows from a library to its item and back", { tag: "@firefox" }, async ({ page }) => {
   const { item, ...entry } = catalogEntry("Northstar", "movie/1");
   await mockApi(page, {
     "GET /connections": [connection()],

@@ -70,7 +70,7 @@ test("logs arrive live, load further back, can be filtered and downloaded in ful
   await expect(failed).toBeVisible();
 });
 
-test("selected logs are copied as JSON lines, and other text as it is", async ({ page }) => {
+test("selected logs are copied as JSON lines, and other text as it is", { tag: "@firefox" }, async ({ page }) => {
   const nested = '{"ordinal":18446744073709551615}';
   await mockApi(page, {
     "GET /logs": {

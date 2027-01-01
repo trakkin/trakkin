@@ -148,7 +148,7 @@ test("the order changes from the keyboard, is saved once and returns after a con
   expect(orders).toHaveLength(2);
 });
 
-test("a dragged source is saved once, when it is dropped", async ({ page }) => {
+test("a dragged source is saved once, when it is dropped", { tag: "@firefox" }, async ({ page }) => {
   let sources = [localSource, community, personal];
   const orders: string[][] = [];
   await mockApi(page, {

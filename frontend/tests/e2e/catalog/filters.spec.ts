@@ -94,35 +94,39 @@ async function openFilters(page: Page, search = "") {
   return { input, hints, add, enter, queries, filter };
 }
 
-test("keyboard hints lead through groups and fields without losing the typed title", async ({ page }) => {
-  const { input, hints, queries, filter } = await openFilters(page, "&q=rat");
-  await input.focus();
-  await hints.getByRole("option", { name: "Rating" }).click();
-  await input.press("Escape");
-  await expect(input).toHaveValue("rat");
-  await expect(hints).toBeHidden();
-  await input.clear();
-  await expect(hints.getByRole("option")).toHaveCount(4);
-  await input.press("ArrowDown");
-  await input.press("Enter");
-  await expect(hints.getByRole("option", { name: "Title" })).toBeVisible();
-  await expect(hints.getByRole("option", { name: "Completed" })).toHaveCount(0);
-  await input.press("Backspace");
-  await expect(hints.getByRole("option")).toHaveCount(4);
-  await input.press("Escape");
-  await input.press("/");
-  await input.pressSequentially("rat");
-  await expect(hints.getByRole("option", { name: "Rating" })).toContainText("Tracking");
-  await input.press("Enter");
-  await input.press("ArrowUp");
-  await input.press("Enter");
-  await expect.poll(filter).toEqual({ match: "all", filters: [{ field: "rating", op: "nn", values: [] }] });
-  expect(queries.at(-1)?.has("search")).toBe(false);
-  await page.getByRole("button", { name: "Remove Rating is present" }).click();
-  await expect.poll(() => queries.at(-1)?.has("filter")).toBe(false);
-});
+test(
+  "keyboard hints lead through groups and fields without losing the typed title",
+  { tag: "@firefox" },
+  async ({ page }) => {
+    const { input, hints, queries, filter } = await openFilters(page, "&q=rat");
+    await input.focus();
+    await hints.getByRole("option", { name: "Rating" }).click();
+    await input.press("Escape");
+    await expect(input).toHaveValue("rat");
+    await expect(hints).toBeHidden();
+    await input.clear();
+    await expect(hints.getByRole("option")).toHaveCount(4);
+    await input.press("ArrowDown");
+    await input.press("Enter");
+    await expect(hints.getByRole("option", { name: "Title" })).toBeVisible();
+    await expect(hints.getByRole("option", { name: "Completed" })).toHaveCount(0);
+    await input.press("Backspace");
+    await expect(hints.getByRole("option")).toHaveCount(4);
+    await input.press("Escape");
+    await input.press("/");
+    await input.pressSequentially("rat");
+    await expect(hints.getByRole("option", { name: "Rating" })).toContainText("Tracking");
+    await input.press("Enter");
+    await input.press("ArrowUp");
+    await input.press("Enter");
+    await expect.poll(filter).toEqual({ match: "all", filters: [{ field: "rating", op: "nn", values: [] }] });
+    expect(queries.at(-1)?.has("search")).toBe(false);
+    await page.getByRole("button", { name: "Remove Rating is present" }).click();
+    await expect.poll(() => queries.at(-1)?.has("filter")).toBe(false);
+  },
+);
 
-test("filters combine with the title search and survive a reload", async ({ page }) => {
+test("filters combine with the title search and survive a reload", { tag: "@mobile" }, async ({ page }) => {
   const { input, add, enter, queries, filter } = await openFilters(page, "&q=Sun");
   const bar = page.getByRole("search", { name: "Catalog search" });
   const height = await bar.evaluate((element) => element.clientHeight);
