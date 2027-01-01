@@ -9,7 +9,6 @@ import {
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 
-/** The providers and their sources, and the changes that are running on them. */
 export class ProviderDirectory {
   sources = $state.raw<ProviderSource[]>([]);
   providers = $state.raw<Provider[]>([]);
@@ -51,7 +50,6 @@ export class ProviderDirectory {
     }
   };
 
-  /** Runs one change per key at a time, then loads again. */
   async change(
     key: string,
     run: (signal: AbortSignal) => Promise<unknown>,

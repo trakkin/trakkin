@@ -13,7 +13,6 @@ import {
 type SettingsOptions = {
   connection: () => ConnectionDirectoryEntry;
   signal: AbortSignal;
-  /** Finds the libraries and then refreshes the settings. */
   discover: (revision?: number) => Promise<void>;
   onconfigured: (connection: Connection) => void;
   onmessage: (message: string) => void;
@@ -21,7 +20,6 @@ type SettingsOptions = {
 
 export type ConnectionSettingsState = ReturnType<typeof connectionSettings>;
 
-/** What a connection is configured with and how it signs in. Signing in saves the configuration first. */
 export function connectionSettings({ connection, signal, discover, onconfigured, onmessage }: SettingsOptions) {
   const request = latestRequest();
   let inspection = $state<ConnectionInspection>();
@@ -119,6 +117,7 @@ export function connectionSettings({ connection, signal, discover, onconfigured,
     if (!method || !inspection) return;
     return auth.start(method.key, method.fields, async () => {
       if (!inspection) return false;
+      // Saving settings retires the current provider, so skip it for sign-in-only connections.
       if (!inspection.fields.length) return true;
       const values = input();
       if (!values) return false;

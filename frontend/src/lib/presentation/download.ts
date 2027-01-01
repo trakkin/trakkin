@@ -1,4 +1,3 @@
-/** Offers a response as a file. */
 export async function saveFile(response: Response, name: string) {
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement("a");

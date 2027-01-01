@@ -17,10 +17,8 @@ type Props = {
   fingerprint: string;
   /** The mappings on this page, which don't have to be loaded again. */
   claims: MappingResult[];
-  /** Fills in one side of a new mapping. */
   endpoint?: string;
   onsaved: (state: MappingState) => void;
-  /** Loads the current mappings and returns their fingerprint. */
   onreload: () => Promise<string | undefined>;
 };
 

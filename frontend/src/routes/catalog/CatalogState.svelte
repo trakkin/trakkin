@@ -27,7 +27,6 @@ let lock = $state<Api.Protection>("until_sources_change");
 let accessError = $state("");
 let error = $state("");
 let busy = $state(false);
-/** The run that applies an edit. */
 let submitted = $state<string>();
 let outcome = $state<"review" | "saved">();
 let scope = $state.raw<AbortSignal>();

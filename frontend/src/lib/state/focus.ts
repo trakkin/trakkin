@@ -1,4 +1,3 @@
-/** Gives the focus back when a dialog closes, or to the fallback if the element is gone. */
 export function focusReturn(fallbackId?: string) {
   let target: HTMLElement | undefined;
 
@@ -8,6 +7,7 @@ export function focusReturn(fallbackId?: string) {
     },
     restore(event?: Event) {
       const fallback = fallbackId ? document.getElementById(fallbackId) : undefined;
+      // Removing the row that opened the dialog also removes its focus target.
       const element = target?.isConnected ? target : fallback;
       if (!element) return;
       event?.preventDefault();

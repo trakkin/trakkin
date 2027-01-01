@@ -12,11 +12,9 @@ import {
 type Props = {
   open: boolean;
   claim?: MappingResult;
-  /** Takes back a local change instead of deleting a local mapping. */
   revert: boolean;
   fingerprint: string;
   onremoved: (state: MappingState) => void;
-  /** Loads the current mappings and returns their fingerprint. */
   onreload: () => Promise<string | undefined>;
   onrestorefocus: (event: Event) => void;
 };
@@ -31,6 +29,7 @@ let expectedFingerprint = "";
 $effect(() => {
   if (!open) return;
   error = "";
+  // A background refresh must not silently change the revision the user is confirming.
   expectedFingerprint = untrack(() => fingerprint);
 });
 

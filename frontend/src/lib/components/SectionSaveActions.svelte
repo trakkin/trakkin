@@ -4,7 +4,6 @@ import { Button } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 
 type Props = {
-  /** What is saved, such as "checks". */
   label: string;
   dirty: boolean;
   saved: boolean;
