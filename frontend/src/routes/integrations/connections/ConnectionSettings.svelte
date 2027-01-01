@@ -16,7 +16,6 @@ import ConnectionConfiguration from "#/routes/integrations/connections/Connectio
 type Props = {
   connection: ConnectionDirectoryEntry;
   settings: ConnectionSettingsState;
-  /** Left out while nobody looks at the settings. */
   libraries?: ConnectionSource[];
   accountName: string;
   providerName?: string;
@@ -41,7 +40,7 @@ $effect(() => {
   );
 });
 
-/** Asks one library after the other until it's known how the service reports changes. */
+// Each library can support a different way to follow changes on the same connection.
 async function loadSupport(id: string, available: ConnectionSource[], signal: AbortSignal) {
   for (const source of available) {
     try {

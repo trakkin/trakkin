@@ -72,11 +72,11 @@ impl Transfer {
         }
     }
 
-    /// Connects to a service and returns its library.
     async fn connect(&self, service: &Service) -> Uuid {
         let (pool, id) = (&self.database.pool, service.provider);
         let directory = self.database.path().join(id);
         fs::create_dir(&directory).unwrap();
+        // Each fixture reads its mock URL here, so concurrent tests need no shared environment.
         let listener = UnixListener::bind(directory.join("endpoint")).unwrap();
         let endpoint = service.server.uri();
         tokio::spawn(async move {
@@ -128,7 +128,6 @@ RETURNING id
         .unwrap()
     }
 
-    /// Syncs the only difference between two libraries, which a second sync doesn't find again.
     async fn sync(&self, request: PreviewRequest) -> ProposedWrite {
         let (service, store) = (&self.service, &self.service.store);
         let libraries = [request.sources[0], request.destinations[0]];
@@ -153,6 +152,7 @@ RETURNING id
         let mut applied = store.run(ADMIN_ID, run).await.unwrap();
         let write = &applied.writes[0];
         assert_eq!(write.status, WriteStatus::Applied, "{:?}", write.error);
+        // A successful write must survive a fresh scan without being proposed again.
         sync::scan(&service.catalog, libraries).await;
         let next = service.preview_request(ADMIN_ID, &request).await.unwrap();
         assert!(next.writes.is_empty());

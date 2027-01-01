@@ -41,7 +41,6 @@ fn text(text: &str) -> ScalarValue {
     ScalarValue::Text(text.into())
 }
 
-/// Returns the keys of the matching items.
 async fn matches(store: &CatalogStore, search: Option<&str>, filter: &str) -> String {
     let query = Browse {
         parent: None,

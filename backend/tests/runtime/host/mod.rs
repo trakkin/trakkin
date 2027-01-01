@@ -26,7 +26,6 @@ use crate::support::database::{TestDatabase, prepared_directory};
 const ADMIN_PASSWORD: &str = "test-only password";
 const RECORD: &str = "example.identities://title/tt0133093 <=> example.registry://movie/603";
 
-/// The address of a host and the session of its administrator.
 struct TestHost {
     address: String,
     cookie: OnceCell<String>,
@@ -164,7 +163,6 @@ async fn stop(child: Child) {
     assert!(output.unwrap().unwrap().status.success());
 }
 
-/// Runs a command that should exit and returns what it wrote to standard error.
 async fn run(command: &mut Command) -> (Output, String) {
     let output = command.stderr(Stdio::piped()).output();
     let output = timeout(Duration::from_secs(60), output).await;
@@ -194,7 +192,6 @@ fn find<'a>(list: &'a Value, field: &str, value: &str) -> &'a Value {
     list.find(|entry| entry[field] == value).unwrap()
 }
 
-/// A provider source that can't be reached.
 fn provider_source() -> Value {
     json!({
         "repositoryUrl": "http://127.0.0.1:9/fixture",

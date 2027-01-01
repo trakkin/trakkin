@@ -16,7 +16,6 @@ use wiremock::{
 
 pub(super) const EPISODES: u32 = 12;
 
-/// A mocked service and what a connection to it needs.
 pub(super) struct Service {
     pub(super) provider: &'static str,
     pub(super) library: &'static str,
@@ -39,7 +38,6 @@ async fn get(server: &MockServer, route: &str, response: impl Respond + 'static)
         .await;
 }
 
-/// A server with one episode of a show that has an identifier of another database.
 pub(super) async fn plex(identifier: &str, played: bool) -> Service {
     let server = MockServer::start().await;
     let progress = Arc::new(AtomicU32::new(u32::from(played)));
