@@ -1,3 +1,7 @@
+import { dayLabel } from "@trakkin/svelte/format";
+
+export type DayGroup<T> = { key: string; title: string; date: string; items: T[] };
+
 const instantFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 export function formatBytes(value?: number | null): string {
@@ -9,6 +13,27 @@ export function formatBytes(value?: number | null): string {
     index++;
   }
   return `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[index]}`;
+}
+
+export function groupByDay<T>(items: T[], time: (item: T) => number): DayGroup<T>[] {
+  const year = new Date().getFullYear();
+  const groups = new Map<string, DayGroup<T>>();
+  for (const item of items) {
+    const day = new Date(time(item));
+    const key = day.toDateString();
+    const group = groups.get(key);
+    if (group) {
+      group.items.push(item);
+      continue;
+    }
+    const date = day.toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: day.getFullYear() === year ? undefined : "numeric",
+    });
+    groups.set(key, { key, title: dayLabel(day), date, items: [item] });
+  }
+  return [...groups.values()];
 }
 
 export function formatInterval(minutes: number): string {

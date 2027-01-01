@@ -6,7 +6,7 @@ import NotebookPen from "@lucide/svelte/icons/notebook-pen";
 import Play from "@lucide/svelte/icons/play";
 import Repeat2 from "@lucide/svelte/icons/repeat-2";
 import Star from "@lucide/svelte/icons/star";
-import { Checkbox, Chip, Panel, Select } from "@trakkin/svelte";
+import { Checkbox, CheckboxField, Chip, Panel, Select } from "@trakkin/svelte";
 import type { ProgressCounting, Resolver, Rules, Selected, Selection } from "#/lib/api/generated/client.ts";
 import { type DataSafeguards, type DataSupport, resolvers, selections, strategies } from "#/lib/presentation/policy.ts";
 
@@ -104,12 +104,14 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
               <span class={["shrink-0 text-label font-semibold", !enabled && "text-text-muted"]}>
                 {data.title}
               </span>
-              {#if description}<span
+              {#if description}
+                <span
                   id={descriptionId}
                   class="min-w-0 wrap-anywhere text-meta leading-[var(--text-label--line-height)] text-text-muted sm:border-l sm:border-border-subtle sm:pl-2.5"
                 >
                   {description}
-                </span>{/if}
+                </span>
+              {/if}
             </span>
             <Checkbox
               aria-label={label}
@@ -139,9 +141,11 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                   items={options.map((value) => ({ value, label: strategies[value].label }))}
                   onValueChange={(value) => onresolve(data.kind, value as Resolver)}
                 />
-                {#if strategy?.description}<p class="text-meta leading-5 text-text-muted">
+                {#if strategy?.description}
+                  <p class="text-meta leading-5 text-text-muted">
                     {strategy.description}
-                  </p>{/if}
+                  </p>
+                {/if}
               </div>
             {/if}
             {#if showCounting}
@@ -183,20 +187,12 @@ const countingOptions: { value: ProgressCounting; label: string; description: st
                 class="min-w-0 space-y-2 px-3.5 py-3"
               >
                 {#each controls as control (control.rule)}
-                  <label class="flex min-w-0 items-start gap-2.5">
-                    <Checkbox
-                      class="mt-0.5"
-                      title={control.label}
-                      checked={control.inverted ? !rules[control.rule] : rules[control.rule]}
-                      onCheckedChange={(checked) => (rules[control.rule] = control.inverted ? !checked : checked)}
-                    />
-                    <span class="min-w-0">
-                      <span class="block text-label font-medium">{control.label}</span>
-                      {#if control.description}<span class="block text-meta text-text-muted">
-                          {control.description}
-                        </span>{/if}
-                    </span>
-                  </label>
+                  <CheckboxField
+                    label={control.label}
+                    description={control.description}
+                    checked={control.inverted ? !rules[control.rule] : rules[control.rule]}
+                    onCheckedChange={(checked) => (rules[control.rule] = control.inverted ? !checked : checked)}
+                  />
                 {/each}
               </fieldset>
             {/if}

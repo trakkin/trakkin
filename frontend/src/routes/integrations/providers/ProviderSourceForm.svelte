@@ -1,6 +1,6 @@
 <script lang="ts">
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
-import { Button, Checkbox, Field, TextInput } from "@trakkin/svelte";
+import { Button, CheckboxField, Field, TextInput } from "@trakkin/svelte";
 import type { ProviderPublisher, TrustProviderSourceRequest } from "#/lib/api/generated/client.ts";
 import SourceChecks from "#/routes/integrations/providers/SourceChecks.svelte";
 import SourcePublisher from "#/routes/integrations/providers/SourcePublisher.svelte";
@@ -103,20 +103,11 @@ async function addSource(browseOnly = false) {
     <p class="text-meta text-text-secondary">
       Providers can run code on this server, access the network and use credentials for their connections.
     </p>
-    <div class="flex items-start gap-2 text-text-secondary">
-      <Checkbox
-        id="provider-source-confirmation"
-        title="Allow Trakkin to run code from this source"
-        bind:checked={trustConfirmed}
-        disabled={busy}
-      />
-      <label
-        class="text-label leading-5 text-text-secondary"
-        for="provider-source-confirmation"
-      >
-        I trust this source and allow Trakkin to run its providers.
-      </label>
-    </div>
+    <CheckboxField
+      label="I trust this source and allow Trakkin to run its providers"
+      bind:checked={trustConfirmed}
+      disabled={busy}
+    />
     <div class="flex justify-end gap-2">
       <Button
         onclick={oncancel}

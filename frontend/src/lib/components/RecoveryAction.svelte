@@ -1,10 +1,11 @@
 <script lang="ts">
 import { goto } from "$app/navigation";
-import { resolve } from "$app/paths";
 import History from "@lucide/svelte/icons/history";
-import { Button, Checkbox, Notice, Select } from "@trakkin/svelte";
+import { Button, CheckboxField, Notice, Select } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { recover, type Protection, type RecoveryTarget } from "#/lib/api/generated/client.ts";
+import { runHref } from "#/lib/presentation/links.ts";
+import { lockOptions } from "#/lib/presentation/synchronization.ts";
 
 type Props = { target: RecoveryTarget; disabled?: boolean };
 
@@ -21,7 +22,7 @@ async function preview() {
   error = "";
   try {
     const { run } = await recover({ target, protection, includeRemovals });
-    await goto(resolve("synchronization") + "?run=" + run.id);
+    await goto(runHref(run.id));
   } catch (cause) {
     error = getErrorMessage(cause, "Couldn't start the comparison.");
   } finally {
@@ -32,28 +33,24 @@ async function preview() {
 
 <div class="space-y-3 rounded-control border border-border-subtle p-3">
   <p class="text-meta text-text-secondary">
-    {#if target.kind === "run"}Undo keeps later edits and skips changes Trakkin can't verify.{:else}Review saved values
-      against the current library before replacing newer edits.{/if}
+    {#if target.kind === "run"}
+      Undo keeps later edits and skips changes Trakkin can't verify.
+    {:else}
+      Review saved values against the current library before replacing newer edits.
+    {/if}
     Activity, notifications and provider history may be permanent.
   </p>
   <Select
     ariaLabel="Protect restored values"
     value={protection}
-    items={[
-      { value: "until_sources_change", label: "Lock until sources change" },
-      { value: "permanent", label: "Lock permanently" },
-      { value: "none", label: "Don't lock" },
-    ]}
+    items={lockOptions}
     onValueChange={(value) => (protection = value as Protection)}
   />
   {#if target.kind !== "item"}
-    <label class="flex items-center gap-2 text-label">
-      <Checkbox
-        checked={includeRemovals}
-        onCheckedChange={(value) => (includeRemovals = value)}
-      />
-      Include verified additions for separate removal review
-    </label>
+    <CheckboxField
+      label="Include verified additions for separate removal review"
+      bind:checked={includeRemovals}
+    />
   {/if}
   {#if error}<Notice tone="warning">{error}</Notice>{/if}
   <Button

@@ -50,19 +50,24 @@ function selectMethod(method: string) {
           bind:value={publisher.issuer}
         />
       </Field>
-      <Field label="Certificate identities">
-        <Textarea
-          rows={3}
-          placeholder="https://github.com/owner/repo/.github/workflows/publish.yaml@refs/heads/main"
-          required
-          spellcheck={false}
-          value={publisher.identities.join("\n")}
-          oninput={(event) => {
-            if (publisher?.method === "keyless") publisher.identities = event.currentTarget.value.split("\n");
-          }}
-        />
+      <Field
+        label="Certificate identities"
+        description="Enter up to four exact HTTPS URLs, one per line. A signature from any listed identity is accepted."
+      >
+        {#snippet children(hint)}
+          <Textarea
+            rows={3}
+            placeholder="https://github.com/owner/repo/.github/workflows/publish.yaml@refs/heads/main"
+            required
+            spellcheck={false}
+            aria-describedby={hint}
+            value={publisher?.method === "keyless" ? publisher.identities.join("\n") : ""}
+            oninput={(event) => {
+              if (publisher?.method === "keyless") publisher.identities = event.currentTarget.value.split("\n");
+            }}
+          />
+        {/snippet}
       </Field>
-      <p>Enter up to four exact HTTPS URLs, one per line. A signature from any listed identity is accepted.</p>
     {:else}
       <Field label="Publisher public key (PEM)">
         <Textarea

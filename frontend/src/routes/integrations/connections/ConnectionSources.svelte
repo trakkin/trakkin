@@ -224,12 +224,14 @@ async function confirm() {
       </Button>
     </footer>
   {/if}
-  {#if notice}<p
+  {#if notice}
+    <p
       class="page-gutter pb-3 text-label text-text-muted"
       role="status"
     >
       {notice}
-    </p>{/if}
+    </p>
+  {/if}
   {#if error && !confirming}<Notice banner>{error}</Notice>{/if}
 </section>
 

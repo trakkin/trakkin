@@ -11,7 +11,9 @@ import * as Api from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
+import { libraryName } from "#/lib/presentation/connections.ts";
 import { strategies } from "#/lib/presentation/policy.ts";
+import { isActive, isPreparing, isReviewable } from "#/lib/presentation/synchronization.ts";
 import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
 import RunChange from "#/routes/synchronization/RunChange.svelte";
 import RunChanges from "#/routes/synchronization/RunChanges.svelte";
@@ -33,18 +35,13 @@ let refreshError = $state("");
 let section = $state<string>();
 let viewport = $state<HTMLDivElement>();
 const commands = latestRequest();
-const preparing = $derived(detail.run.status === "queued" || detail.run.status === "planning");
-const active = $derived(preparing || detail.run.status === "applying");
-const reviewable = $derived(
-  detail.run.writeCount > 0 && (detail.run.status === "awaiting_review" || detail.run.status === "previewed"),
-);
+const preparing = $derived(isPreparing(detail.run.status));
+const active = $derived(isActive(detail.run.status));
+const reviewable = $derived(detail.run.writeCount > 0 && isReviewable(detail.run.status));
 const activeSection = $derived(section ?? (!detail.run.writeCount && detail.run.findingCount ? "findings" : "changes"));
-const libraries = $derived(
-  new Map([...directory.sources, ...directory.unavailable].map((entry) => [entry.source.id, entry])),
-);
 const route = $derived(
   detail.request?.sources.length === 1 && detail.request.destinations.length === 1
-    ? [libraries.get(detail.request.sources[0]), libraries.get(detail.request.destinations[0])]
+    ? [detail.request.sources[0], detail.request.destinations[0]].map((id) => libraryName(directory.byId.get(id)))
     : undefined,
 );
 const impact = $derived(detail.impact);
@@ -118,7 +115,7 @@ function review(decision: Api.ReviewDecision, write?: string) {
 {#snippet change(write: Api.WriteDetail, paging: boolean, nested: boolean)}
   <RunChange
     {write}
-    {libraries}
+    libraries={directory.byId}
     busy={busy || paging}
     {nested}
     showRoute={!route && !nested}
@@ -145,19 +142,18 @@ function review(decision: Api.ReviewDecision, write?: string) {
       {#if route}
         <div class="flex min-w-0 items-center gap-2 pt-2.5 text-meta text-text-secondary sm:pt-0">
           {#each route as library, index}
-            {#if index}<ArrowRight
+            {#if index}
+              <ArrowRight
                 size={14}
                 class="shrink-0 text-text-muted"
                 aria-hidden="true"
-              /><span class="sr-only">to</span>{/if}
+              /><span class="sr-only">to</span>
+            {/if}
             <span
               class="truncate"
-              title={library?.connection.displayName}
+              title={library}
             >
-              {#if library && route[0]?.source.displayName === route[1]?.source.displayName}
-                {library.connection.displayName} &middot;
-              {/if}
-              {library?.source.displayName ?? "Unavailable library"}
+              {library}
             </span>
           {/each}
         </div>
@@ -204,18 +200,13 @@ function review(decision: Api.ReviewDecision, write?: string) {
         {#if detail.writes.length || detail.groups?.length}
           {#key detail.run.reviewToken}
             {#each detail.groups ?? [] as group (JSON.stringify([group.destination, group.parent]))}
-              {const library = $derived(libraries.get(group.destination))}
               <RunChanges
                 {detail}
                 {revision}
                 {group}
                 {busy}
                 children={change}
-                destination={route
-                  ? undefined
-                  : library
-                    ? `${library.connection.displayName} \u00b7 ${library.source.displayName}`
-                    : "Unavailable library"}
+                destination={route ? undefined : libraryName(directory.byId.get(group.destination))}
               />
             {/each}
             {#if detail.writes.length}
@@ -264,17 +255,13 @@ function review(decision: Api.ReviewDecision, write?: string) {
         >
           {#if detail.coverage}
             <p>
-              {detail.coverage.incremental ? "Changed groups" : "Full libraries"}: {countLabel(
-                detail.coverage.items,
-                "item",
-              )} evaluated
+              {detail.coverage.incremental ? "Changed groups" : "Full libraries"}:
+              {countLabel(detail.coverage.items, "item")} evaluated
             </p>
           {/if}
           <div class="space-y-2 text-label text-text-secondary">
             {#each detail.request.memberships ?? [] as route (JSON.stringify( [route.destination, route.destinationList] ))}
-              <p>
-                {route.sourceList} &rarr; {route.destinationList} &middot; {route.mirror ? "Mirror" : "Additions"}
-              </p>
+              <p>{route.sourceList} &rarr; {route.destinationList} &middot; {route.mirror ? "Mirror" : "Additions"}</p>
             {/each}
             {#each detail.request.selections ?? [] as selected (selected.data)}
               <p>
@@ -295,13 +282,15 @@ function review(decision: Api.ReviewDecision, write?: string) {
       tone="warning"
     >
       {error || refreshError}
-      {#snippet actions()}<Button
+      {#snippet actions()}
+        <Button
           size="sm"
           disabled={busy}
           onclick={() => perform((signal) => Api.run(detail.run.id, { signal }))}
         >
           Reload run
-        </Button>{/snippet}
+        </Button>
+      {/snippet}
     </Notice>
   {/if}
   {#if active || reviewable}

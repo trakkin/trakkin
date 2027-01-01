@@ -1,9 +1,8 @@
 <script lang="ts">
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import ScanLine from "@lucide/svelte/icons/scan-line";
-import { Button } from "@trakkin/svelte";
+import { Button, Popover } from "@trakkin/svelte";
 import { countLabel } from "@trakkin/svelte/format";
-import { Popover } from "bits-ui";
 import type { Scan } from "#/lib/api/generated/client.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
 
@@ -74,16 +73,12 @@ const messages = $derived(
               aria-hidden="true"
             />
           </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Content
-              align="end"
-              sideOffset={6}
-              collisionPadding={8}
-              class="z-50 max-h-(--bits-popover-content-available-height) w-72 max-w-[calc(100vw-1rem)] space-y-1.5 overflow-y-auto rounded-panel border border-border-strong bg-surface-overlay p-3 text-label wrap-anywhere text-text-secondary shadow-xl outline-none"
-            >
-              {#each messages as text}<p>{text}</p>{/each}
-            </Popover.Content>
-          </Popover.Portal>
+          <Popover.Content
+            align="end"
+            class="w-72 space-y-1.5 text-label wrap-anywhere text-text-secondary"
+          >
+            {#each messages as text}<p>{text}</p>{/each}
+          </Popover.Content>
         </Popover.Root>
       {:else}
         <span

@@ -2,11 +2,12 @@
 import { resolve } from "$app/paths";
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import History from "@lucide/svelte/icons/history";
-import { Button, LoadingState, Notice, SectionHeading } from "@trakkin/svelte";
+import { SectionHeading } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { itemEvents, type CatalogEvent, type Item } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
+import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { formatInstant } from "#/lib/presentation/format.ts";
 
 type Props = { sourceId: string; item: Item };
@@ -49,25 +50,14 @@ $effect(() => {
         </li>
       {/each}
     </ul>
-  {:else if history.loading}
-    <LoadingState
-      inline
-      label="Loading history&hellip;"
-    />
-  {:else if !history.error}
+  {:else if !history.loading && !history.error}
     <p class="text-label text-text-muted">The provider hasn't reported any history for this item.</p>
   {/if}
-  {#if history.error}<Notice tone="warning">{history.error}</Notice>{/if}
-  {#if history.cursor || history.error}
-    <Button
-      size="sm"
-      variant="ghost"
-      loading={history.loading}
-      onclick={() => history.load()}
-    >
-      {history.error ? "Retry history" : "Load earlier activity"}
-    </Button>
-  {/if}
+  <ResultsFooter
+    results={history}
+    loadingLabel="Loading history&hellip;"
+    moreLabel="Load older activity"
+  />
   <a
     href={resolve("synchronization")}
     class="mt-5 inline-flex items-center gap-1 text-meta text-text-muted hover:text-text-primary"

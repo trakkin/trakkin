@@ -80,9 +80,11 @@ function shortcutPressed(event: KeyboardEvent) {
     >
       &copy; {year}
     </a>
-    {#if !$session?.authenticationDisabled}<div class="border-t border-border-subtle pt-3">
+    {#if !$session?.authenticationDisabled}
+      <div class="border-t border-border-subtle pt-3">
         <AccountControls />
-      </div>{/if}
+      </div>
+    {/if}
   {/snippet}
   {#snippet mobileActions()}
     <IconButton

@@ -73,12 +73,12 @@ function submit(event: SubmitEvent) {
           />
         {:else if release.inspection}
           <div class="space-y-3 p-4 sm:px-5">
-            {#if release.revoked}<Notice tone="warning">
-                Trust this source before installing a provider from it.
-              </Notice>{/if}
-            {#if installed?.updatePolicy === "pinned"}<Notice tone="warning">
-                Unpin this release before changing its version.
-              </Notice>{/if}
+            {#if release.revoked}
+              <Notice tone="warning">Trust this source before installing a provider from it.</Notice>
+            {/if}
+            {#if installed?.updatePolicy === "pinned"}
+              <Notice tone="warning">Unpin this release before changing its version.</Notice>
+            {/if}
             <ProviderReleaseReview
               inspection={release.inspection}
               source={release.source}
@@ -88,9 +88,13 @@ function submit(event: SubmitEvent) {
         {/if}
       </Dialog.Body>
       <Dialog.Footer>
-        {#snippet feedback()}{#if error}<Notice class="mb-2 max-h-24 overflow-y-auto">
+        {#snippet feedback()}
+          {#if error}
+            <Notice class="mb-2 max-h-24 overflow-y-auto">
               {error}
-            </Notice>{/if}{/snippet}
+            </Notice>
+          {/if}
+        {/snippet}
         <Button
           onclick={release.close}
           disabled={busy}

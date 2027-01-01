@@ -15,9 +15,9 @@ import { countLabel, formatTimestamp } from "@trakkin/svelte/format";
 import { dragHandle } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
 import type { MappingSourceResponse as MappingSource } from "#/lib/api/generated/client.ts";
-import { mappingHref } from "#/lib/api/mappings.ts";
 import DirectoryRow from "#/lib/components/DirectoryRow.svelte";
 import { formatInterval } from "#/lib/presentation/format.ts";
+import { mappingHref } from "#/lib/presentation/links.ts";
 import { sourceStatus } from "#/routes/mappings/sources/source-status.ts";
 
 type Props = {

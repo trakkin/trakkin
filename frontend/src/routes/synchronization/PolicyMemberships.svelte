@@ -2,9 +2,10 @@
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import ListPlus from "@lucide/svelte/icons/list-plus";
 import X from "@lucide/svelte/icons/x";
-import { Button, Checkbox, IconButton, Notice, Panel, Select } from "@trakkin/svelte";
+import { Button, CheckboxField, IconButton, Notice, Panel, Select } from "@trakkin/svelte";
 import type { MembershipRoute } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { libraryName } from "#/lib/presentation/connections.ts";
 import { listOptions, type ProfileResults } from "#/lib/presentation/policy.ts";
 
 type Props = {
@@ -21,14 +22,7 @@ let { directory, profiles, sources, destinations, review, routes, onroutes }: Pr
 
 let from = $state("");
 let to = $state("");
-const names = $derived(
-  new Map(
-    [...directory.sources, ...directory.unavailable].map(({ source, connection }) => [
-      source.id,
-      [connection.displayName, source.displayName].join(" \u00b7 "),
-    ]),
-  ),
-);
+const names = $derived(new Map(Array.from(directory.byId, ([id, entry]) => [id, libraryName(entry)])));
 const inputs = $derived(listOptions(sources, profiles, names, "read"));
 const outputs = $derived(listOptions(destinations, profiles, names, "write"));
 const available = $derived(
@@ -81,16 +75,15 @@ function connect() {
             <Notice tone="warning">Check that both lists are still available.</Notice>
           {/if}
         {:else if target.removable || route.mirror}
-          <label class="flex items-start gap-2 text-label text-text-secondary">
-            <Checkbox
-              checked={route.mirror ?? false}
-              onCheckedChange={(mirror) => onroutes(routes.map((r, i) => (i === index ? { ...r, mirror } : r)))}
-            />
-            Mirror this list
-          </label>
-          {#if target.removable}
-            <p class="text-meta text-text-muted">Review removals when the source confirms an item is off the list.</p>
-          {:else}
+          <CheckboxField
+            label="Mirror this list"
+            description={target.removable
+              ? "Review removals when the source confirms an item is off the list."
+              : undefined}
+            checked={route.mirror ?? false}
+            onCheckedChange={(mirror) => onroutes(routes.map((r, i) => (i === index ? { ...r, mirror } : r)))}
+          />
+          {#if !target.removable}
             <Notice tone="warning">
               Turn off mirroring. This list no longer supports removals for every item type.
             </Notice>

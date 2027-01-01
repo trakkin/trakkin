@@ -164,7 +164,8 @@ async function install(id: string, current: AbortSignal) {
 }
 </script>
 
-{#if open}<section
+{#if open}
+  <section
     aria-label="New connection"
     id="connection-composer"
     class="min-h-0 overflow-y-auto border-b border-border-strong bg-surface-raised/20"
@@ -212,12 +213,14 @@ async function install(id: string, current: AbortSignal) {
       {:else if loadError}
         <Notice>
           {loadError}
-          {#snippet actions()}<Button
+          {#snippet actions()}
+            <Button
               size="sm"
               onclick={() => revision++}
             >
               Retry
-            </Button>{/snippet}
+            </Button>
+          {/snippet}
         </Notice>
       {:else if !providers.length}
         <EmptyState
@@ -228,26 +231,34 @@ async function install(id: string, current: AbortSignal) {
             ? "Check that a source you trust lists a provider for this service."
             : "Ask an administrator to install a provider for your service."}
         >
-          {#snippet actions()}{#if $currentUser?.admin}<Button
+          {#snippet actions()}
+            {#if $currentUser?.admin}
+              <Button
                 size="sm"
                 href={resolve("integrations/sources")}
               >
                 View provider sources<ArrowRight size={13} />
-              </Button>{/if}{/snippet}
+              </Button>
+            {/if}
+          {/snippet}
         </EmptyState>
       {:else if installation}
-        {#if release.loading}<LoadingState
+        {#if release.loading}
+          <LoadingState
             inline
             label="Inspecting release&hellip;"
           />
-        {:else if release.error}<Notice>
+        {:else if release.error}
+          <Notice>
             {release.error}
-            {#snippet actions()}<Button
+            {#snippet actions()}
+              <Button
                 size="sm"
                 onclick={() => release.inspect()}
               >
                 Retry inspection
-              </Button>{/snippet}
+              </Button>
+            {/snippet}
           </Notice>
         {:else if release.inspection}
           <ReleasePolicy
@@ -273,11 +284,16 @@ async function install(id: string, current: AbortSignal) {
           loading={busy}
           disabled={loading || !!loadError || !providerId || !!(installation && release.disabled)}
         >
-          {#if busy}Preparing connection&hellip;{:else}Continue<ArrowRight
+          {#if busy}
+            Preparing connection&hellip;
+          {:else}
+            Continue<ArrowRight
               aria-hidden="true"
               size={14}
-            />{/if}
+            />
+          {/if}
         </Button>
       </div>
     </form>
-  </section>{/if}
+  </section>
+{/if}

@@ -49,16 +49,15 @@ const changes = $derived.by(() => {
     {#if evidence.kind === "write"}
       {#each evidence.data.events ?? [] as appended}
         <p class="text-label text-text-secondary">
-          Append {appended.kind} event &middot; {appended.time.kind === "instant"
-            ? formatInstant(appended.time.value)
-            : appended.time.value}
+          Append {appended.kind} event &middot;
+          {appended.time.kind === "instant" ? formatInstant(appended.time.value) : appended.time.value}
         </p>
       {/each}
-      {#if evidence.data.operation === "remove"}<p class="text-meta text-warning">
-          Remove library entry
-        </p>{:else if evidence.data.operation === "create"}<p class="text-meta text-text-muted">
-          New library entry
-        </p>{/if}
+      {#if evidence.data.operation === "remove"}
+        <p class="text-meta text-warning">Remove library entry</p>
+      {:else if evidence.data.operation === "create"}
+        <p class="text-meta text-text-muted">New library entry</p>
+      {/if}
     {/if}
   </section>
 {:else if evidence.kind === "scan"}
@@ -72,12 +71,10 @@ const changes = $derived.by(() => {
     >
       Scan result
     </SectionHeading>
-    <p class="text-label text-text-secondary">
-      {countLabel(evidence.data.itemCount, "item")} scanned
-    </p>
-    {#if event.status === "partial"}<p class="text-meta text-text-muted">
-        Items missing from this scan were kept.
-      </p>{/if}
+    <p class="text-label text-text-secondary">{countLabel(evidence.data.itemCount, "item")} scanned</p>
+    {#if event.status === "partial"}
+      <p class="text-meta text-text-muted">Items missing from this scan were kept.</p>
+    {/if}
   </section>
 {:else if evidence.kind === "run"}
   <section
@@ -96,7 +93,9 @@ const changes = $derived.by(() => {
     <div class="flex flex-wrap gap-2">
       {#each Object.entries(evidence.data.writes) as [status, count] (status)}
         <Chip>{count.toLocaleString()} {status === "review" ? "to review" : sentenceLabel(status).toLowerCase()}</Chip>
-      {:else}<p class="text-meta text-text-muted">No changes.</p>{/each}
+      {:else}
+        <p class="text-meta text-text-muted">No changes.</p>
+      {/each}
     </div>
     {#if evidence.data.findings.length}
       <h4 class="pt-2 text-meta font-semibold text-text-muted">Findings</h4>

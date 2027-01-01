@@ -4,14 +4,15 @@ import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Check from "@lucide/svelte/icons/check";
 import ChevronRight from "@lucide/svelte/icons/chevron-right";
 import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
-import { Button, Chip, Notice, type ChipTone } from "@trakkin/svelte";
+import { Button, Chip, type ChipTone, Notice } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { untrack } from "svelte";
-import { catalogHref } from "#/lib/api/catalog.ts";
 import type { AttemptAction, ReviewDecision, WriteDetail, WriteStatus } from "#/lib/api/generated/client.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import ValueChanges from "#/lib/components/ValueChanges.svelte";
+import { libraryName } from "#/lib/presentation/connections.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
+import { catalogHref } from "#/lib/presentation/links.ts";
 import { fieldLabel, positionLabel, valueLabel, writeChanges } from "#/lib/presentation/synchronization.ts";
 import RunArtwork from "#/routes/synchronization/RunArtwork.svelte";
 import WriteEvidence from "#/routes/synchronization/WriteEvidence.svelte";
@@ -118,28 +119,31 @@ const warnings = $derived.by(() => {
         {:else if document.operation === "create"}
           <span class="text-meta text-text-secondary">New library entry</span>
         {/if}
-        {#if write.status !== "review"}<Chip
+        {#if write.status !== "review"}
+          <Chip
             size="inline"
             tone={tones[write.status]}
             status
           >
             {sentenceLabel(write.status)}
-          </Chip>{/if}
+          </Chip>
+        {/if}
       </div>
       {#if showRoute || (document.operation === "create" && listChange)}
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta wrap-anywhere text-text-muted">
-          {#if showRoute}<span>
-              {#if destination}{destination.connection.displayName} &middot; {destination.source
-                  .displayName}{:else}Unavailable library{/if}
-            </span>{/if}
+          {#if showRoute}
+            <span>
+              {libraryName(destination)}
+            </span>
+          {/if}
           {#if document.operation === "create" && listChange}<span>New library entry</span>{/if}
         </div>
       {/if}
       {#if write.position.length}
         <p class="text-meta text-text-muted">
-          {positionLabel(write.position)}{#if write.sourcePosition.length}{" "}(from {positionLabel(
-              write.sourcePosition,
-            )}){/if}
+          {positionLabel(write.position)}{#if write.sourcePosition.length}
+            {" "}(from {positionLabel(write.sourcePosition)})
+          {/if}
         </p>
       {/if}
       {#if removing}
@@ -151,9 +155,9 @@ const warnings = $derived.by(() => {
       {:else}
         <div class="w-fit max-w-full"><ValueChanges changes={visibleChanges} /></div>
       {/if}
-      {#if write.outcome === "unchanged"}<p class="text-meta text-text-muted">
-          Already matched. No change to undo.
-        </p>{/if}
+      {#if write.outcome === "unchanged"}
+        <p class="text-meta text-text-muted">Already matched. No change to undo.</p>
+      {/if}
       {#each document.events ?? [] as event}
         <p class="text-label text-text-secondary">
           Completed {event.time.kind === "instant" ? formatInstant(event.time.value) : event.time.value}
@@ -240,15 +244,16 @@ const warnings = $derived.by(() => {
         {#if destination && document.operation !== "create"}
           <a
             class="inline-flex items-center gap-1 font-medium text-text-secondary hover:text-accent"
-            title={`Open in ${destination.connection.displayName}`}
             href={catalogHref(destination.connection.id, document.destination, document.itemKey)}
           >
-            {destination.source.displayName}<ArrowUpRight
+            {libraryName(destination)}<ArrowUpRight
               size={12}
               aria-hidden="true"
             />
           </a>
-        {:else}<span>{destination?.source.displayName ?? "Unavailable library"}</span>{/if}
+        {:else}
+          <span>{libraryName(destination)}</span>
+        {/if}
       </div>
       {#if document.operation === "create" && write.status === "review"}
         <p class="text-meta text-text-secondary">

@@ -1,28 +1,29 @@
-<script
-  lang="ts"
-  generics="T, Cursor"
->
+<script lang="ts">
 import { Button, LoadingState, Notice } from "@trakkin/svelte";
 import type { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 
 type Props = {
-  results: PagedResults<T, Cursor>;
+  results: Pick<PagedResults<unknown, unknown>, "cursor" | "error" | "load" | "loading">;
   loadingLabel: string;
   moreLabel: string;
+  /** Starts over instead of loading the next page again. */
+  onretry?: () => void;
 };
 
-let { results, loadingLabel, moreLabel }: Props = $props();
+let { results, loadingLabel, moreLabel, onretry = () => results.load() }: Props = $props();
 </script>
 
 {#if results.error}
   <Notice>
     {results.error}
-    {#snippet actions()}<Button
+    {#snippet actions()}
+      <Button
         size="sm"
-        onclick={() => results.load()}
+        onclick={onretry}
       >
         Retry
-      </Button>{/snippet}
+      </Button>
+    {/snippet}
   </Notice>
 {:else if results.cursor != null}
   <Button

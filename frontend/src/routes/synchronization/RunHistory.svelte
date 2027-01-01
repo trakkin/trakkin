@@ -10,7 +10,8 @@ import { countLabel, sentenceLabel } from "@trakkin/svelte/format";
 import { runs, RunStatus, type Policy, type Run } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
-import { runTone, triggerLabel } from "#/lib/presentation/synchronization.ts";
+import { groupByDay } from "#/lib/presentation/format.ts";
+import { runTone, triggerLabel, isActive, isPreparing } from "#/lib/presentation/synchronization.ts";
 
 type Props = { policies: Policy[]; loading: boolean; revision: number; onopen: (id: string) => void };
 
@@ -21,16 +22,7 @@ const policy = $derived(page.url.searchParams.get("policy"));
 const selectedPolicy = $derived(policies.find(({ id }) => id === policy)?.id);
 const status = $derived(Object.values(RunStatus).find((value) => value === page.url.searchParams.get("status")));
 const waiting = $derived(!!policy && !selectedPolicy && loading);
-const days = $derived.by(() => {
-  const result = new Map<string, Run[]>();
-  for (const run of history.items) {
-    const day = new Date(run.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" });
-    const entries = result.get(day);
-    if (entries) entries.push(run);
-    else result.set(day, [run]);
-  }
-  return [...result];
-});
+const days = $derived(groupByDay(history.items, ({ createdAt }) => createdAt));
 
 $effect(() => {
   if (waiting) return;
@@ -42,7 +34,7 @@ $effect(() => {
       const { runs: items, nextCursor } = await runs({ policyId, status: selectedStatus, cursor }, { signal });
       return { items, nextCursor };
     },
-    () => (history.items.some((run) => ["queued", "planning", "applying"].includes(run.status)) ? 2_000 : 15_000),
+    () => (history.items.some((run) => isActive(run.status)) ? 2_000 : 15_000),
   );
 });
 
@@ -61,7 +53,8 @@ function filter(policyId?: string, state?: string) {
   class="min-w-0 space-y-4"
 >
   <div class="flex flex-wrap gap-2">
-    {#if policies.length}<Select
+    {#if policies.length}
+      <Select
         ariaLabel="Filter runs by policy"
         class="min-w-0 flex-1 sm:w-48 sm:flex-none"
         value={selectedPolicy ?? ""}
@@ -70,7 +63,8 @@ function filter(policyId?: string, state?: string) {
           { value: "", label: "All policies" },
           ...policies.map(({ id, draft }) => ({ value: id, label: draft.name })),
         ]}
-      />{/if}
+      />
+    {/if}
     <Select
       ariaLabel="Filter runs by status"
       class="min-w-0 flex-1 sm:w-40 sm:flex-none"
@@ -90,21 +84,21 @@ function filter(policyId?: string, state?: string) {
       />
     {/if}
   </div>
-  {#each days as [day, entries] (day)}
+  {#each days as { key, title, date, items } (key)}
     <section
-      aria-label={day}
+      aria-label={`${title}, ${date}`}
       class="space-y-1.5"
     >
       <SectionHeading
         level={3}
         icon={CalendarDays}
       >
-        {day}
+        {title} <span class="font-normal text-text-muted">{date}</span>
       </SectionHeading>
       <div
         class="divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-surface-panel"
       >
-        {#each entries as run (run.id)}
+        {#each items as run (run.id)}
           <button
             type="button"
             onclick={() => onopen(run.id)}
@@ -117,7 +111,7 @@ function filter(policyId?: string, state?: string) {
                 {triggerLabel(run.trigger)}
               </span>
             </span>
-            {#if !["queued", "planning"].includes(run.status)}
+            {#if !isPreparing(run.status)}
               <span class="col-start-1 flex flex-wrap gap-x-3 text-meta text-text-muted md:col-start-2">
                 <span>{run.writeCount ? countLabel(run.writeCount, "change") : "No changes"}</span>
                 {#if run.findingCount}<span>{countLabel(run.findingCount, "finding")}</span>{/if}

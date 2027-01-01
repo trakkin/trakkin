@@ -4,12 +4,13 @@ import CalendarClock from "@lucide/svelte/icons/calendar-clock";
 import Layers from "@lucide/svelte/icons/layers";
 import Save from "@lucide/svelte/icons/save";
 import Workflow from "@lucide/svelte/icons/workflow";
-import { AlertDialog, Button, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
+import { AlertDialog, Button, Field, Notice, SectionHeading, TextInput } from "@trakkin/svelte";
 import { getAbortSignal, tick, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { profile, type PolicyDraft, type Resolver, type Selected, type Selection } from "#/lib/api/generated/client.ts";
 import { policy } from "#/lib/api/generated/policy.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { libraryName } from "#/lib/presentation/connections.ts";
 import {
   dataSafeguards,
   dataSupport,
@@ -118,16 +119,15 @@ const canCreate = $derived(
 const warnings = $derived(
   destinations.flatMap(({ id, profile, data }) => {
     const { fields, descriptions } = indirectEffects(data, rules, profile);
-    const name = directory.sources.find(({ source }) => source.id === id)?.source.displayName ?? id;
+    const name = libraryName(directory.byId.get(id));
     return fields.length ? [{ id, name, fields, descriptions }] : [];
   }),
 );
 const routeName = $derived.by(() => {
   const names = (ids: string[]) =>
     ids
-      .map((id) => directory.sources.find(({ source }) => source.id === id))
-      .filter((entry) => entry !== undefined)
-      .map(({ connection, source }) => `${connection.displayName} ${source.displayName}`)
+      .flatMap((id) => directory.byId.get(id) ?? [])
+      .map((entry) => libraryName(entry))
       .join(", ");
   if (!routeReady) return "";
   const sources = sourceOrder.filter((id) => draft.request.sources.includes(id));
@@ -309,12 +309,14 @@ async function save() {
       >
         Data
       </SectionHeading>
-      {#if dataMissing}<p
+      {#if dataMissing}
+        <p
           class="text-meta text-danger"
           id={`${id}-data-required`}
         >
           Select at least one available data type.
-        </p>{/if}
+        </p>
+      {/if}
       {#if routeReady}
         <PolicyMemberships
           {directory}
@@ -346,9 +348,8 @@ async function save() {
               {#each warnings as warning (warning.id)}
                 <li class="space-y-0.5">
                   <p>
-                    <strong class="font-medium text-text-primary">{warning.name}</strong> &middot; {warning.fields.join(
-                      ", ",
-                    )}
+                    <strong class="font-medium text-text-primary">{warning.name}</strong> &middot;
+                    {warning.fields.join(", ")}
                   </p>
                   {#each warning.descriptions as description}
                     <p>{warning.name} {description}</p>
@@ -379,30 +380,28 @@ async function save() {
         {unchecked}
       />
     </section>
-    <div class="w-full space-y-1.5 sm:max-w-md">
-      <label
-        for={`${id}-name`}
-        class="block text-label font-medium"
-      >
-        Policy name
-      </label>
+    <Field
+      label="Policy name"
+      class="sm:max-w-md"
+    >
       <TextInput
-        id={`${id}-name`}
         bind:value={draft.name}
         maxlength={160}
         placeholder={routeName}
       />
-    </div>
+    </Field>
     {#if unavailable}
       <Notice tone="warning">
         Trakkin couldn't check what some libraries support. Your selections haven't changed.
-        {#snippet actions()}<Button
+        {#snippet actions()}
+          <Button
             size="sm"
             variant="ghost"
             onclick={retry}
           >
             Retry
-          </Button>{/snippet}
+          </Button>
+        {/snippet}
       </Notice>
     {/if}
   </div>
@@ -414,11 +413,17 @@ async function save() {
       role="status"
       class="min-w-0 flex-1 text-meta text-text-muted"
     >
-      {#if checking}Checking libraries&hellip;
-      {:else if dirty}Unsaved changes
-      {:else if !draft.enabled}On demand
-      {:else if draft.review}Review required
-      {:else}Automatic writes{/if}
+      {#if checking}
+        Checking libraries&hellip;
+      {:else if dirty}
+        Unsaved changes
+      {:else if !draft.enabled}
+        On demand
+      {:else if draft.review}
+        Review required
+      {:else}
+        Automatic writes
+      {/if}
     </span>
     <Button
       size="sm"

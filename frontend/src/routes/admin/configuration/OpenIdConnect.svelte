@@ -184,7 +184,8 @@ async function disconnect() {
               href={resolve("admin/users")}
             >
               Add a password in Users
-            </a> before disconnecting.
+            </a>
+            before disconnecting.
           {:else}
             Enable password sign-in before disconnecting.
           {/if}

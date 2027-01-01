@@ -26,8 +26,7 @@ let {
   onback,
 }: Props = $props();
 
-const minimumLength = 8;
-const hint = $props.id();
+const minLength = 8;
 let username = $state("");
 let currentPassword = $state("");
 let password = $state("");
@@ -90,27 +89,24 @@ async function submit(event: SubmitEvent) {
       />
     </Field>
   {/if}
-  <div class="space-y-1.5">
-    <Field label={passwordLabel}>
+  <Field
+    label={passwordLabel}
+    description={`Use at least ${minLength} characters.`}
+  >
+    {#snippet children(hint)}
       <TextInput
         bind:ref={passwordInput}
         name="password"
         type="password"
         autocomplete="new-password"
         bind:value={password}
-        minlength={minimumLength}
+        minlength={minLength}
         aria-describedby={hint}
         disabled={busy}
         required
       />
-    </Field>
-    <p
-      id={hint}
-      class="text-meta text-text-muted"
-    >
-      Use at least {minimumLength} characters.
-    </p>
-  </div>
+    {/snippet}
+  </Field>
   <Field label="Confirm password">
     <TextInput
       type="password"

@@ -3,7 +3,7 @@ import Archive from "@lucide/svelte/icons/archive";
 import Database from "@lucide/svelte/icons/database";
 import Download from "@lucide/svelte/icons/download";
 import Network from "@lucide/svelte/icons/network";
-import { LoadingState, TextInput, UnavailableState } from "@trakkin/svelte";
+import { LoadingState, PageSection, TextInput, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, onMount, tick } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import {
@@ -15,7 +15,6 @@ import {
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import AdminFrame from "#/routes/admin/AdminFrame.svelte";
-import AdminSection from "#/routes/admin/AdminSection.svelte";
 import Authentication from "#/routes/admin/configuration/Authentication.svelte";
 import NetworkSetting from "#/routes/admin/configuration/NetworkSetting.svelte";
 import OptionsForm from "#/routes/admin/configuration/OptionsForm.svelte";
@@ -66,16 +65,18 @@ async function saveOptions(options: SettingChange[]) {
 </script>
 
 <AdminFrame refresh={{ label: "Refresh configuration", loading: busy, onclick: load }}>
-  {#if error}<UnavailableState
+  {#if error}
+    <UnavailableState
       title="Configuration unavailable"
       description={error}
       onretry={load}
     />
-  {:else if !settings}<LoadingState label="Loading configuration&hellip;" />
+  {:else if !settings}
+    <LoadingState label="Loading configuration&hellip;" />
   {:else}
     {#key revision}
       <div class="page-gutter @container min-h-0 flex-1 space-y-7 overflow-y-auto py-4 sm:py-5">
-        <AdminSection
+        <PageSection
           title="Network"
           icon={Network}
           id="network"
@@ -106,13 +107,13 @@ async function saveOptions(options: SettingChange[]) {
               description="The IP address and port Trakkin listens on after a restart. Use 127.0.0.1 for local access or 0.0.0.0 for all IPv4 interfaces."
             />
           </SettingGrid>
-        </AdminSection>
+        </PageSection>
         <Authentication
           {settings}
           {busy}
           onsave={saveOptions}
         />
-        <AdminSection
+        <PageSection
           title="Database"
           icon={Database}
           id="database"
@@ -133,8 +134,8 @@ async function saveOptions(options: SettingChange[]) {
               />
             </SettingRow>
           </SettingGrid>
-        </AdminSection>
-        <AdminSection
+        </PageSection>
+        <PageSection
           title="Catalog recovery"
           icon={Archive}
           id="catalog-recovery"
@@ -152,8 +153,8 @@ async function saveOptions(options: SettingChange[]) {
               },
             ]}
           />
-        </AdminSection>
-        <AdminSection
+        </PageSection>
+        <PageSection
           title="Updates"
           icon={Download}
           id="updates"
@@ -177,7 +178,7 @@ async function saveOptions(options: SettingChange[]) {
               },
             ]}
           />
-        </AdminSection>
+        </PageSection>
       </div>
     {/key}
   {/if}

@@ -343,7 +343,7 @@ async function remove() {
             {:else}
               <span id="mapping-priority-help">
                 Drag to reorder. <span class="hidden sm:inline">Highest priority first.</span>
-                <span class="sr-only"> Press Enter, use the arrow keys, then Enter to save or Escape to cancel. </span>
+                <span class="sr-only">Press Enter, use the arrow keys, then Enter to save or Escape to cancel.</span>
               </span>
             {/if}
             <span class="ml-auto tabular-nums">
@@ -390,14 +390,16 @@ async function remove() {
             title="No shared mapping sources"
             description="Add a Git repository to follow a branch. Trakkin will check it for new mappings."
           >
-            {#snippet actions()}<Button
+            {#snippet actions()}
+              <Button
                 size="sm"
                 disabled={busy}
                 onclick={() => edit()}
                 icon={Plus}
               >
                 Add Git source
-              </Button>{/snippet}
+              </Button>
+            {/snippet}
           </EmptyState>
         {/if}
       </section>

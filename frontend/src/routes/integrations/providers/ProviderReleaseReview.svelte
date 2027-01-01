@@ -54,6 +54,17 @@ const metadata = $derived.by(() => {
   if (inspection.license) items.push(["License", inspection.license]);
   return items;
 });
+const details = $derived.by(() => {
+  const items: [string, string, boolean][] = [
+    ["Provider ID", inspection.providerId, true],
+    ["Target platform", inspection.platform, true],
+    ["Available platforms", inspection.platforms.join(", "), true],
+    ["Provider protocol", String(inspection.protocol), false],
+  ];
+  if (current && installed) items.push(["Installed binary digest", installed.binaryDigest, true]);
+  if (inspection.revision) items.push(["Revision", inspection.revision, true]);
+  return items;
+});
 const incompatibility = $derived(
   inspection.compatibility === "compatible"
     ? undefined
@@ -86,28 +97,36 @@ const incompatibility = $derived(
     {/if}
     <div class="min-w-0 space-y-1">
       <div class={["control-group flex-wrap", current ? "text-label" : "text-heading"]}>
-        {#if current}<h4 class="font-semibold">Current release</h4>
-        {:else}<h2 class="min-w-0 font-semibold wrap-anywhere text-text-primary">
+        {#if current}
+          <h4 class="font-semibold">Current release</h4>
+        {:else}
+          <h2 class="min-w-0 font-semibold wrap-anywhere text-text-primary">
             {name}
-          </h2>{/if}
+          </h2>
+        {/if}
         <Chip size="inline">v{inspection.version}</Chip>
-        {#if !incompatibility}<Chip
+        {#if !incompatibility}
+          <Chip
             size="inline"
             status
             tone="success"
           >
             Compatible
-          </Chip>{/if}
+          </Chip>
+        {/if}
       </div>
       {#if !current && source}
         <p class="text-meta wrap-anywhere text-text-muted">
-          {#if name !== key}<span class="font-mono">{key}</span> &middot;
+          {#if name !== key}
+            <span class="font-mono">{key}</span> &middot;
           {/if}{sourceLabel(source)}
         </p>
       {/if}
-      {#if inspection.description}<p class="text-label leading-5 wrap-anywhere text-text-secondary">
+      {#if inspection.description}
+        <p class="text-label leading-5 wrap-anywhere text-text-secondary">
           {inspection.description}
-        </p>{/if}
+        </p>
+      {/if}
     </div>
   </div>
 
@@ -126,18 +145,21 @@ const incompatibility = $derived(
       />
     {/if}
     <div class="min-w-0 space-y-1 wrap-anywhere">
-      {#if inspection.verificationError}<p
+      {#if inspection.verificationError}
+        <p
           role="alert"
           class="text-danger"
         >
           {inspection.verificationError}
         </p>
-      {:else if inspection.publisher}<p class="text-success">Verified publisher: {inspection.publisher}</p>
-      {:else}<p class="text-warning">
-          Publisher not verified. {matches
-            ? "Digest approved manually."
-            : "Your approval covers only the digest shown below."}
-        </p>{/if}
+      {:else if inspection.publisher}
+        <p class="text-success">Verified publisher: {inspection.publisher}</p>
+      {:else}
+        <p class="text-warning">
+          Publisher not verified.
+          {matches ? "Digest approved manually." : "Your approval covers only the digest shown below."}
+        </p>
+      {/if}
       {#if !matches}
         <p class="text-meta leading-4.5 text-warning">
           This provider runs with the same permissions as Trakkin and can access your connection credentials.
@@ -168,46 +190,21 @@ const incompatibility = $derived(
         note={installedNote}
       />
     {/if}
-    {#if !matches}<ReleaseDigest
+    {#if !matches}
+      <ReleaseDigest
         label="Release digest"
         value={inspection.indexDigest}
-      />{/if}
+      />
+    {/if}
   </div>
 
   <Disclosure
     label="Technical details"
     class="rounded-panel border border-border-subtle p-3"
   >
-    <dl class="mt-3 grid gap-3 border-t border-border-subtle pt-3 text-label wrap-anywhere @md:grid-cols-2">
-      <div class="col-span-full">
-        <dt class="text-meta text-text-muted">Provider ID</dt>
-        <dd class="mt-0.5 font-mono text-meta text-text-secondary">{inspection.providerId}</dd>
-      </div>
-      <div>
-        <dt class="text-meta text-text-muted">Target platform</dt>
-        <dd class="mt-0.5 font-mono text-text-secondary">{inspection.platform}</dd>
-      </div>
-      <div>
-        <dt class="text-meta text-text-muted">Available platforms</dt>
-        <dd class="mt-0.5 font-mono text-text-secondary">{inspection.platforms.join(", ")}</dd>
-      </div>
-      {#if current && installed}
-        <div class="col-span-full">
-          <dt class="text-meta text-text-muted">Installed binary digest</dt>
-          <dd class="mt-0.5 break-all font-mono text-meta text-text-secondary">{installed.binaryDigest}</dd>
-        </div>
-      {/if}
-      <div>
-        <dt class="text-meta text-text-muted">Provider protocol</dt>
-        <dd class="mt-0.5 text-label text-text-secondary">{inspection.protocol}</dd>
-      </div>
-      {#if inspection.revision}
-        <div class="col-span-full">
-          <dt class="text-meta text-text-muted">Revision</dt>
-          <dd class="mt-0.5 break-all font-mono text-meta text-text-secondary">{inspection.revision}</dd>
-        </div>
-      {/if}
-    </dl>
+    <div class="mt-3 border-t border-border-subtle pt-3">
+      <MetadataGrid items={details} />
+    </div>
   </Disclosure>
 
   {#if links.length}

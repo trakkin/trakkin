@@ -1,13 +1,13 @@
 <script lang="ts">
 import ChevronDown from "@lucide/svelte/icons/chevron-down";
 import {
+  type ArtworkImage,
   Chip,
+  type ChipTone,
   IconButton,
+  type IconComponent,
   MediaArtwork,
   Spinner,
-  type ArtworkImage,
-  type ChipTone,
-  type IconComponent,
 } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
 
@@ -108,7 +108,9 @@ function toggle() {
                 >
                   {name}
                 </button>
-              {:else}{name}{/if}
+              {:else}
+                {name}
+              {/if}
             </h3>
             <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-meta text-text-muted">{@render metadata()}</div>
           </div>

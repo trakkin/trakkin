@@ -9,6 +9,7 @@ import type { MappingDraft } from "@trakkin/mapping-editor";
 import {
   AlertDialog,
   Button,
+  DetailNavigation,
   EmptyState,
   LoadingState,
   NoResults,
@@ -34,9 +35,9 @@ import {
   saveMapping,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { mappingDraft, mappingDraftFrom, mappingFilters, mappingHref } from "#/lib/api/mappings.ts";
-import DetailNavigation from "#/lib/components/DetailNavigation.svelte";
+import { mappingDraft, mappingDraftFrom } from "#/lib/api/mappings.ts";
 import MappingEditor from "#/lib/components/mappings/MappingEditor.svelte";
+import { mappingHref } from "#/lib/presentation/links.ts";
 import {
   closeMappingEditor,
   mappingEditorQuery,
@@ -44,6 +45,7 @@ import {
   type MappingEditorQuery,
 } from "#/lib/state/mapping-editor.ts";
 import { currentUser } from "#/lib/state/session.ts";
+import { mappingFilters } from "#/routes/mappings/filters.ts";
 import MappingInspector from "#/routes/mappings/MappingInspector.svelte";
 import MappingNavigation from "#/routes/mappings/MappingNavigation.svelte";
 import MappingRow from "#/routes/mappings/MappingRow.svelte";
@@ -82,6 +84,7 @@ const pageRequest = latestRequest();
 const lifecycle = new AbortController();
 const currentPage = $derived(pages[pageIndex]);
 const query = $derived({ ...filters, limit: pageLimit });
+const selectedIndex = $derived(currentPage?.items.findIndex(({ claimId }) => claimId === selected?.claimId) ?? -1);
 
 onMount(() => {
   void loadState();
@@ -329,14 +332,16 @@ async function removeMapping() {
       sources={mappingSources}
       {filters}
     >
-      {#if $currentUser?.admin}<Button
+      {#if $currentUser?.admin}
+        <Button
           id="new-mapping"
           disabled={busy}
           onclick={() => openMappingEditor({ edit: null })}
           icon={Plus}
         >
           New mapping
-        </Button>{/if}
+        </Button>
+      {/if}
     </MappingSearch>
     {#if queryError && currentPage?.items.length}<Notice banner>{queryError}</Notice>{/if}
     {#if queryLoading && !currentPage}
@@ -366,12 +371,14 @@ async function removeMapping() {
           : "An administrator can add shared mappings."}
       >
         {#snippet actions()}
-          {#if $currentUser?.admin}<Button
+          {#if $currentUser?.admin}
+            <Button
               size="sm"
               href={resolve("mappings/sources?create=1")}
             >
               Add mapping source<ArrowRight size={14} />
-            </Button>{/if}
+            </Button>
+          {/if}
         {/snippet}
       </EmptyState>
     {:else}
@@ -454,10 +461,13 @@ async function removeMapping() {
     {#snippet navigation()}
       <DetailNavigation
         label="mapping"
-        position={currentPage?.items.findIndex((item) => item.claimId === claim.claimId) ?? -1}
+        position={selectedIndex}
         total={currentPage?.items.length ?? 0}
         disabled={busy || queryLoading || removeOpen || editorOpen}
-        onselect={selectMapping}
+        onprevious={selectedIndex > 0 ? () => selectMapping(selectedIndex - 1) : undefined}
+        onnext={selectedIndex + 1 < (currentPage?.items.length ?? 0)
+          ? () => selectMapping(selectedIndex + 1)
+          : undefined}
       />
     {/snippet}
   </MappingInspector>

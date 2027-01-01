@@ -12,6 +12,7 @@ import {
   type WritesPage,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
+import { isReviewable } from "#/lib/presentation/synchronization.ts";
 import RunArtwork from "#/routes/synchronization/RunArtwork.svelte";
 
 type Props = {
@@ -89,12 +90,14 @@ async function load(refresh = false) {
       banner
     >
       {error}
-      {#snippet actions()}<Button
+      {#snippet actions()}
+        <Button
           size="sm"
           onclick={() => load(!extra)}
         >
           Retry
-        </Button>{/snippet}
+        </Button>
+      {/snippet}
     </Notice>
   {:else if next}
     <Button
@@ -134,14 +137,14 @@ async function load(refresh = false) {
       </span>
       <span class="max-w-[48%] text-right text-label text-text-secondary tabular-nums">
         {countLabel(group.count, "change")}
-        {#if group.pending !== group.count && ["awaiting_review", "previewed"].includes(detail.run.status)}<span
-            class="block text-meta text-text-muted"
-          >
-            {group.pending} pending
-          </span>{/if}
-        {#if group.entries}<span class="block text-meta">
+        {#if group.pending !== group.count && isReviewable(detail.run.status)}
+          <span class="block text-meta text-text-muted">{group.pending} pending</span>
+        {/if}
+        {#if group.entries}
+          <span class="block text-meta">
             {countLabel(group.entries, "new entry", "new entries")}
-          </span>{/if}
+          </span>
+        {/if}
         {#if group.attention}<span class="block text-meta text-warning">{group.attention} to check</span>{/if}
       </span>
       <ChevronRight

@@ -7,11 +7,24 @@ import type {
   ObservedField,
   ProgressCounter,
   ProposedWrite,
+  Protection,
   RunStatus,
   RunTrigger,
 } from "#/lib/api/generated/client.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { formatProgress } from "#/lib/presentation/progress.ts";
+
+export function isPreparing(status: RunStatus) {
+  return status === "queued" || status === "planning";
+}
+
+export function isActive(status: RunStatus) {
+  return isPreparing(status) || status === "applying";
+}
+
+export function isReviewable(status: RunStatus) {
+  return status === "awaiting_review" || status === "previewed";
+}
 
 export function runTone(status: RunStatus) {
   switch (status) {
@@ -36,7 +49,14 @@ const runTriggers: Record<RunTrigger, string> = {
   edit: "Catalog edit",
   recovery: "Recovery",
 };
+
 export const triggerLabel = (trigger: RunTrigger) => runTriggers[trigger];
+
+export const lockOptions: { value: Protection; label: string }[] = [
+  { value: "until_sources_change", label: "Lock until sources change" },
+  { value: "permanent", label: "Lock permanently" },
+  { value: "none", label: "Don't lock" },
+];
 
 export const findingLabels: Record<FindingKind, string> = {
   no_destination_match: "No destination match",

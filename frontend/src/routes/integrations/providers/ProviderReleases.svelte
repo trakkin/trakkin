@@ -153,12 +153,14 @@ async function switchBack() {
     {#if review.error}
       <Notice tone="warning">
         {review.error}
-        {#snippet actions()}<Button
+        {#snippet actions()}
+          <Button
             size="sm"
             onclick={() => review.inspect()}
           >
             Retry inspection
-          </Button>{/snippet}
+          </Button>
+        {/snippet}
       </Notice>
     {:else}
       <p class="text-meta text-text-muted">
@@ -212,12 +214,15 @@ async function switchBack() {
   </div>
   {#if historyError}
     <Notice>
-      {historyError}{#snippet actions()}<Button
+      {historyError}
+      {#snippet actions()}
+        <Button
           size="sm"
           onclick={() => revision++}
         >
           Retry history
-        </Button>{/snippet}
+        </Button>
+      {/snippet}
     </Notice>
   {:else if !history}
     <LoadingState
@@ -245,13 +250,15 @@ async function switchBack() {
         </li>
       {/each}
     </ol>
-    {#if history.length > limit}<Button
+    {#if history.length > limit}
+      <Button
         size="sm"
         variant="ghost"
         onclick={() => (limit += 10)}
       >
         Show older versions
-      </Button>{/if}
+      </Button>
+    {/if}
   {/if}
 </section>
 <AlertDialog.Root

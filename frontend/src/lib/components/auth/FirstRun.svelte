@@ -69,7 +69,9 @@ async function create(credentials: Credentials) {
 }
 </script>
 
-<svelte:head><title>Set up Trakkin</title></svelte:head>
+<svelte:head>
+  <title>Set up Trakkin</title>
+</svelte:head>
 
 <AuthPanel
   step={step === "code" ? 1 : 2}
@@ -98,9 +100,11 @@ async function create(credentials: Credentials) {
             disabled={busy}
           />
         </Field>
-        {#if error}<Notice>{error}</Notice>{:else if failed}<Notice>
-            Sign-in failed. Enter your setup code to try again.
-          </Notice>{/if}
+        {#if error}
+          <Notice>{error}</Notice>
+        {:else if failed}
+          <Notice>Sign-in failed. Enter your setup code to try again.</Notice>
+        {/if}
         <Button
           type="submit"
           class="w-full"
@@ -108,7 +112,8 @@ async function create(credentials: Credentials) {
           loading={busy}
           disabled={!code.trim()}
         >
-          Continue <ArrowRight
+          Continue
+          <ArrowRight
             size={15}
             aria-hidden="true"
           />

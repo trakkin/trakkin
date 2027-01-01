@@ -4,10 +4,10 @@ import { page } from "$app/state";
 import Database from "@lucide/svelte/icons/database";
 import GitCompareArrows from "@lucide/svelte/icons/git-compare-arrows";
 import Hash from "@lucide/svelte/icons/hash";
-import { FilterSearch, FilterSwitch, PageToolbar, type FilterEditor } from "@trakkin/svelte";
+import { type FilterEditor, FilterSearch, FilterSwitch, PageToolbar } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
 import type { MappingSourceResponse } from "#/lib/api/generated/client.ts";
-import type { MappingFilters } from "#/lib/api/mappings.ts";
+import type { MappingFilters } from "#/routes/mappings/filters.ts";
 
 type Props = {
   sources: MappingSourceResponse[];

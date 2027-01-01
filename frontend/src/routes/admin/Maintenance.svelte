@@ -2,10 +2,9 @@
 import Box from "@lucide/svelte/icons/box";
 import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
 import Wrench from "@lucide/svelte/icons/wrench";
-import { Button } from "@trakkin/svelte";
+import { Button, PageSection } from "@trakkin/svelte";
 import { formatTimestamp } from "@trakkin/svelte/format";
 import { latestRelease, type Overview } from "#/lib/api/generated/client.ts";
-import AdminSection from "#/routes/admin/AdminSection.svelte";
 
 type Props = {
   overview: Overview;
@@ -28,7 +27,7 @@ async function check() {
 }
 </script>
 
-<AdminSection
+<PageSection
   title="Maintenance"
   icon={Wrench}
 >
@@ -41,17 +40,22 @@ async function check() {
     <div class="min-w-28 flex-1 space-y-1">
       <h3 class="text-label font-medium">Trakkin updates</h3>
       <p class="text-meta text-text-muted">
-        {#if release?.updateAvailable}Version {release.version} is available.
-        {:else if release && !failed}Trakkin is up to date.{/if}
+        {#if release?.updateAvailable}
+          Version {release.version} is available.
+        {:else if release && !failed}
+          Trakkin is up to date.
+        {/if}
         Last check &middot; {overview.releaseCheckedAt ? formatTimestamp(overview.releaseCheckedAt * 1000) : "Never"}
       </p>
     </div>
-    {#if release?.updateAvailable}<Button
+    {#if release?.updateAvailable}
+      <Button
         size="sm"
         href="https://github.com/trakkin/trakkin/releases/latest"
       >
         View release
-      </Button>{/if}
+      </Button>
+    {/if}
     <Button
       size="sm"
       icon={failed ? TriangleAlert : undefined}
@@ -65,4 +69,4 @@ async function check() {
       {failed ? "Check failed \u00b7 Retry" : "Check for updates"}
     </Button>
   </div>
-</AdminSection>
+</PageSection>

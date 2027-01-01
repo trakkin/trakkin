@@ -2,12 +2,11 @@
 import { resolve } from "$app/paths";
 import { Button } from "@trakkin/svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { catalogHref } from "#/lib/api/catalog.ts";
 import { findingItems, type Finding, type FindingItem, type Policy } from "#/lib/api/generated/client.ts";
-import { mappingHref } from "#/lib/api/mappings.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
+import { catalogHref, mappingHref } from "#/lib/presentation/links.ts";
 import { isSimpleReference } from "#/lib/presentation/synchronization.ts";
 import { currentUser } from "#/lib/state/session.ts";
 import FindingItemActions from "#/routes/synchronization/FindingItemActions.svelte";

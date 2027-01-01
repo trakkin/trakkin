@@ -18,7 +18,8 @@ import { countLabel } from "@trakkin/svelte/format";
 import { listActivity, type Activity as ActivityEvent, type TimelineFilter } from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
-import { activityFilters, activityGroups } from "#/lib/presentation/activity.ts";
+import { activityFilters } from "#/lib/presentation/activity.ts";
+import { groupByDay } from "#/lib/presentation/format.ts";
 import { dateBounds } from "#/lib/utils/date-range.ts";
 import ActivityDetails from "#/routes/activity/ActivityDetails.svelte";
 import ActivityRow from "#/routes/activity/ActivityRow.svelte";
@@ -30,10 +31,10 @@ let revision = $state(0);
 let selected = $state<string>();
 let collapsed = $state<string[]>([]);
 const timeline = new PagedResults<ActivityEvent, string>("Couldn't load activity.");
-const groups = $derived(activityGroups(timeline.items));
+const groups = $derived(groupByDay(timeline.items, ({ occurredAt }) => occurredAt));
 const visible = $derived(
   collapsed.length
-    ? groups.filter((group) => !collapsed.includes(group.key)).flatMap((group) => group.events)
+    ? groups.filter((group) => !collapsed.includes(group.key)).flatMap((group) => group.items)
     : timeline.items,
 );
 const position = $derived(selected ? visible.findIndex((event) => event.id === selected) : -1);
@@ -100,7 +101,7 @@ $effect(() => {
               class="h-px flex-1 bg-border-subtle"
               aria-hidden="true"
             ></span>
-            <span class="tabular-nums">{countLabel(group.events.length, "event")}</span>
+            <span class="tabular-nums">{countLabel(group.items.length, "event")}</span>
             <ChevronDown
               size={14}
               class="transition-transform group-aria-[expanded=false]:-rotate-90"
@@ -113,7 +114,7 @@ $effect(() => {
           hidden={!expanded}
           class="mt-2.5 space-y-2"
         >
-          {#each group.events as event (event.id)}
+          {#each group.items as event (event.id)}
             <ActivityRow
               {event}
               selected={selected === event.id}
@@ -123,8 +124,10 @@ $effect(() => {
         </ol>
       </section>
     {:else}
-      {#if timeline.loading}<LoadingState label="Loading activity&hellip;" />
-      {:else if timeline.error}<UnavailableState
+      {#if timeline.loading}
+        <LoadingState label="Loading activity&hellip;" />
+      {:else if timeline.error}
+        <UnavailableState
           title="Activity unavailable"
           description={timeline.error}
           onretry={() => revision++}
@@ -141,29 +144,34 @@ $effect(() => {
             title={!overview ? "No matching activity" : filter === "all" ? "No activity yet" : "No highlights yet"}
           >
             {#snippet actions()}
-              {#if range}<Button
+              {#if range}
+                <Button
                   size="sm"
                   onclick={() => (range = undefined)}
                 >
                   Clear dates
                 </Button>
-              {:else if filter !== "all"}<Button
+              {:else if filter !== "all"}
+                <Button
                   size="sm"
                   onclick={() => (filter = "all")}
                 >
                   View all activity
-                </Button>{/if}
+                </Button>
+              {/if}
             {/snippet}
           </EmptyState>
         {/snippet}
         {#if overview}<GettingStarted {empty} />{:else}{@render empty()}{/if}
       {/if}
     {/each}
-    {#if groups.length}<ResultsFooter
+    {#if groups.length}
+      <ResultsFooter
         results={timeline}
         loadingLabel="Loading activity&hellip;"
         moreLabel="Earlier activity"
-      />{/if}
+      />
+    {/if}
   </div>
 </PageFrame>
 

@@ -2,9 +2,10 @@
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Library from "@lucide/svelte/icons/library";
 import { MediaArtwork } from "@trakkin/svelte";
-import { catalogHref } from "#/lib/api/catalog.ts";
+import { joined } from "@trakkin/svelte/format";
 import type { MappingCatalogItem } from "#/lib/api/generated/client.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
+import { catalogHref } from "#/lib/presentation/links.ts";
 
 type Props = { items: MappingCatalogItem[] };
 
@@ -36,7 +37,7 @@ let { items }: Props = $props();
     <h4 class="text-meta font-medium text-text-muted">In catalog</h4>
     <div class="grid gap-2 @2xl:grid-cols-2">
       {#each items as item (item.reference)}
-        {const source = $derived([...new Set([item.connectionName, item.sourceName])].join(" \u00b7 "))}
+        {const source = $derived(joined(...new Set([item.connectionName, item.sourceName])))}
         <div class="min-w-0 rounded-control border border-border-subtle bg-white/2">
           <a
             class="group flex items-center gap-2 rounded-control px-2 py-1.5 hover:bg-white/5"

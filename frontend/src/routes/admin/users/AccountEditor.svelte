@@ -14,11 +14,11 @@ type Props = {
   open: boolean;
   account?: Account;
   title: string;
-  opener?: HTMLElement;
   onsaved: (message: string) => void;
+  onrestorefocus: (event: Event) => void;
 };
 
-let { open = $bindable(), account, title, opener, onsaved }: Props = $props();
+let { open = $bindable(), account, title, onsaved, onrestorefocus }: Props = $props();
 
 let busy = $state(false);
 
@@ -53,12 +53,7 @@ async function save(input: Credentials, currentPassword: string) {
     escapeKeydownBehavior={busy ? "ignore" : "close"}
     interactOutsideBehavior={busy ? "ignore" : "close"}
     onOpenAutoFocus={(event) => event.preventDefault()}
-    onCloseAutoFocus={(event) => {
-      if (opener?.isConnected) {
-        event.preventDefault();
-        opener.focus();
-      }
-    }}
+    onCloseAutoFocus={onrestorefocus}
   >
     <Dialog.Header
       {title}

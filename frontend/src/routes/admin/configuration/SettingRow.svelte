@@ -1,7 +1,6 @@
 <script lang="ts">
 import CircleHelp from "@lucide/svelte/icons/circle-help";
-import { CopyButton, IconButton } from "@trakkin/svelte";
-import { Popover } from "bits-ui";
+import { CopyButton, IconButton, Popover } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
 
 type Props = {
@@ -35,26 +34,24 @@ const hint = $derived(managed ? "Set by environment" : disabledReason);
               />
             {/snippet}
           </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Content
-              role="dialog"
-              aria-label={`About ${label}`}
-              align="start"
-              sideOffset={6}
-              collisionPadding={12}
-              class="z-50 w-[min(20rem,calc(100vw-1.5rem))] rounded-panel border border-border-strong bg-surface-overlay p-3 text-label leading-relaxed text-text-secondary shadow-lg outline-none"
-            >
-              {description}
-            </Popover.Content>
-          </Popover.Portal>
+          <Popover.Content
+            role="dialog"
+            aria-label={`About ${label}`}
+            align="start"
+            class="w-80 text-label leading-relaxed text-text-secondary"
+          >
+            {description}
+          </Popover.Content>
         </Popover.Root>
       {/if}
       {#if hint}<span class="ml-1 text-meta text-text-muted">{hint}</span>{/if}
     </div>
     {#if variable}
       <div class="flex min-w-[min(9rem,100%)] flex-1 items-center justify-end gap-0.5 text-text-muted">
-        <code class="min-w-0 select-all text-right font-mono text-[0.6875rem] wrap-anywhere">
-          {#each variable.split("_") as part, index}{#if index}_<wbr />{/if}{part}{/each}
+        <code class="min-w-0 select-all text-right font-mono text-meta wrap-anywhere">
+          {#each variable.split("_") as part, index}
+            {#if index}_<wbr />{/if}{part}
+          {/each}
         </code>
         <CopyButton
           iconOnly

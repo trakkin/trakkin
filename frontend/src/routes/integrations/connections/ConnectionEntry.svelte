@@ -418,7 +418,6 @@ function cancelDiscovery() {
               <SchemaFields
                 drafts={configuration}
                 fields={inspection.fields}
-                id={`${connection.id}-configuration`}
                 missing={configurationMissing}
                 onupdate={updateConfiguration}
                 savedSecrets={inspection.configuredSecretKeys}
@@ -435,7 +434,8 @@ function cancelDiscovery() {
               onsaved={onchecks}
             />
           {/if}
-          {#if callbackUrl}<section
+          {#if callbackUrl}
+            <section
               aria-label="Provider callbacks"
               class="page-gutter border-t border-border-subtle py-3"
             >
@@ -457,7 +457,8 @@ function cancelDiscovery() {
                   value={callbackUrl}
                 />
               </div>
-            </section>{/if}
+            </section>
+          {/if}
           <section class="page-gutter border-t border-border-subtle py-3">
             <h3 class="text-label font-medium text-text-primary">Authentication</h3>
             {#if authentication?.status === "completed"}
@@ -526,7 +527,6 @@ function cancelDiscovery() {
                 <SchemaFields
                   drafts={auth.drafts}
                   fields={authentication.prompt?.fields ?? []}
-                  id={`${connection.id}-authentication`}
                   missing={auth.missing}
                   onupdate={auth.update}
                 />
@@ -574,7 +574,6 @@ function cancelDiscovery() {
                 <SchemaFields
                   drafts={auth.drafts}
                   fields={method.fields}
-                  id={`${connection.id}-authentication`}
                   missing={auth.missing}
                   onupdate={auth.update}
                 />

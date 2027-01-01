@@ -1,5 +1,5 @@
 <script lang="ts">
-import { AlertDialog, LoadingState } from "@trakkin/svelte";
+import { AlertDialog, CheckboxField, LoadingState } from "@trakkin/svelte";
 import { getAbortSignal, onDestroy } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import type { Connection, ConnectionDeletionImpact } from "#/lib/api/connections.ts";
@@ -83,7 +83,7 @@ async function confirm() {
 >
   <AlertDialog.Confirm
     title={`Disconnect ${connection?.displayName ?? "connection"}?`}
-    confirmLabel={forget ? "Forget permanently" : "Disconnect"}
+    confirmLabel={forget ? "Forget connection" : "Disconnect account"}
     {busy}
     allowCloseWhileBusy
     disabled={blocked}
@@ -105,13 +105,12 @@ async function confirm() {
       {:else if impact && blocked}
         <p class="mt-4 text-label text-danger">Wait for library discovery to finish before disconnecting.</p>
       {:else if impact}
-        <label class="mt-4 flex gap-2 text-label">
-          <input
-            type="checkbox"
-            bind:checked={forget}
-            disabled={busy}
-          />Forget this connection and permanently delete its local libraries and policies
-        </label>
+        <CheckboxField
+          class="mt-4"
+          label="Forget this connection and permanently delete its local libraries and policies"
+          bind:checked={forget}
+          disabled={busy}
+        />
       {/if}
     {/snippet}
   </AlertDialog.Confirm>

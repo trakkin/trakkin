@@ -8,7 +8,8 @@ import { getAbortSignal, onDestroy, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import { loadSourceDirectory, type SourceDirectory } from "#/lib/api/source-directory.ts";
+import { loadSourceDirectory, type SourceDirectory, emptySourceDirectory } from "#/lib/api/source-directory.ts";
+import { focusReturn } from "#/lib/state/focus.ts";
 import { onCreateAction } from "#/lib/utils/create-action.svelte.ts";
 import FindingsPanel from "#/routes/synchronization/FindingsPanel.svelte";
 import PolicyOverview from "#/routes/synchronization/PolicyOverview.svelte";
@@ -18,7 +19,9 @@ import RunHistory from "#/routes/synchronization/RunHistory.svelte";
 
 type Editor = { policy?: Api.Policy; draft?: Api.PolicyDraft };
 
-let directory = $state<SourceDirectory>({ sources: [], unavailable: [] });
+const detailsRequest = latestRequest();
+const focus = focusReturn("create-policy");
+let directory = $state.raw<SourceDirectory>(emptySourceDirectory);
 let policies = $state<Api.Policy[]>([]);
 let editor = $state<Editor>();
 let form = $state<{ cancel: () => void }>();
@@ -32,10 +35,8 @@ let starting = $state<{ id: string; preview: boolean }>();
 let removal = $state<Api.Policy>();
 let deleting = $state(false);
 let deleteError = $state("");
-let deleteTrigger: HTMLElement | undefined;
 const section = $derived(page.url.searchParams.get("tab") === "findings" ? "findings" : "runs");
 const runParam = $derived(page.url.searchParams.get("run"));
-const detailsRequest = latestRequest();
 
 onCreateAction(
   () => !loading && !setupError,
@@ -116,7 +117,7 @@ async function save(draft: Api.PolicyDraft) {
 }
 
 function confirmRemove(policy: Api.Policy, trigger: HTMLElement) {
-  deleteTrigger = trigger;
+  focus.remember(trigger);
   deleteError = "";
   removal = policy;
 }
@@ -196,7 +197,8 @@ async function closeRun() {
   refresh={editor ? undefined : { label: "Refresh synchronization", loading, onclick: refresh }}
 >
   {#snippet actions()}
-    {#if editor}<Button
+    {#if editor}
+      <Button
         size="sm"
         variant="ghost"
         icon={ArrowLeft}
@@ -205,7 +207,8 @@ async function closeRun() {
       >
         <span class="hidden sm:inline">Back to policies</span>
         <span class="sm:hidden">Back</span>
-      </Button>{/if}
+      </Button>
+    {/if}
   {/snippet}
   {#key editor}
     {#if editor}
@@ -286,10 +289,7 @@ async function closeRun() {
     busy={deleting}
     error={deleteError}
     onconfirm={remove}
-    onCloseAutoFocus={(event) => {
-      event.preventDefault();
-      (deleteTrigger?.isConnected ? deleteTrigger : document.getElementById("create-policy"))?.focus();
-    }}
+    onCloseAutoFocus={focus.restore}
   >
     <strong>{removal?.draft.name}</strong> will no longer run. This can't be undone.
   </AlertDialog.Confirm>

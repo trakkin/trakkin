@@ -38,7 +38,9 @@ async function signIn(method: "password" | "oidc") {
 }
 </script>
 
-<svelte:head><title>Trakkin &middot; Sign in</title></svelte:head>
+<svelte:head>
+  <title>Trakkin &middot; Sign in</title>
+</svelte:head>
 
 <AuthPanel title="Sign in to Trakkin">
   {#if error}<Notice>{error}</Notice>{/if}

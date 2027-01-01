@@ -104,13 +104,15 @@ async function refresh(changed = false) {
         class="mt-3"
       >
         {error}
-        {#snippet actions()}<Button
+        {#snippet actions()}
+          <Button
             size="sm"
             variant="ghost"
             onclick={() => refresh()}
           >
             Retry details
-          </Button>{/snippet}
+          </Button>
+        {/snippet}
       </Notice>
     {/if}
     <Tabs.Content value="overview">
@@ -158,11 +160,13 @@ async function refresh(changed = false) {
       {/if}
     </Tabs.Content>
     <Tabs.Content value="mappings">
-      {#if visited.has("mappings")}<CatalogMappings
+      {#if visited.has("mappings")}
+        <CatalogMappings
           {sourceId}
           {sourceName}
           item={entry.item}
-        />{/if}
+        />
+      {/if}
     </Tabs.Content>
   </div>
 </Tabs.Root>

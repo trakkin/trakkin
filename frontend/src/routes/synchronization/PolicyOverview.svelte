@@ -15,6 +15,7 @@ import Trash from "@lucide/svelte/icons/trash";
 import { Button, Chip, EmptyState, IconButton, LoadingState, Panel, SectionHeading } from "@trakkin/svelte";
 import type { Policy } from "#/lib/api/generated/client.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
+import { libraryName } from "#/lib/presentation/connections.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { selections } from "#/lib/presentation/policy.ts";
 
@@ -36,19 +37,10 @@ let { policies, directory, loading, starting, oncreate, onduplicate, onstart, on
 
 const tab = $derived(page.url.searchParams.get("tab"));
 let collapsed = $derived(tab === "runs" || tab === "findings");
-const labels = $derived(
-  new Map(
-    [...directory.sources, ...directory.unavailable].map(({ source, connection }) => [
-      source.id,
-      `${connection.displayName} \u00b7 ${source.displayName}`,
-    ]),
-  ),
-);
 
 function describe(ids: string[]) {
-  const names = ids.map((source) => labels.get(source) ?? "Unavailable library");
-  const first = names[0] ?? "None";
-  return names.length > 1 ? `${first} +${names.length - 1}` : first;
+  const [first = "None", ...others] = ids.map((id) => libraryName(directory.byId.get(id)));
+  return { label: others.length ? `${first} +${others.length}` : first, title: [first, ...others].join(", ") };
 }
 </script>
 
@@ -94,6 +86,8 @@ function describe(ids: string[]) {
     {#each policies as policy (policy.id)}
       {const active = $derived(policy.activeRun)}
       {const data = $derived(policy.draft.request.selections ?? [{ data: "progress" }])}
+      {const sources = $derived(describe(policy.draft.request.sources))}
+      {const destinations = $derived(describe(policy.draft.request.destinations))}
       <Panel class="grid min-w-0 items-center gap-3 p-3 @2xl:grid-cols-[minmax(0,1fr)_auto]">
         <div class="min-w-0 space-y-1.5">
           <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-label">
@@ -106,9 +100,9 @@ function describe(ids: string[]) {
           <p class="flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-text-secondary">
             <span
               class="wrap-anywhere"
-              title={policy.draft.request.sources.map((id) => labels.get(id)).join(", ")}
+              title={sources.title}
             >
-              {describe(policy.draft.request.sources)}
+              {sources.label}
             </span>
             <ArrowRight
               size={13}
@@ -117,9 +111,9 @@ function describe(ids: string[]) {
             />
             <span
               class="wrap-anywhere"
-              title={policy.draft.request.destinations.map((id) => labels.get(id)).join(", ")}
+              title={destinations.title}
             >
-              {describe(policy.draft.request.destinations)}
+              {destinations.label}
             </span>
           </p>
           <p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-text-muted">
@@ -143,9 +137,11 @@ function describe(ids: string[]) {
                 aria-hidden="true"
               />History
             </a>
-            {#if policy.nextRunAt}<span class="inline-flex items-center gap-1">
+            {#if policy.nextRunAt}
+              <span class="inline-flex items-center gap-1">
                 <Clock3 size={12} />Next run {formatInstant(policy.nextRunAt)}
-              </span>{/if}
+              </span>
+            {/if}
           </p>
         </div>
         <div class="control-group flex-wrap @2xl:justify-end">
@@ -212,24 +208,31 @@ function describe(ids: string[]) {
         </div>
       </Panel>
     {:else}
-      {#if loading}<LoadingState
+      {#if loading}
+        <LoadingState
           inline
           label="Loading policies&hellip;"
         />
-      {:else}<EmptyState
+      {:else}
+        <EmptyState
           icon={GitMerge}
           title="No policies yet"
           description={directory.sources.length < 2
             ? "Select at least two libraries in Connections before creating a policy."
             : "A policy sets which libraries to read from and what to update in each destination."}
         >
-          {#snippet actions()}{#if directory.sources.length < 2}<Button
+          {#snippet actions()}
+            {#if directory.sources.length < 2}
+              <Button
                 href={resolve("integrations/connections")}
                 size="sm"
               >
                 Manage connections<ArrowRight size={14} />
-              </Button>{/if}{/snippet}
-        </EmptyState>{/if}
+              </Button>
+            {/if}
+          {/snippet}
+        </EmptyState>
+      {/if}
     {/each}
   {/if}
 </section>

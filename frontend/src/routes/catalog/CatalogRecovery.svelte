@@ -1,6 +1,7 @@
 <script lang="ts">
 import History from "@lucide/svelte/icons/history";
-import { Button, Checkbox, Chip, Dialog, LoadingState, Notice, Tabs, TextInput } from "@trakkin/svelte";
+import { Button, CheckboxField, Chip, Dialog, Notice, Tabs, TextInput } from "@trakkin/svelte";
+import { joined } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { getErrorMessage } from "#/lib/api/client.ts";
@@ -8,6 +9,7 @@ import * as Api from "#/lib/api/generated/client.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
+import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
 
@@ -126,7 +128,7 @@ function close() {
       closeLabel="Close recovery"
       onclose={close}
     />
-    <div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-(--dialog-padding)">
+    <Dialog.Body class="space-y-(--section-gap)">
       {#if !key}
         <Tabs.Root
           value={tab}
@@ -159,9 +161,11 @@ function close() {
         {/if}
         {#if lockError}<Notice tone="warning">{lockError}</Notice>{/if}
       {/if}
-      {#if !available}<Notice tone="warning">
+      {#if !available}
+        <Notice tone="warning">
           Saved values are available offline. Reconnect or select this library to restore them.
-        </Notice>{/if}
+        </Notice>
+      {/if}
       {#if showingCheckpoints}
         <p class="text-meta text-text-muted">
           A checkpoint records what Trakkin last observed. A complete scan is required before a library restore.
@@ -174,16 +178,16 @@ function close() {
               onclick={() => (checkpoint = point)}
             >
               <span class="block text-label font-medium">
-                {formatInstant(point.capturedAt)} &middot; {point.runId
-                  ? "Before changes"
-                  : point.scanId
-                    ? "Scan complete"
-                    : "Before provider change"}
+                {formatInstant(point.capturedAt)} &middot;
+                {point.runId ? "Before changes" : point.scanId ? "Scan complete" : "Before provider change"}
               </span>
               <span class="block text-meta text-text-secondary">
-                {point.complete ? "Complete" : "Partial \u00b7 item history only"} &middot; Revision {point.revision}{point.providerVersion
-                  ? " \u00b7 v" + point.providerVersion
-                  : ""}
+                {joined(
+                  point.complete ? "Complete" : "Partial",
+                  !point.complete && "item history only",
+                  `Revision ${point.revision}`,
+                  point.providerVersion && `v${point.providerVersion}`,
+                )}
               </span>
             </button>
             {#if checkpoint?.id === point.id}
@@ -195,11 +199,13 @@ function close() {
           </div>
         {/each}
       {:else}
-        {#if !key}<TextInput
+        {#if !key}
+          <TextInput
             aria-label={available ? "Search removed entries" : "Search saved entries"}
             placeholder="Search saved titles"
             bind:value={search}
-          />{/if}
+          />
+        {/if}
         {#each versions.items as version (JSON.stringify([version.item.key, version.revision]))}
           {const item = $derived(version.item)}
           <div class="space-y-3 border-b border-border-subtle pb-3">
@@ -222,15 +228,19 @@ function close() {
                   {item.title || item.key} &middot; {formatInstant(version.observedAt)}
                 </span>
                 <span class="block text-meta text-text-secondary">
-                  Revision {version.revision} &middot; {version.writeId
-                    ? "Confirmed change"
-                    : version.scanId
-                      ? "Scan"
-                      : "Observation"}{version.providerVersion ? " \u00b7 v" + version.providerVersion : ""}
+                  {joined(
+                    `Revision ${version.revision}`,
+                    version.writeId ? "Confirmed change" : version.scanId ? "Scan" : "Observation",
+                    version.providerVersion && `v${version.providerVersion}`,
+                  )}
                 </span>
-                {#if version.retired}<Chip size="inline">Unavailable</Chip>
-                {:else if !item.state?.tracked}<Chip size="inline">{item.state ? "Untracked" : "No user state"}</Chip>
-                {:else if !version.validUntil}<Chip size="inline">Current</Chip>{/if}
+                {#if version.retired}
+                  <Chip size="inline">Unavailable</Chip>
+                {:else if !item.state?.tracked}
+                  <Chip size="inline">{item.state ? "Untracked" : "No user state"}</Chip>
+                {:else if !version.validUntil}
+                  <Chip size="inline">Current</Chip>
+                {/if}
               </button>
               {#if selected?.revision === version.revision && item.state?.tracked && !version.retired}
                 {#each item.state.fields as field (fieldKey(field.field))}
@@ -240,23 +250,19 @@ function close() {
                       (a) => a.kind === "counter" && field.field.kind === "progress" && a.field === field.field.axis,
                     ),
                   )}
-                  <label class="flex items-start gap-2 text-label">
-                    <Checkbox
-                      checked={fields.has(id)}
-                      onCheckedChange={(checked) => {
-                        if (checked) fields.set(id, field.field);
-                        else fields.delete(id);
-                      }}
-                    />
-                    <span class="min-w-0 flex-1 wrap-anywhere">
-                      {fieldLabel(field.field)} &middot; {valueLabel(
-                        field.value,
-                        counter?.kind === "counter" ? counter : undefined,
-                      )}
-                      {#if field.field.kind === "rating" && item.ratingScale}
-                        ({item.ratingScale.minimum}&ndash;{item.ratingScale.maximum}){/if}
-                    </span>
-                  </label>
+                  {const value = $derived(valueLabel(field.value, counter?.kind === "counter" ? counter : undefined))}
+                  {const scale = $derived(field.field.kind === "rating" ? item.ratingScale : undefined)}
+                  <CheckboxField
+                    label={joined(
+                      fieldLabel(field.field),
+                      scale ? `${value} (${scale.minimum}\u2013${scale.maximum})` : value,
+                    )}
+                    checked={fields.has(id)}
+                    onCheckedChange={(checked) => {
+                      if (checked) fields.set(id, field.field);
+                      else fields.delete(id);
+                    }}
+                  />
                 {/each}
                 <RecoveryAction
                   disabled={!available || locked !== false || !fields.size}
@@ -273,30 +279,21 @@ function close() {
           </div>
         {/each}
       {/if}
-      {#if page.loading}<LoadingState
-          inline
-          label="Loading history&hellip;"
-        />
-      {:else if page.error}<Notice tone="warning">
-          {page.error}
-          {#snippet actions()}<Button
-              size="sm"
-              onclick={() => page.load()}
-            >
-              Retry
-            </Button>{/snippet}
-        </Notice>
-      {:else if !page.items.length}<p class="text-label text-text-muted">No saved history found.</p>
-      {:else if page.cursor}<Button
-          size="sm"
-          onclick={() => page.load()}
-        >
-          Load more
-        </Button>
-      {:else if showingCheckpoints}<p class="text-meta text-text-muted">
-          Oldest retained checkpoint &middot; {formatInstant(checkpoints.items.at(-1)!.capturedAt)}
-        </p>
+      <ResultsFooter
+        results={page}
+        loadingLabel="Loading history&hellip;"
+        moreLabel={key || showingCheckpoints ? "Load older versions" : "Load more entries"}
+      />
+      {#if !page.loading && !page.error && !page.cursor}
+        {const oldest = $derived(checkpoints.items.at(-1))}
+        {#if !page.items.length}
+          <p class="text-label text-text-muted">No saved history found.</p>
+        {:else if showingCheckpoints && oldest}
+          <p class="text-meta text-text-muted">
+            Oldest retained checkpoint &middot; {formatInstant(oldest.capturedAt)}
+          </p>
+        {/if}
       {/if}
-    </div>
+    </Dialog.Body>
   </Dialog.Drawer>
 </Dialog.Root>

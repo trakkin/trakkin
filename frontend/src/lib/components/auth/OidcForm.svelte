@@ -71,15 +71,20 @@ async function submit(event: SubmitEvent) {
         disabled={busy}
       />
     </Field>
-    <Field label="Client secret">
-      <TextInput
-        type="password"
-        bind:value={clientSecret}
-        autocomplete="off"
-        disabled={busy}
-      />
+    <Field
+      label="Client secret"
+      description="Leave blank for a public client."
+    >
+      {#snippet children(hint)}
+        <TextInput
+          type="password"
+          bind:value={clientSecret}
+          autocomplete="off"
+          aria-describedby={hint}
+          disabled={busy}
+        />
+      {/snippet}
     </Field>
-    <p class="-mt-2 text-meta text-text-muted">Leave blank for a public client.</p>
   {/if}
   <p class="text-label text-text-muted">Sign in with the account you want to use as administrator.</p>
   {#if error}<Notice>{error}</Notice>{/if}

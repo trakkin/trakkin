@@ -1,5 +1,6 @@
 <script lang="ts">
 import Server from "@lucide/svelte/icons/server";
+import { joined } from "@trakkin/svelte/format";
 import type { Activity } from "#/lib/api/generated/client.ts";
 
 type Props = { event: Activity; detailed?: boolean };
@@ -14,7 +15,7 @@ const names = $derived([...new Set([event.connectionName, event.sourceName].filt
 {#if names.length}
   <span
     class="inline-flex min-w-0 items-center gap-1.5 font-medium text-text-secondary"
-    title={names.join(" \u00b7 ")}
+    title={joined(...names)}
   >
     {#if icon && failed !== icon}
       <img
@@ -31,6 +32,6 @@ const names = $derived([...new Set([event.connectionName, event.sourceName].filt
         class="shrink-0 text-text-muted"
       />
     {/if}
-    <span class={detailed ? "wrap-anywhere" : "truncate"}>{detailed ? names.join(" \u00b7 ") : names[0]}</span>
+    <span class={detailed ? "wrap-anywhere" : "truncate"}>{detailed ? joined(...names) : names[0]}</span>
   </span>
 {/if}

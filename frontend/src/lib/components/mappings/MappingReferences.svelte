@@ -2,7 +2,7 @@
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import Link2 from "@lucide/svelte/icons/link-2";
 import type { ItemIdentifier } from "#/lib/api/generated/client.ts";
-import { mappingHref } from "#/lib/api/mappings.ts";
+import { mappingHref } from "#/lib/presentation/links.ts";
 
 type Props = { references: (string | ItemIdentifier)[]; ordered?: boolean };
 

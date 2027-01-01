@@ -8,8 +8,6 @@ import ScanLine from "@lucide/svelte/icons/scan-line";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import type { Activity } from "#/lib/api/generated/client.ts";
 
-type ActivityGroup = { key: string; title: string; date: string; events: Activity[] };
-
 export const activityFilters = [
   { value: "highlights", label: "Highlights" },
   { value: "all", label: "All activity" },
@@ -47,34 +45,4 @@ export function activityStyle(event: Activity) {
   if (event.kind === "run") return { icon: GitMerge, tone: "accent" } as const;
   if (event.kind === "scan") return { icon: ScanLine, tone: "neutral" } as const;
   return { icon: ArrowUpRight, tone: "neutral" } as const;
-}
-
-export function activityGroups(events: Activity[]): ActivityGroup[] {
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const groups = new Map<string, ActivityGroup>();
-  for (const event of events) {
-    const date = new Date(event.occurredAt);
-    const key = date.toDateString();
-    const group = groups.get(key);
-    if (group) group.events.push(event);
-    else
-      groups.set(key, {
-        key,
-        title:
-          key === today.toDateString()
-            ? "Today"
-            : key === yesterday.toDateString()
-              ? "Yesterday"
-              : date.toLocaleDateString(undefined, { weekday: "long" }),
-        date: date.toLocaleDateString(undefined, {
-          month: "short",
-          day: "numeric",
-          year: date.getFullYear() !== today.getFullYear() ? "numeric" : undefined,
-        }),
-        events: [event],
-      });
-  }
-  return [...groups.values()];
 }

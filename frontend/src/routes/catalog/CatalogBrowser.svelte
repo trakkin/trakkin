@@ -11,6 +11,7 @@ import ScanLine from "@lucide/svelte/icons/scan-line";
 import {
   Button,
   Chip,
+  DetailNavigation,
   EmptyState,
   FilterSwitch,
   IconButton,
@@ -24,13 +25,14 @@ import {
   Trail,
   UnavailableState,
 } from "@trakkin/svelte";
+import { joined } from "@trakkin/svelte/format";
 import { onMount, untrack } from "svelte";
 import type { CatalogEntry } from "#/lib/api/catalog.ts";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import { getCatalog, type Item } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
-import DetailNavigation from "#/lib/components/DetailNavigation.svelte";
+import { libraryName } from "#/lib/presentation/connections.ts";
 import { CatalogPages, type CatalogWindow } from "#/routes/catalog/catalog-pages.ts";
 import { catalogScan } from "#/routes/catalog/catalog-scan.svelte.ts";
 import CatalogDetails from "#/routes/catalog/CatalogDetails.svelte";
@@ -350,7 +352,7 @@ function changeView(value: string) {
     {#each data.unavailable as entry (entry.source.id)}
       <div class="flex items-center justify-between gap-2 py-1">
         <span>
-          {entry.connection.displayName} &middot; {entry.source.displayName} &middot; {entry.source.accountDisplayName}
+          {joined(libraryName(entry), entry.source.accountDisplayName)}
         </span>
         <CatalogRecovery
           sourceId={entry.source.id}
@@ -368,7 +370,8 @@ function changeView(value: string) {
     title="No sources selected"
     description="In Connections, select a library and choose Save and scan."
   >
-    {#snippet actions()}<Button
+    {#snippet actions()}
+      <Button
         href={resolve("integrations/connections")}
         size="sm"
       >
@@ -376,7 +379,8 @@ function changeView(value: string) {
           aria-hidden="true"
           size={14}
         />
-      </Button>{/snippet}
+      </Button>
+    {/snippet}
   </EmptyState>
 {:else}
   <PageToolbar label="Catalog navigation">
@@ -467,12 +471,14 @@ function changeView(value: string) {
         title="Library unavailable"
         description="Check whether this library is still listed in Connections."
       >
-        {#snippet actions()}<Button
+        {#snippet actions()}
+          <Button
             href={resolve("integrations/connections")}
             size="sm"
           >
             Manage connections
-          </Button>{/snippet}
+          </Button>
+        {/snippet}
       </EmptyState>
     {:else}
       <div
@@ -502,13 +508,15 @@ function changeView(value: string) {
             icon={Layers}
             title="No catalog entries"
           >
-            {#snippet actions()}<Button
+            {#snippet actions()}
+              <Button
                 size="sm"
                 onclick={scan.start}
                 icon={ScanLine}
               >
                 Scan library
-              </Button>{/snippet}
+              </Button>
+            {/snippet}
           </EmptyState>
         {:else}
           <CatalogListing
@@ -548,7 +556,8 @@ function changeView(value: string) {
           position={selectedIndex}
           total={entries.length}
           disabled={paging}
-          onselect={selectEntry}
+          onprevious={selectedIndex > 0 ? () => selectEntry(selectedIndex - 1) : undefined}
+          onnext={selectedIndex + 1 < entries.length ? () => selectEntry(selectedIndex + 1) : undefined}
         />
         <IconButton
           label="Scan source"

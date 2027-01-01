@@ -23,6 +23,7 @@ import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
+import { focusReturn } from "#/lib/state/focus.ts";
 import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 import AccountEditor from "#/routes/admin/users/AccountEditor.svelte";
 
@@ -40,6 +41,7 @@ const statuses = [
   { value: "disabled", label: "Disabled" },
 ];
 const request = latestRequest();
+const focus = focusReturn();
 let users = $state.raw<Account[]>();
 let loading = $state(false);
 let loadError = $state("");
@@ -48,7 +50,6 @@ let status = $state("all");
 let selected = $state<Account>();
 let editing = $state(false);
 let editingAccount = $state<Account>();
-let opener = $state<HTMLElement>();
 let message = $state("");
 let confirming = $state(false);
 let confirmation = $state<Confirmation>();
@@ -90,7 +91,7 @@ async function load() {
 }
 
 function edit(account?: Account) {
-  if (!selected && document.activeElement instanceof HTMLElement) opener = document.activeElement;
+  if (!selected) focus.remember();
   selected = undefined;
   editingAccount = account;
   message = "";
@@ -203,7 +204,7 @@ async function confirm() {
                   class="block max-w-52 cursor-pointer truncate text-left font-medium hover:underline"
                   title={user.name}
                   onclick={(event) => {
-                    opener = event.currentTarget;
+                    focus.remember(event.currentTarget);
                     selected = user;
                   }}
                 >
@@ -237,20 +238,22 @@ async function confirm() {
                 {:else}
                   <DropdownMenu.Root>
                     <DropdownMenu.Trigger>
-                      {#snippet child({ props })}<IconButton
+                      {#snippet child({ props })}
+                        <IconButton
                           {...props}
                           icon={Ellipsis}
                           size="xs"
                           label={`Actions for ${user.name}`}
-                        />{/snippet}
+                        />
+                      {/snippet}
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Content align="end">
-                      {#if user.password}<DropdownMenu.Item onSelect={() => edit(user)}>
-                          Reset password
-                        </DropdownMenu.Item>{/if}
-                      {#if user.activeSessions}<DropdownMenu.Item onSelect={() => ask(user, "revoke")}>
-                          Sign out everywhere
-                        </DropdownMenu.Item>{/if}
+                      {#if user.password}
+                        <DropdownMenu.Item onSelect={() => edit(user)}>Reset password</DropdownMenu.Item>
+                      {/if}
+                      {#if user.activeSessions}
+                        <DropdownMenu.Item onSelect={() => ask(user, "revoke")}>Sign out everywhere</DropdownMenu.Item>
+                      {/if}
                       <DropdownMenu.Item onSelect={() => ask(user, "access")}>
                         {user.disabled ? "Enable account" : "Disable account"}
                       </DropdownMenu.Item>
@@ -289,9 +292,9 @@ async function confirm() {
         closeLabel="Close account details"
         onclose={() => (selected = undefined)}
       >
-        {#snippet description()}{detail.admin ? "Administrator" : "Member"} &middot; {detail.disabled
-            ? "Disabled"
-            : "Active"}{/snippet}
+        {#snippet description()}
+          {detail.admin ? "Administrator" : "Member"} &middot; {detail.disabled ? "Disabled" : "Active"}
+        {/snippet}
       </Dialog.Header>
       <Dialog.Body>
         <MetadataGrid
@@ -321,11 +324,11 @@ async function confirm() {
   bind:open={editing}
   account={editingAccount}
   title={editingAccount ? passwordAction(editingAccount) : "Create account"}
-  {opener}
   onsaved={(result) => {
     message = result;
     void load();
   }}
+  onrestorefocus={focus.restore}
 />
 
 {#if confirmation}

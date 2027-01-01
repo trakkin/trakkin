@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Checkbox, Field, Select, Switch } from "@trakkin/svelte";
+import { CheckboxField, Field, Select, Switch } from "@trakkin/svelte";
 import type { providerReleaseWorkflow } from "#/routes/integrations/providers/provider-release-workflow.svelte.ts";
 
 type Props = {
@@ -33,17 +33,12 @@ const automatic = $derived(release.policy === "automatic");
         />
       </Field>
       {#if !release.installed}
-        <label
-          class="control-group min-h-4 cursor-pointer text-meta text-text-secondary has-disabled:cursor-not-allowed"
-        >
-          <Checkbox
-            title="Pin this version and digest"
-            disabled={!release.inspection}
-            checked={pinned}
-            onCheckedChange={(checked) => (release.policy = checked ? "pinned" : "manual")}
-          />
-          Pin this version and digest
-        </label>
+        <CheckboxField
+          label="Pin this version and digest"
+          disabled={!release.inspection}
+          checked={pinned}
+          onCheckedChange={(checked) => (release.policy = checked ? "pinned" : "manual")}
+        />
       {/if}
     </div>
     {#if release.installed}
@@ -58,10 +53,10 @@ const automatic = $derived(release.policy === "automatic");
           <span
             class="control-group control-size cursor-pointer justify-between rounded-control bg-surface-raised px-2.5 ring-1 ring-border-subtle ring-inset hover:ring-border-strong has-disabled:cursor-not-allowed"
           >
-            Automatic verified updates
+            Automatic updates
             <Switch
               size="md"
-              aria-label="Automatic verified updates"
+              aria-label="Automatic updates"
               aria-describedby={hintId}
               checked={automatic}
               disabled={!release.verified || pinned}
@@ -73,12 +68,19 @@ const automatic = $derived(release.policy === "automatic");
           id={hintId}
           class="text-meta text-text-muted"
         >
-          {#if release.loading}Checking publisher&hellip;
-          {:else if !release.inspection}Release not available.
-          {:else if pinned}Unpin to allow updates.
-          {:else if !release.verified}Requires a verified publisher.
-          {:else if automatic}Verified releases install automatically.
-          {:else}Review each update before installing.{/if}
+          {#if release.loading}
+            Checking publisher&hellip;
+          {:else if !release.inspection}
+            Release not available.
+          {:else if pinned}
+            Unpin to allow updates.
+          {:else if !release.verified}
+            Requires a verified publisher.
+          {:else if automatic}
+            Verified releases install automatically.
+          {:else}
+            Review each update before installing.
+          {/if}
         </p>
       </div>
     {/if}

@@ -1,21 +1,8 @@
-import { resolve } from "$app/paths";
-import { filterBy } from "@trakkin/svelte/filters";
 import * as Api from "#/lib/api/generated/client.ts";
 import { pollTask } from "#/lib/api/polling.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
 
 export type { Entry as CatalogEntry, Page as CatalogPage } from "#/lib/api/generated/client.ts";
-
-export function catalogHref(connectionId: string, sourceId?: string, itemKey?: string | null) {
-  const params = new URLSearchParams({ connection: connectionId });
-  if (sourceId) params.set("source", sourceId);
-  if (itemKey) {
-    params.set("scope", "descendants");
-    params.set("filter", filterBy("key", "eq", itemKey));
-    params.set("entry", itemKey);
-  }
-  return resolve(`catalog?${params}`);
-}
 
 export const getCatalogItem = (source: string, key: string, signal?: AbortSignal) =>
   Api.getItem(source, utf8Hex(key), { signal });

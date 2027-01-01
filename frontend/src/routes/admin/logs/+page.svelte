@@ -21,6 +21,7 @@ import { getErrorMessage } from "#/lib/api/client.ts";
 import { downloadLogs, listLogs, type LogEntryResponse as LogEntry } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { streamLogs } from "#/lib/api/logs.ts";
+import { saveFile } from "#/lib/presentation/download.ts";
 import {
   inlineFields,
   levelClass,
@@ -66,7 +67,6 @@ let lastUpdatedAt = $state<Date | null>(null);
 let logViewport = $state<HTMLDivElement>();
 let showLatest = $state(false);
 let stopStream: (() => void) | undefined;
-let downloadUrl: string | undefined;
 const normalizedSearch = $derived(searchQuery.trim().toLowerCase());
 const filteredEntries = $derived(
   entries.filter((entry) => {
@@ -82,7 +82,6 @@ onDestroy(() => {
   refreshRequest.cancel();
   historyRequest.cancel();
   downloadRequest.cancel();
-  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
   stopStreaming();
 });
 
@@ -92,15 +91,7 @@ async function downloadDiagnostics() {
   error = "";
   const signal = downloadRequest.start();
   try {
-    const response = await downloadLogs({ signal });
-    const content = await response.blob();
-    if (signal.aborted) return;
-    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
-    downloadUrl = URL.createObjectURL(content);
-    const anchor = document.createElement("a");
-    anchor.href = downloadUrl;
-    anchor.download = "trakkin.logs.jsonl";
-    anchor.click();
+    await saveFile(await downloadLogs({ signal }), "trakkin.logs.jsonl");
   } catch (cause) {
     if (!signal.aborted) error = getErrorMessage(cause, "Couldn't download logs.");
   } finally {
@@ -381,12 +372,14 @@ function entryKey(entry: LogEntry, index: number) {
             >
               {streamLabels[liveStatus]}
             </Chip>
-            {#if showLatest && logViewport}<IconButton
+            {#if showLatest && logViewport}
+              <IconButton
                 label="Jump to latest logs"
                 size="xs"
                 onclick={scrollToLatest}
                 icon={ArrowDownToLine}
-              />{/if}
+              />
+            {/if}
             <IconButton
               onclick={downloadDiagnostics}
               loading={downloading}

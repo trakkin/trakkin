@@ -52,11 +52,13 @@ const images = $derived(artworkImages(event.artwork, "portrait"));
     class="@container flex min-w-0 cursor-pointer items-center gap-2 rounded-panel border border-border-subtle bg-surface-raised/55 p-2 text-left outline-none hover:border-border-strong hover:bg-surface-selected focus-visible:ring-2 focus-visible:ring-accent data-[selected=true]:border-accent/30 data-[selected=true]:bg-surface-raised sm:gap-3 sm:px-3"
     onclick={oninspect}
   >
-    {#if images.length}<MediaArtwork
+    {#if images.length}
+      <MediaArtwork
         frame="thumbnail"
         class="w-8 shrink-0 @sm:w-9"
         {images}
-      />{/if}
+      />
+    {/if}
     <div
       class="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 @sm:grid @sm:grid-cols-[minmax(0,1fr)_auto] @sm:gap-x-3"
     >
@@ -83,11 +85,11 @@ const images = $derived(artworkImages(event.artwork, "portrait"));
           {sentenceLabel(event.status)}
         </Chip>
       {/if}
-      {#if event.summary}<p
-          class="col-start-1 line-clamp-2 basis-full text-meta leading-4.5 wrap-anywhere text-text-secondary"
-        >
+      {#if event.summary}
+        <p class="col-start-1 line-clamp-2 basis-full text-meta leading-4.5 wrap-anywhere text-text-secondary">
           {event.summary}
-        </p>{/if}
+        </p>
+      {/if}
     </div>
     <ChevronRight
       size={14}

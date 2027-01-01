@@ -5,12 +5,13 @@ import ScanLine from "@lucide/svelte/icons/scan-line";
 import { Button, Checkbox, Notice } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { onDestroy } from "svelte";
-import { catalogHref, requireCompletedScan, waitForScan } from "#/lib/api/catalog.ts";
+import { requireCompletedScan, waitForScan } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionSource } from "#/lib/api/connections.ts";
 import { startScan } from "#/lib/api/generated/client.ts";
 import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
 import { sourceSummary } from "#/lib/presentation/connections.ts";
+import { catalogHref } from "#/lib/presentation/links.ts";
 
 type Props = {
   source: ConnectionSource;

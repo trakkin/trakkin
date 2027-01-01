@@ -97,8 +97,11 @@ async function submit(event: SubmitEvent) {
       </p>
     {/if}
     {#if insecure}<Notice tone="warning">HTTP sends passwords and session cookies without encryption.</Notice>{/if}
-    {#if pending}<Notice tone="warning">Restart Trakkin to use <code>{value ?? fallback}</code>.</Notice>
-    {:else if saved && !changed}<Notice tone="success">Saved. No restart needed.</Notice>{/if}
+    {#if pending}
+      <Notice tone="warning">Restart Trakkin to use <code>{value ?? fallback}</code>.</Notice>
+    {:else if saved && !changed}
+      <Notice tone="success">Saved. No restart needed.</Notice>
+    {/if}
     {#if error}<Notice>{error}</Notice>{/if}
     {#if !managed && (changed || saving)}
       <SaveActions

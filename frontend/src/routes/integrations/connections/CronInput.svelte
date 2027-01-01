@@ -68,7 +68,8 @@ function updateField(index: number, value: string) {
     </p>
     {#if nextScan}
       <p class="text-meta text-text-muted">
-        Next scan <time
+        Next scan
+        <time
           class="font-mono"
           datetime={nextScan}
         >
@@ -104,10 +105,12 @@ function updateField(index: number, value: string) {
       />
     {/each}
   </div>
-  {#if problem}<p
+  {#if problem}
+    <p
       id={`${id}-error`}
       class="mt-1 text-meta text-danger"
     >
       {problem}
-    </p>{/if}
+    </p>
+  {/if}
 </div>

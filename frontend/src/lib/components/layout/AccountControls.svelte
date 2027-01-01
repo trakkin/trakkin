@@ -28,9 +28,11 @@ async function signOut() {
   disabled={signingOut}
   onsignout={signOut}
 />
-{#if error}<p
+{#if error}
+  <p
     role="alert"
     class="mt-2 text-meta text-danger"
   >
     {error}
-  </p>{/if}
+  </p>
+{/if}

@@ -217,10 +217,14 @@ async function nextStep(signal: AbortSignal): Promise<Progress> {
                     : "border-border-strong text-text-muted",
                 ]}
               >
-                {#if index < completed}<Check
+                {#if index < completed}
+                  <Check
                     size={11}
                     strokeWidth={2.75}
-                  />{:else}{index + 1}{/if}
+                  />
+                {:else}
+                  {index + 1}
+                {/if}
               </span>
               {step.label}
             </Tabs.Trigger>

@@ -19,25 +19,24 @@ import Server from "@lucide/svelte/icons/server";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
 import X from "@lucide/svelte/icons/x";
 import {
+  type ArtworkImage,
   Button,
   Dialog,
   EmptyState,
   IconButton,
   MediaArtwork,
+  type NavigationItem,
   Notice,
   Spinner,
-  type ArtworkImage,
-  type NavigationItem,
 } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
 import { Command } from "bits-ui";
 import { getAbortSignal, tick } from "svelte";
-import { catalogHref } from "#/lib/api/catalog.ts";
 import { getCatalog } from "#/lib/api/generated/client.ts";
-import { mappingHref } from "#/lib/api/mappings.ts";
 import { loadSourceDirectory, type SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import { accessIssue, administration, navigation } from "#/lib/components/layout/navigation.ts";
 import { artworkImages, iconImages } from "#/lib/presentation/artwork.ts";
+import { catalogHref, mappingHref } from "#/lib/presentation/links.ts";
 import { session } from "#/lib/state/session.ts";
 
 type Props = { open: boolean };
@@ -306,17 +305,20 @@ async function select(href: string) {
               </Command.GroupItems>
             </Command.Group>
           {:else}
-            {#if loading || searching}<p
+            {#if loading || searching}
+              <p
                 class="p-6 text-center text-label text-text-muted"
                 role="status"
               >
                 Searching libraries&hellip;
               </p>
-            {:else if !directoryFailed && !searchFailed}<EmptyState
+            {:else if !directoryFailed && !searchFailed}
+              <EmptyState
                 icon={SearchX}
                 title="No results"
                 description="Try a shorter search or check the spelling."
-              />{/if}
+              />
+            {/if}
           {/each}
         </Command.Viewport>
       </Command.List>
@@ -344,10 +346,12 @@ async function select(href: string) {
         aria-hidden="true"
         class="flex shrink-0 items-center gap-2 border-t border-border-subtle bg-white/2 px-4 py-2.5 text-meta text-text-muted"
       >
-        <ArrowDownUp size={12} /> Navigate <CornerDownLeft
+        <ArrowDownUp size={12} /> Navigate
+        <CornerDownLeft
           class="ml-2"
           size={12}
-        /> Open <span class="ml-auto">Esc to close</span>
+        />
+        Open <span class="ml-auto">Esc to close</span>
       </div>
     </Command.Root>
   </Dialog.Content>

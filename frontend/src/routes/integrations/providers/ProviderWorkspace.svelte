@@ -357,20 +357,25 @@ function removalDescription() {
       }
     }
   >
-    {#snippet filters()}{#if view === "providers"}
+    {#snippet filters()}
+      {#if view === "providers"}
         <Select
           ariaLabel="Provider status"
           items={statusItems}
           bind:value={statusFilter}
           class="min-w-0 flex-1 sm:w-40 sm:flex-none"
         />
-      {:else}<Select
+      {:else}
+        <Select
           ariaLabel="Source status"
           items={sourceStatusItems}
           bind:value={sourceStatusFilter}
           class="min-w-0 flex-1 sm:w-40 sm:flex-none"
-        />{/if}{/snippet}
-    {#snippet actions()}<Button
+        />
+      {/if}
+    {/snippet}
+    {#snippet actions()}
+      <Button
         id="integration-add-source"
         icon={showSourceForm ? X : Plus}
         onclick={toggleSourceForm}
@@ -378,7 +383,8 @@ function removalDescription() {
         aria-controls="provider-source-form"
       >
         {showSourceForm ? "Close" : "Add source"}
-      </Button>{/snippet}
+      </Button>
+    {/snippet}
   </SearchToolbar>
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="flex w-full flex-col">

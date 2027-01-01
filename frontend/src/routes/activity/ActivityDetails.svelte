@@ -1,17 +1,15 @@
 <script lang="ts">
-import { resolve } from "$app/paths";
 import BookOpen from "@lucide/svelte/icons/book-open";
 import GitMerge from "@lucide/svelte/icons/git-merge";
-import { Button, Chip, Dialog, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
+import { Button, Chip, DetailNavigation, Dialog, LoadingState, MediaArtwork, Notice } from "@trakkin/svelte";
 import { sentenceLabel } from "@trakkin/svelte/format";
 import { getAbortSignal } from "svelte";
-import { catalogHref } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { getActivity, type Activity, type ActivityDetail } from "#/lib/api/generated/client.ts";
-import DetailNavigation from "#/lib/components/DetailNavigation.svelte";
 import { activityIconStyle, activityKindLabel, activityStyle } from "#/lib/presentation/activity.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
+import { catalogHref, runHref } from "#/lib/presentation/links.ts";
 import { triggerLabel } from "#/lib/presentation/synchronization.ts";
 import ActivityConnection from "#/routes/activity/ActivityConnection.svelte";
 import ActivityEvidence from "#/routes/activity/ActivityEvidence.svelte";
@@ -90,7 +88,8 @@ function close() {
             label="activity"
             {position}
             {total}
-            {onselect}
+            onprevious={position > 0 ? () => onselect(position - 1) : undefined}
+            onnext={position + 1 < total ? () => onselect(position + 1) : undefined}
           />
         {/snippet}
       </Dialog.Header>
@@ -118,9 +117,11 @@ function close() {
                   />
                 </span>
                 <span class="font-medium text-text-secondary">{activityKindLabel(shown.kind)}</span>
-                {#if shown.status !== "observed"}<Chip size="inline">
+                {#if shown.status !== "observed"}
+                  <Chip size="inline">
                     {sentenceLabel(shown.status)}
-                  </Chip>{/if}
+                  </Chip>
+                {/if}
               </div>
               <h2 class="text-title leading-tight font-semibold wrap-anywhere text-text-primary">{shown.title}</h2>
               <ActivityConnection
@@ -133,22 +134,26 @@ function close() {
                 </time>
                 {#if evidence?.kind === "run"}
                   <span>&middot; {triggerLabel(evidence.data.trigger)}</span>
-                {:else if evidence?.kind === "event" && evidence.data.progress}<span>
+                {:else if evidence?.kind === "event" && evidence.data.progress}
+                  <span>
                     &middot; {sentenceLabel(evidence.data.progress.axis)}
                     {evidence.data.progress.count}
-                  </span>{/if}
+                  </span>
+                {/if}
               </div>
             </div>
           </section>
           <div class="space-y-(--section-gap) p-(--dialog-padding)">
-            {#if shown.summary}<p
+            {#if shown.summary}
+              <p
                 class={[
                   "text-label leading-5 wrap-anywhere",
                   style.tone === "danger" || style.tone === "warning" ? "text-warning" : "text-text-secondary",
                 ]}
               >
                 {shown.summary}
-              </p>{/if}
+              </p>
+            {/if}
             {#if loading}
               <LoadingState
                 inline
@@ -156,12 +161,15 @@ function close() {
               />
             {:else if error}
               <Notice>
-                {error}{#snippet actions()}<Button
+                {error}
+                {#snippet actions()}
+                  <Button
                     size="sm"
                     onclick={() => revision++}
                   >
                     Retry
-                  </Button>{/snippet}
+                  </Button>
+                {/snippet}
               </Notice>
             {:else if evidence}
               <ActivityEvidence
@@ -199,7 +207,7 @@ function close() {
               icon={GitMerge}
               aria-label={review ? "Review synchronization run" : "View synchronization run"}
               variant="primary"
-              href={resolve(`synchronization?run=${encodeURIComponent(shown.runId)}`)}
+              href={runHref(shown.runId)}
             >
               {review ? "Review run" : "View run"}
             </Button>

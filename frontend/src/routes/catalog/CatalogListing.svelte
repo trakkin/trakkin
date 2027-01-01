@@ -75,19 +75,23 @@ const listName = $derived(
               : "max-w-[calc(100%-1rem)]",
           ]}
         >
-          {#if completed}<CircleCheck
+          {#if completed}
+            <CircleCheck
               size={14}
               class="shrink-0 text-success"
               aria-hidden="true"
-            />{/if}
-          {#if score}<span class="flex max-w-full min-w-0 items-center gap-1">
+            />
+          {/if}
+          {#if score}
+            <span class="flex max-w-full min-w-0 items-center gap-1">
               <Star
                 size={11}
                 class="shrink-0 fill-current text-warning"
                 aria-hidden="true"
               />
               <span class="truncate">{score}</span>
-            </span>{/if}
+            </span>
+          {/if}
         </span>
       {/if}
       <span
@@ -200,12 +204,14 @@ const listName = $derived(
                 {@render artwork(row, active)}
                 <span class="min-w-0">
                   <span class="block truncate text-label font-medium text-text-primary">{row.name}</span>
-                  {#if row.type === "entry" && row.location}<span
+                  {#if row.type === "entry" && row.location}
+                    <span
                       class="block truncate text-meta text-text-muted"
                       title={row.location}
                     >
                       {row.location}
-                    </span>{/if}
+                    </span>
+                  {/if}
                   <span class="block truncate text-meta text-text-muted @xl:hidden">{details}</span>
                 </span>
               </span>
@@ -213,11 +219,13 @@ const listName = $derived(
               <span class="hidden truncate text-meta text-text-secondary tabular-nums @xl:block">
                 {details || "\u2014"}
               </span>
-              {#if !media}<ChevronRight
+              {#if !media}
+                <ChevronRight
                   class="mx-auto text-text-muted"
                   size={14}
                   aria-hidden="true"
-                />{/if}
+                />
+              {/if}
             {/if}
           </button>
           {#if row.type === "entry" && row.entry.hasChildren}

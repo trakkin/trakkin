@@ -8,6 +8,7 @@ import { findings, type Finding, type Policy } from "#/lib/api/generated/client.
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import type { SourceDirectory } from "#/lib/api/source-directory.ts";
 import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
+import { libraryName } from "#/lib/presentation/connections.ts";
 import { formatInstant } from "#/lib/presentation/format.ts";
 import { findingLabels } from "#/lib/presentation/synchronization.ts";
 import FindingGroupDetails from "#/routes/synchronization/FindingGroupDetails.svelte";
@@ -26,9 +27,6 @@ let { runId, revision = 0, directory, policies, onopen, onedit }: Props = $props
 const id = $props.id();
 const results = new PagedResults<Finding, string>("Couldn't load findings.");
 let open = $state<string>();
-const names = $derived(
-  new Map([...directory.sources, ...directory.unavailable].map(({ source }) => [source.id, source.displayName])),
-);
 
 $effect(() => {
   void revision;
@@ -69,9 +67,9 @@ $effect(() => {
                 {#if finding.sourceId || !runId}
                   <span class="mt-0.5 block wrap-anywhere text-meta text-text-muted">
                     {joined(
-                      finding.sourceId ? (names.get(finding.sourceId) ?? "Unavailable library") : undefined,
-                      !runId ? finding.runName : undefined,
-                      !runId ? formatInstant(finding.createdAt) : undefined,
+                      finding.sourceId && libraryName(directory.byId.get(finding.sourceId)),
+                      !runId && finding.runName,
+                      !runId && formatInstant(finding.createdAt),
                     )}
                   </span>
                 {/if}

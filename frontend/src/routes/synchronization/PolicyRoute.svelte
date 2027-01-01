@@ -4,13 +4,14 @@ import ArrowDownLeft from "@lucide/svelte/icons/arrow-down-left";
 import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
 import GripVertical from "@lucide/svelte/icons/grip-vertical";
 import Library from "@lucide/svelte/icons/library";
-import { Button, Checkbox, EmptyState, MediaArtwork, Panel } from "@trakkin/svelte";
+import { Button, Checkbox, CheckboxField, EmptyState, MediaArtwork, Panel } from "@trakkin/svelte";
 import { joined } from "@trakkin/svelte/format";
 import { dragHandle, SHADOW_ITEM_MARKER_PROPERTY_NAME } from "svelte-dnd-action";
 import { fromAction } from "svelte/attachments";
 import type { SourceDirectory, SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import PriorityList from "#/lib/components/PriorityList.svelte";
 import { iconImages } from "#/lib/presentation/artwork.ts";
+import { libraryName } from "#/lib/presentation/connections.ts";
 
 type PriorityItem = { id: string; sourceId: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 
@@ -49,12 +50,9 @@ const keyboardHelp = `${zone}-reorder-help`;
 let dragging = $state(false);
 const priority: PriorityItem[] = $derived(sourceOrder.map((id) => ({ id, sourceId: id })));
 const reorderable = $derived(sourceOrder.length > 1);
-const available = $derived(new Map(directory.sources.map((entry) => [entry.source.id, entry])));
-const entries = $derived(
-  new Map([...directory.sources, ...directory.unavailable].map((entry) => [entry.source.id, entry])),
-);
+const available = $derived(new Set(directory.sources.map(({ source }) => source.id)));
 
-const title = (entry?: SourceDirectoryEntry) => (entry ? entry.source.displayName : "Unavailable library");
+const title = (entry?: SourceDirectoryEntry) => entry?.source.displayName ?? libraryName(entry);
 const context = (entry?: SourceDirectoryEntry) =>
   entry
     ? joined(
@@ -70,15 +68,19 @@ const context = (entry?: SourceDirectoryEntry) =>
   <div class="space-y-1 border-b border-border-subtle bg-surface-raised/45 px-4 py-3.5">
     <div class="flex items-center justify-between gap-2">
       <h3 class="flex items-center gap-2 text-label font-semibold">
-        {#if reading}<ArrowDownLeft
+        {#if reading}
+          <ArrowDownLeft
             size={16}
             class="text-info"
             aria-hidden="true"
-          />{:else}<ArrowUpRight
+          />
+        {:else}
+          <ArrowUpRight
             size={16}
             class="text-accent"
             aria-hidden="true"
-          />{/if}
+          />
+        {/if}
         {label}
       </h3>
       {#if missing}
@@ -104,7 +106,7 @@ const context = (entry?: SourceDirectoryEntry) =>
 {/snippet}
 
 {#snippet library(role: "sources" | "destinations", id: string, selected: boolean, opposite: boolean)}
-  {const entry = $derived(entries.get(id))}
+  {const entry = $derived(directory.byId.get(id))}
   {const images = $derived(
     entry ? iconImages(entry.source.icon, entry.connection.icon, entry.connection.providerIcon) : [],
   )}
@@ -134,12 +136,14 @@ const context = (entry?: SourceDirectoryEntry) =>
       <span class="block wrap-anywhere text-meta text-text-muted">{context(entry)}</span>
     </span>
   </label>
-  {#if conflict}<span
+  {#if conflict}
+    <span
       id={conflictId}
       class="sr-only"
     >
       {conflict}
-    </span>{/if}
+    </span>
+  {/if}
 {/snippet}
 
 {#if !sourceOrder.length && !destinationOrder.length}
@@ -152,12 +156,14 @@ const context = (entry?: SourceDirectoryEntry) =>
     data-invalid={sourceMissing || destinationMissing}
     tabindex={sourceMissing || destinationMissing ? -1 : undefined}
   >
-    {#snippet actions()}<Button
+    {#snippet actions()}
+      <Button
         size="sm"
         href={resolve("integrations/connections")}
       >
         Manage connections
-      </Button>{/snippet}
+      </Button>
+    {/snippet}
   </EmptyState>
 {:else}
   <div class="grid gap-3 sm:grid-cols-2 sm:grid-rows-[auto_1fr_auto] sm:gap-y-0">
@@ -180,7 +186,7 @@ const context = (entry?: SourceDirectoryEntry) =>
           onreorder={(order) => onreorder(order.map(({ sourceId }) => sourceId))}
         >
           {#snippet children(item, _, handleId)}
-            {const label = $derived(title(entries.get(item.sourceId)))}
+            {const label = $derived(title(directory.byId.get(item.sourceId)))}
             <li
               aria-label={label}
               data-is-dnd-shadow-item-hint={item[SHADOW_ITEM_MARKER_PROPERTY_NAME] || undefined}
@@ -215,28 +221,15 @@ const context = (entry?: SourceDirectoryEntry) =>
       {:else}
         <p class="px-4 py-4 text-meta text-text-muted">No source libraries available</p>
       {/if}
-      <label class="flex items-start gap-2.5 border-t border-border-subtle px-4 py-3">
-        <Checkbox
-          class="mt-0.5"
-          aria-label="Review confirmed removals"
-          aria-describedby={`${zone}-removals`}
-          bind:checked={reviewRemovals}
-          disabled={dragging || (sources.length !== 1 && !reviewRemovals)}
-        />
-        <span>
-          <span class="block text-label font-medium">Review confirmed removals</span>
-          <span
-            id={`${zone}-removals`}
-            class="block text-meta text-text-muted"
-          >
-            {#if sources.length === 1}
-              Confirm each removal before deleting a matching entry. Some providers keep activity and history.
-            {:else}
-              Select exactly one source to review removals.
-            {/if}
-          </span>
-        </span>
-      </label>
+      <CheckboxField
+        class="border-t border-border-subtle px-4 py-3"
+        label="Review confirmed removals"
+        description={sources.length === 1
+          ? "Confirm each removal before deleting a matching entry. Some providers keep activity and history."
+          : "Select exactly one source to review removals."}
+        disabled={dragging || (sources.length !== 1 && !reviewRemovals)}
+        bind:checked={reviewRemovals}
+      />
     </Panel>
     <Panel
       class="flex min-w-0 flex-col overflow-hidden data-[invalid=true]:border-danger/60 sm:row-span-3 sm:grid sm:grid-rows-subgrid"
@@ -258,30 +251,15 @@ const context = (entry?: SourceDirectoryEntry) =>
             </li>
           {/each}
         </ul>
-
-        <label class="flex items-start gap-2.5 border-t border-border-subtle px-4 py-3">
-          <Checkbox
-            class="mt-0.5"
-            aria-label="Create missing entries"
-            aria-describedby={`${zone}-create`}
-            checked={createEntries}
-            disabled={!canCreate || dragging}
-            onCheckedChange={(checked) => (createEntries = checked)}
-          />
-          <span>
-            <span class="block text-label font-medium">Create missing entries</span>
-            <span
-              id={`${zone}-create`}
-              class="block text-meta text-text-muted"
-            >
-              {#if canCreate}
-                Add items the destination can identify, even if they aren't in its library yet.
-              {:else}
-                Choose a destination that can add new entries for this data.
-              {/if}
-            </span>
-          </span>
-        </label>
+        <CheckboxField
+          class="border-t border-border-subtle px-4 py-3"
+          label="Create missing entries"
+          description={canCreate
+            ? "Add items the destination can identify, even if they aren't in its library yet."
+            : "Choose a destination that can add new entries for this data."}
+          disabled={!canCreate || dragging}
+          bind:checked={createEntries}
+        />
       {:else}
         <p class="px-4 py-4 text-meta text-text-muted">No destination libraries available</p>
       {/if}

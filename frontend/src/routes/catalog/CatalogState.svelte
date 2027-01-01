@@ -1,5 +1,4 @@
 <script lang="ts">
-import { resolve } from "$app/paths";
 import ListChecks from "@lucide/svelte/icons/list-checks";
 import Lock from "@lucide/svelte/icons/lock";
 import Pencil from "@lucide/svelte/icons/pencil";
@@ -11,7 +10,8 @@ import { getErrorMessage } from "#/lib/api/client.ts";
 import * as Api from "#/lib/api/generated/client.ts";
 import { pollTask } from "#/lib/api/polling.ts";
 import { utf8Hex } from "#/lib/api/scalars.ts";
-import { fieldKey, fieldLabel, valueLabel } from "#/lib/presentation/synchronization.ts";
+import { runHref } from "#/lib/presentation/links.ts";
+import { fieldKey, fieldLabel, valueLabel, lockOptions, isActive } from "#/lib/presentation/synchronization.ts";
 import { editText, editValue, stateRows, type StateRow } from "#/routes/catalog/catalog-state.ts";
 
 type Props = { sourceId: string; inspection: Api.Item; onchanged: () => Promise<void> };
@@ -22,7 +22,7 @@ let profile = $state.raw<Api.Profile>();
 let locks = $state.raw<Api.Lock[]>([]);
 let editing = $state.raw<StateRow>();
 let input = $state("");
-let lock = $state<Api.LockMode | "none">("until_sources_change");
+let lock = $state<Api.Protection>("until_sources_change");
 let accessError = $state("");
 let error = $state("");
 let busy = $state(false);
@@ -76,7 +76,7 @@ async function save() {
       {
         signal,
         interval: 500,
-        finished: ({ result }) => !["queued", "planning", "applying"].includes(result.run.status),
+        finished: ({ result }) => !isActive(result.run.status),
       },
     );
     signal.throwIfAborted();
@@ -129,13 +129,15 @@ async function release(row: StateRow) {
       class="mb-3"
     >
       Editing is unavailable. {accessError}
-      {#snippet actions()}<Button
+      {#snippet actions()}
+        <Button
           size="sm"
           variant="ghost"
           onclick={() => revision++}
         >
           Retry
-        </Button>{/snippet}
+        </Button>
+      {/snippet}
     </Notice>
   {/if}
   {#if error}
@@ -150,7 +152,7 @@ async function release(row: StateRow) {
     <Button
       size="sm"
       class="mb-3"
-      href={resolve(`synchronization?run=${encodeURIComponent(submitted)}`)}
+      href={runHref(submitted)}
     >
       View submitted run
     </Button>
@@ -248,13 +250,9 @@ async function release(row: StateRow) {
               ariaLabel="Lock edit"
               value={lock}
               disabled={busy}
-              items={[
-                { value: "none", label: "Don't lock" },
-                { value: "permanent", label: "Lock permanently" },
-                { value: "until_sources_change", label: "Lock until sources change" },
-              ]}
+              items={lockOptions}
               onValueChange={(value) => {
-                lock = value as Api.LockMode | "none";
+                lock = value as Api.Protection;
               }}
             />
             <div class="flex gap-2">

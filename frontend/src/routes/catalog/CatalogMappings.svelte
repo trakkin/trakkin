@@ -12,11 +12,12 @@ import { getAbortSignal } from "svelte";
 import { getItemIdentifiers } from "#/lib/api/catalog.ts";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { queryMappings, type Item, type ItemIdentifiers, type MappingResult } from "#/lib/api/generated/client.ts";
-import { mappingHref } from "#/lib/api/mappings.ts";
 import { PagedResults } from "#/lib/api/paged-results.svelte.ts";
 import IdentifierPrecedence from "#/lib/components/catalog/IdentifierPrecedence.svelte";
 import CatalogMatches from "#/lib/components/mappings/CatalogMatches.svelte";
 import MappingReferences from "#/lib/components/mappings/MappingReferences.svelte";
+import ResultsFooter from "#/lib/components/ResultsFooter.svelte";
+import { mappingHref } from "#/lib/presentation/links.ts";
 import { currentUser } from "#/lib/state/session.ts";
 
 type Props = { item: Item; sourceId: string; sourceName: string };
@@ -101,13 +102,15 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
   {#if error}
     <Notice tone="warning">
       {error}
-      {#snippet actions()}<Button
+      {#snippet actions()}
+        <Button
           size="sm"
           variant="ghost"
           onclick={() => revision++}
         >
           Retry identifiers
-        </Button>{/snippet}
+        </Button>
+      {/snippet}
     </Notice>
   {:else if !identifiers}
     <LoadingState
@@ -168,21 +171,6 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
       Manage<ArrowUpRight size={12} />
     </a>
   </div>
-  {#if results.error}
-    <Notice
-      tone="warning"
-      class="mt-3"
-    >
-      {results.error}
-      {#snippet actions()}<Button
-          size="sm"
-          variant="ghost"
-          onclick={() => revision++}
-        >
-          Retry mappings
-        </Button>{/snippet}
-    </Notice>
-  {/if}
   {#if mappings.length}
     <ul class="mt-2 divide-y divide-border-subtle">
       {#each mappings as mapping (mapping.claimId)}
@@ -219,22 +207,13 @@ async function fetchBatch(pending: Request[], expectedFingerprint: string | unde
         </li>
       {/each}
     </ul>
-  {:else if results.loading || (!identifiers && !error)}
-    <LoadingState
-      inline
-      label="Loading mappings&hellip;"
-    />
-  {:else if identifiers && !results.error && !results.cursor}
+  {:else if identifiers && !results.loading && !results.error && !results.cursor}
     <p class="mt-3 text-label leading-5 text-text-muted">No mapping rules match this item.</p>
   {/if}
-  {#if results.cursor && !results.error}
-    <Button
-      size="sm"
-      variant="ghost"
-      loading={results.loading}
-      onclick={() => results.load()}
-    >
-      More mappings
-    </Button>
-  {/if}
+  <ResultsFooter
+    {results}
+    loadingLabel="Loading mappings&hellip;"
+    moreLabel="Load more mappings"
+    onretry={() => revision++}
+  />
 </section>

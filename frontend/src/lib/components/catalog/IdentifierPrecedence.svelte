@@ -138,10 +138,12 @@ async function save() {
       </p>
       {#if error}<Notice>{error}</Notice>{/if}
       {#if !counts}
-        {#if !error}<LoadingState
+        {#if !error}
+          <LoadingState
             inline
             label="Loading identifiers"
-          />{/if}
+          />
+        {/if}
       {:else}
         {#if preferred.length}
           <section aria-label="Preferred namespaces">

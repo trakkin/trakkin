@@ -100,13 +100,16 @@ async function load(before?: number) {
       />
     {/snippet}
   </SearchToolbar>
-  {#if !entries.length && error}<UnavailableState
+  {#if !entries.length && error}
+    <UnavailableState
       title="Audit history unavailable"
       description={error}
       onretry={() => load()}
     />
-  {:else if !entries.length && loading}<LoadingState label="Loading audit history&hellip;" />
-  {:else if !entries.length && filtered}<NoResults
+  {:else if !entries.length && loading}
+    <LoadingState label="Loading audit history&hellip;" />
+  {:else if !entries.length && filtered}
+    <NoResults
       title="No matching actions"
       onclear={() => {
         search = "";
@@ -114,7 +117,8 @@ async function load(before?: number) {
         outcome = "all";
       }}
     />
-  {:else if !entries.length}<EmptyState
+  {:else if !entries.length}
+    <EmptyState
       icon={ClipboardList}
       title="No changes recorded yet"
     />
@@ -170,12 +174,14 @@ async function load(before?: number) {
         {/each}
       </Table>
       {#if error}<Notice>{error}</Notice>{/if}
-      {#if more}<Button
+      {#if more}
+        <Button
           {loading}
           onclick={() => load(entries.at(-1)?.id)}
         >
           Load older actions
-        </Button>{/if}
+        </Button>
+      {/if}
     </div>
   {/if}
 </AdminFrame>
@@ -205,16 +211,12 @@ async function load(before?: number) {
             ]}
           />
           {#if detail.previousValue != null || detail.newValue != null}
-            <dl class="divide-y divide-border-subtle rounded-panel border border-border-subtle">
-              <div class="p-3">
-                <dt class="text-meta text-text-muted">Before</dt>
-                <dd class="select-text font-mono">{detail.previousValue || "Default"}</dd>
-              </div>
-              <div class="p-3">
-                <dt class="text-meta text-text-muted">After</dt>
-                <dd class="select-text font-mono">{detail.newValue || "Default"}</dd>
-              </div>
-            </dl>
+            <MetadataGrid
+              items={[
+                ["Before", detail.previousValue || "Default", true],
+                ["After", detail.newValue || "Default", true],
+              ]}
+            />
           {/if}
           {#if detail.requestId}
             <div>

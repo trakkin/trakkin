@@ -71,8 +71,11 @@ async function save(event: SubmitEvent) {
   {#if source.revokedAt && checks.enabled}
     <p class="text-meta text-text-muted">Automatic checks will start when you trust this source.</p>
   {/if}
-  {#if error}<Notice>{error}</Notice>
-  {:else if saved && !dirty}<Notice tone="success">Update checks saved.</Notice>{/if}
+  {#if error}
+    <Notice>{error}</Notice>
+  {:else if saved && !dirty}
+    <Notice tone="success">Update checks saved.</Notice>
+  {/if}
   {#if dirty}
     <div class="flex justify-end gap-2">
       <Button

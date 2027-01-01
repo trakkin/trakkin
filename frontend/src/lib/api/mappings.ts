@@ -1,18 +1,9 @@
-import { resolve } from "$app/paths";
-import type { ReadonlyURLSearchParams } from "$app/state";
 import type { MappingDraft, MappingEditorSource } from "@trakkin/mapping-editor";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import {
-  checkMapping,
-  mappingEntries,
-  mappingPositions,
-  type MappingEntry,
-  type QueryMappingsParams,
-} from "#/lib/api/generated/client.ts";
+import { checkMapping, mappingEntries, mappingPositions, type MappingEntry } from "#/lib/api/generated/client.ts";
 import type { SourceDirectoryEntry } from "#/lib/api/source-directory.ts";
 import { artworkImages } from "#/lib/presentation/artwork.ts";
-
-export type MappingFilters = Pick<QueryMappingsParams, "catalogOnly" | "endpoint" | "operator" | "search" | "source">;
+import { libraryName } from "#/lib/presentation/connections.ts";
 
 export const mappingEditorSource: MappingEditorSource = {
   search: async (search, signal, sourceId) =>
@@ -33,27 +24,10 @@ export const mappingEditorSource: MappingEditorSource = {
 export function mappingLibraries(libraries: SourceDirectoryEntry[]) {
   return {
     label: "Library",
-    items: libraries.map(({ connection, source }) => ({
-      value: source.id,
-      label: `${source.displayName} \u00b7 ${connection.displayName}`,
+    items: libraries.map((entry) => ({
+      value: entry.source.id,
+      label: libraryName(entry),
     })),
-  };
-}
-
-/** Links to every mapping that matches, in the catalog or not. */
-export function mappingHref(filters: { endpoint?: string; source?: string }, create = false) {
-  const query = new URLSearchParams({ ...filters, catalog: "false", ...(create && { create: "1" }) });
-  return resolve(`mappings?${query}`);
-}
-
-export function mappingFilters(params: ReadonlyURLSearchParams): MappingFilters {
-  const operator = params.get("operator");
-  return {
-    catalogOnly: params.get("catalog") !== "false" || undefined,
-    endpoint: params.get("endpoint") || undefined,
-    operator: operator === "equivalence" || operator === "implication" ? operator : undefined,
-    search: params.get("q")?.trim() || undefined,
-    source: params.get("source") || undefined,
   };
 }
 

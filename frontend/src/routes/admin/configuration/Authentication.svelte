@@ -2,13 +2,12 @@
 import Clock from "@lucide/svelte/icons/clock";
 import LockKeyhole from "@lucide/svelte/icons/lock-keyhole";
 import ShieldCheck from "@lucide/svelte/icons/shield-check";
-import { LoadingState, Notice, Switch, UnavailableState } from "@trakkin/svelte";
+import { LoadingState, Notice, PageSection, Switch, UnavailableState } from "@trakkin/svelte";
 import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { signInSettings, type SignInSettings } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { session } from "#/lib/state/session.ts";
-import AdminSection from "#/routes/admin/AdminSection.svelte";
 import OpenIdConnect from "#/routes/admin/configuration/OpenIdConnect.svelte";
 import { setting, type SectionProps } from "#/routes/admin/configuration/options.ts";
 import OptionsForm from "#/routes/admin/configuration/OptionsForm.svelte";
@@ -56,7 +55,7 @@ async function load() {
   </SettingRow>
 {/snippet}
 
-<AdminSection
+<PageSection
   title="Authentication"
   icon={LockKeyhole}
   id="authentication"
@@ -64,12 +63,14 @@ async function load() {
   {#if $session?.authenticationDisabled}
     <SettingGrid>{@render access()}</SettingGrid>
     <Notice tone="warning">Anyone who can reach this server has administrator access.</Notice>
-  {:else if error}<UnavailableState
+  {:else if error}
+    <UnavailableState
       title="Sign-in settings unavailable"
       description={error}
       onretry={load}
     />
-  {:else if !methods}<LoadingState label="Loading sign-in methods&hellip;" />
+  {:else if !methods}
+    <LoadingState label="Loading sign-in methods&hellip;" />
   {:else}
     <OptionsForm
       options={settings.options}
@@ -89,9 +90,9 @@ async function load() {
       {@render access()}
     </OptionsForm>
   {/if}
-</AdminSection>
+</PageSection>
 {#if methods && !$session?.authenticationDisabled}
-  <AdminSection
+  <PageSection
     title="OpenID Connect"
     icon={ShieldCheck}
     id="oidc"
@@ -113,8 +114,8 @@ async function load() {
         },
       ]}
     />
-  </AdminSection>
-  <AdminSection
+  </PageSection>
+  <PageSection
     title="Sessions"
     icon={Clock}
     id="sessions"
@@ -138,5 +139,5 @@ async function load() {
         },
       ]}
     />
-  </AdminSection>
+  </PageSection>
 {/if}

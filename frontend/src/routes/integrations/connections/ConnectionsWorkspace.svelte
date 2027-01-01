@@ -179,13 +179,16 @@ function entryAction(connection: Connection, action: "rename" | "delete", trigge
       searchLabel="Search connections"
       bind:value={search}
     >
-      {#snippet filters()}<Select
+      {#snippet filters()}
+        <Select
           ariaLabel="Connection status"
           items={statusItems}
           bind:value={statusFilter}
           class="min-w-0 flex-1 sm:w-40 sm:flex-none"
-        />{/snippet}
-      {#snippet actions()}<Button
+        />
+      {/snippet}
+      {#snippet actions()}
+        <Button
           id="connections-composer-toggle"
           class="max-[22.5rem]:[&>svg]:hidden"
           onclick={() => {
@@ -197,7 +200,8 @@ function entryAction(connection: Connection, action: "rename" | "delete", trigge
           icon={Plus}
         >
           New connection
-        </Button>{/snippet}
+        </Button>
+      {/snippet}
     </SearchToolbar>
   {/if}
   {#if loaded}
