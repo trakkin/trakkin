@@ -19,4 +19,4 @@ jobs:
     uses: trakkin/.github/.github/workflows/prepare-release.yaml@main
     with:
       version: ${{ inputs.version }}
-      tools: core:rust
+      tools: core:rust cargo:cargo-edit
