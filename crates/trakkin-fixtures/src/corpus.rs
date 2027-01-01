@@ -19,20 +19,7 @@ pub fn generate(root: &Path, world: &Universe, editorial: bool) -> Result<()> {
     if root.join(".git").exists() {
         return Ok(());
     }
-    let staging = root.with_extension("initializing");
-    if staging.try_exists()? {
-        fs::remove_dir_all(&staging)?;
-    }
-    fs::create_dir(&staging)?;
-    git(
-        &staging,
-        &["init", "--object-format=sha1", "--template=", "-b", "main"],
-    )?;
-    git(&staging, &["config", "user.name", MAINTAINER])?;
-    git(&staging, &["config", "user.email", "demo@example.invalid"])?;
-    git(&staging, &["config", "commit.gpgsign", "false"])?;
-    fs::write(staging.join("manifest.toml"), manifest())?;
-    commit(&staging, "data(demo): initialize universe")?;
+    let staging = initialize(root, "main", &manifest())?;
     if world.pairs() > 0 {
         let trackers = folder(&staging, AnimeTracker);
         for (page, first) in (1..=world.pairs()).step_by(1800).enumerate() {
@@ -74,10 +61,119 @@ pub fn generate(root: &Path, world: &Universe, editorial: bool) -> Result<()> {
     Ok(())
 }
 
+fn initialize(root: &Path, branch: &str, manifest: &str) -> Result<PathBuf> {
+    let staging = root.with_extension("initializing");
+    if staging.try_exists()? {
+        fs::remove_dir_all(&staging)?;
+    }
+    fs::create_dir(&staging)?;
+    git(
+        &staging,
+        &["init", "--object-format=sha1", "--template=", "-b", branch],
+    )?;
+    git(&staging, &["config", "user.name", MAINTAINER])?;
+    git(&staging, &["config", "user.email", "demo@example.invalid"])?;
+    git(&staging, &["config", "commit.gpgsign", "false"])?;
+    fs::write(staging.join("manifest.toml"), manifest)?;
+    commit(&staging, "data(demo): initialize universe")?;
+    Ok(staging)
+}
+
+pub fn publish(root: &Path, world: &Universe) -> Result<()> {
+    let video = root.join("video.git");
+    if !video.join(".git").exists() {
+        let staging = initialize(&video, "v1", include_str!("corpus/video.toml"))?;
+        if world.pairs() > 0 {
+            let mut shows = String::new();
+            for (movie, tmdb, tvdb) in crate::catalog::video_pairs() {
+                let (left, right) = if movie {
+                    ("movie", "movie")
+                } else {
+                    ("series", "tv")
+                };
+                writeln!(
+                    shows,
+                    "com.thetvdb://{left}/{tvdb} <=> org.themoviedb://{right}/{tmdb}\n"
+                )?;
+            }
+            shard(&staging, "com.thetvdb+org.themoviedb", 0, &shows)?;
+            let split = if world.split() {
+                format!(
+                    "{tv} :: episode(episode=1..12) <=> {first} :: episode(episode=1..12)\n\n\
+                     {tv} :: episode(episode=13..24) <=> {second} :: episode(episode=1..12)\n",
+                    tv = TvTracker.native_reference(1),
+                    first = AnimeTracker.native_reference(1),
+                    second = AnimeTracker.native_reference(SECOND_PART),
+                )
+            } else {
+                native_pair(1)
+            };
+            shard(&staging, "co.anilist+org.themoviedb", 0, &split)?;
+            let count = if world.size == crate::Size::Small {
+                world.tracked()
+            } else {
+                world.pairs()
+            };
+            for (page, first) in (2..=count).step_by(1800).enumerate() {
+                let mut file = String::new();
+                for id in first..(first + 1800).min(count + 1) {
+                    if id == 5 && world.includes(Scenario::Conflicts) {
+                        writeln!(
+                            file,
+                            "# Brotherhood is a separate adaptation from the 2003 series.\n{} !<=> co.anilist://media/5114\n",
+                            TvTracker.native_reference(id)
+                        )?;
+                    } else if !(id == 7 && world.includes(Scenario::Missing)) {
+                        file.push_str(&native_pair(id));
+                    }
+                }
+                shard(&staging, "co.anilist+net.myanimelist", page, &file)?;
+            }
+            commit(&staging, "data: match shows and movies")?;
+        }
+        fs::rename(staging, video)?;
+    }
+    let print = root.join("print.git");
+    if !print.join(".git").exists() {
+        let staging = initialize(&print, "v1", include_str!("corpus/print.toml"))?;
+        if world.pairs() > 0 {
+            let mut books = String::new();
+            for (anilist, mal) in crate::catalog::print_pairs() {
+                writeln!(
+                    books,
+                    "co.anilist://media/{anilist} <=> net.myanimelist://manga/{mal}\n"
+                )?;
+            }
+            shard(&staging, "co.anilist+net.myanimelist", 0, &books)?;
+            commit(&staging, "data: match manga")?;
+        }
+        fs::rename(staging, print)?;
+    }
+    Ok(())
+}
+
+fn shard(root: &Path, pair: &str, page: usize, file: &str) -> Result<()> {
+    let dir = root
+        .join("mappings")
+        .join(pair)
+        .join(format!("{:02x}", page / 16));
+    fs::create_dir_all(&dir)?;
+    write_shard(&dir.join(format!("{:x}.trk", page % 16)), file)
+}
+
+fn native_pair(id: u32) -> String {
+    let left = TvTracker.native_reference(id);
+    let right = AnimeTracker.native_reference(id);
+    let count = crate::catalog::episodes(id);
+    format!(
+        "{left} <=> {right}\n\n{left} :: episode(episode=1..{count}) <=> {right} :: episode(episode=1..{count})\n\n"
+    )
+}
+
 pub fn correct(root: &Path) -> Result<()> {
-    let path = folder(root, AnimeTracker).join("00/0.trk");
+    let path = root.join("mappings/co.anilist+net.myanimelist/00/0.trk");
     let mut text = fs::read_to_string(&path)?;
-    let mapping = parse(&pair(7, AnimeTracker))?;
+    let mapping = parse(&native_pair(7))?;
     for record in mapping.records() {
         let formatted = record.format();
         if text.contains(&formatted) {

@@ -29,9 +29,10 @@ const {
 setServerRoot(root);
 const origin = `http://127.0.0.1:${port}`;
 const endpoint = `http://127.0.0.1:${services}`;
-const repositoryUrl = `${endpoint}/demo/providers`;
-const url = `${endpoint}/corpus.git`;
-const policyName = "TV Tracker \u2192 Anime Tracker";
+const repositoryUrl = "https://ghcr.io/trakkin/trakkin-providers";
+const video = "https://github.com/trakkin/trakkin-mappings-video.git";
+const print = "https://github.com/trakkin/trakkin-mappings-print.git";
+const policyName = "Simkl \u2192 AniList";
 const listPolicyName = "Watchlist to Weekend, with private notes";
 const request = globalThis.fetch;
 const signIn = await request(new URL(serverHref(api.getSignInUrl()), origin), {
@@ -76,21 +77,9 @@ async function scan(id: string) {
 }
 
 async function seed() {
-  const mappings = await api.listMappingSources();
-  if (!mappings.sources.some((s) => s.url === url)) {
-    await api.createMappingSource({
-      url,
-      branch: "main",
-      enabled: true,
-      intervalMinutes: 5,
-      displayName: "Demo \u00b7 shared mappings",
-      expectedFingerprint: mappings.fingerprint,
-    });
-  }
-  const source =
-    (await api.listProviderSources()).find((s) => s.repositoryUrl === repositoryUrl) ??
-    (await api.createProviderSource({ repositoryUrl, trustExecution: true }));
-  assert(!source.lastError, source.lastError ?? "Registry unavailable");
+  const source = (await api.listProviderSources()).find((s) => s.repositoryUrl === repositoryUrl);
+  assert(source, "Missing provider registry");
+  await api.refreshProviderSource(source.id);
   const providers = await api.listProviders();
   const connections = await api.listConnections();
   const libraries = new Map<string, string>();
@@ -114,20 +103,23 @@ async function seed() {
       connections.find((c) => c.providerId === providerId) ??
       (await api.createConnection({
         providerId,
-        displayName: installed.name ?? namespace,
+        displayName: namespace === "dev.trakkin.jellyfin" ? "Living room" : (installed.name ?? namespace),
         settings: [{ key: "port", value: { kind: "text", value: String(services) } }],
         secrets: [{ key: "token", value: utf8Hex(token) }],
       }));
     libraries.set(namespace, await scan(connection.id));
   }
-  await api.refreshProviderSource(source.id);
   await wait("mapping import", async () => {
-    const corpus = (await api.listMappingSources()).sources.find((s) => s.url === url);
-    assert(corpus && !corpus.lastError, corpus?.lastError ?? "Missing demo corpus");
-    return corpus.revision ?? undefined;
+    const { sources } = await api.listMappingSources();
+    for (const url of [video, print]) {
+      const corpus = sources.find((s) => s.url === url);
+      assert(corpus && !corpus.lastError, corpus?.lastError ?? "Missing " + url);
+      if (!corpus.revision) return;
+    }
+    return true;
   });
-  const tv = libraries.get("example.tv-tracker");
-  const anime = libraries.get("example.anime-tracker");
+  const tv = libraries.get("dev.trakkin.simkl");
+  const anime = libraries.get("dev.trakkin.anilist");
   assert(tv && anime, "Missing fixture libraries");
   await prepareReview(policyName, {
     sources: [tv],
@@ -196,13 +188,30 @@ async function checkLists() {
 
 async function check() {
   assert.match(await (await fetch(root)).text(), /<html/);
+  const [source] = await api.listProviderSources();
+  assert.equal(source.repositoryUrl, repositoryUrl);
+  const mappings = (await api.listMappingSources()).sources.filter((s) => s.kind === "git");
+  assert.deepEqual(
+    mappings.map((s) => [s.url, s.branch]),
+    [
+      [video, "v1"],
+      [print, "v1"],
+    ],
+  );
   if (empty) {
     assert.deepEqual(await api.listConnections(), []);
-    assert.deepEqual(await api.listProviderSources(), []);
     assert.deepEqual(await api.listPolicies(), []);
-    assert(!(await api.listMappingSources()).sources.some((s) => s.kind === "git"));
-    console.log("Verified an empty demo without external sources");
+    console.log("Verified an empty demo");
     return;
+  }
+  const expectedProviders = ["anilist", "emby", "jellyfin", "myanimelist", "plex", "simkl"];
+  assert.deepEqual(
+    new Set(source.availableProviders.map((provider) => provider.providerId)),
+    new Set(expectedProviders.map((name) => source.id + "/dev.trakkin." + name)),
+  );
+  for (const provider of source.availableProviders) {
+    const release = await api.inspectProviderRelease(source.id, provider.providerId, provider.versions[0]);
+    assert(release.name && release.icon, "Missing provider details for " + provider.providerId);
   }
   const audit = await api.listAuditEvents({ resource: "Providers" });
   for (const installed of await api.listProviders()) {
@@ -268,7 +277,7 @@ async function check() {
     [...expected].map(([id, ticks]) => [id, ticks, 1]),
   );
   if (stale) console.log("Verified that a stale proposal left the newer destination value intact");
-  else console.log(`Verified 15 episodes across ${expected.size === 1 ? "one entry" : "two entries"} on Anime Tracker`);
+  else console.log(`Verified 15 episodes across ${expected.size === 1 ? "one entry" : "two entries"} on AniList`);
   await checkLists();
 }
 
@@ -276,7 +285,7 @@ if (action === "seed") await seed();
 else if (action === "check") await check();
 else if (action === "change") {
   const state = await api.listMappingSources();
-  const corpus = state.sources.find((s) => s.url === url);
+  const corpus = state.sources.find((s) => s.url === video);
   assert(corpus);
   await api.refreshMappingSource(corpus.id, { expectedFingerprint: state.fingerprint });
 } else {

@@ -87,6 +87,7 @@ pub(crate) trait ProviderArtifactSource: Send + Sync {
 #[derive(Clone, Default)]
 pub(crate) struct OciProviderSource {
     transport: OciTransport,
+    mirrors: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug)]
@@ -137,10 +138,23 @@ pub(crate) trait ArtifactMetadata {
 }
 
 impl OciProviderSource {
+    pub(crate) fn with_mirrors(mirrors: BTreeMap<String, String>) -> Self {
+        Self {
+            mirrors,
+            ..Self::default()
+        }
+    }
+
+    fn repository(&self, url: &str) -> Result<ParsedRepository, ApplicationError> {
+        let remote = self.mirrors.get(url).map_or(url, String::as_str);
+        crate::adapters::oci::parse_repository_url(remote).map_err(invalid_provider)
+    }
+
     pub(crate) fn with_root_certificates(
         certificates: Vec<oci_client::client::Certificate>,
     ) -> Result<Self, ApplicationError> {
         Ok(Self {
+            mirrors: BTreeMap::new(),
             transport: OciTransport::with_root_certificates(certificates)
                 .map_err(invalid_provider)?,
         })
@@ -209,7 +223,7 @@ impl ArtifactMetadata for ProviderMetadata {
 impl ProviderArtifactSource for OciProviderSource {
     fn attestations<'a>(&'a self, url: &'a str, digest: &'a str) -> Attestations<'a> {
         Box::pin(async move {
-            let repository = parse_repository_url(url)?;
+            let repository = self.repository(url)?;
             let refs = self
                 .transport
                 .referrers(&repository, digest, MAX_INDEX_BYTES)
@@ -270,7 +284,7 @@ impl ProviderArtifactSource for OciProviderSource {
 
     fn list_releases<'a>(&'a self, source: &'a ProviderSource) -> ProviderReleasesFuture<'a> {
         Box::pin(async move {
-            let repository = parse_repository_url(&source.repository_url)?;
+            let repository = self.repository(&source.repository_url)?;
             let tags = self
                 .transport
                 .list_tags(&repository, MAX_TAGS)
@@ -301,7 +315,11 @@ impl ProviderArtifactSource for OciProviderSource {
             let identity = ProviderIdentity::parse_for_source(provider_id, source.id)
                 .map_err(invalid_provider)?;
             let provider_id = identity.published_id.as_str();
-            let reference = tagged_reference(source, provider_id, version)?;
+            let repository = self.repository(&source.repository_url)?;
+            let tag = provider_release_tag(provider_id, version)?;
+            let reference = format!("{}:{tag}", repository.reference)
+                .parse::<Reference>()
+                .map_err(invalid_provider)?;
             let request = ProviderArtifactRequest {
                 source,
                 provider_id,
@@ -330,7 +348,7 @@ impl ProviderArtifactSource for OciProviderSource {
             if !valid_digest(index_digest) {
                 return Err(invalid_provider("provider index digest is invalid"));
             }
-            let repository = parse_repository_url(&source.repository_url)?;
+            let repository = self.repository(&source.repository_url)?;
             let reference = format!("{}@{index_digest}", repository.reference)
                 .parse::<Reference>()
                 .map_err(invalid_provider)?;
@@ -394,7 +412,7 @@ impl OciProviderSource {
         expected_index_digest: Option<&str>,
         allow_incompatible: bool,
     ) -> Result<ResolvedProviderArtifact, ApplicationError> {
-        let repository = parse_repository_url(&request.source.repository_url)?;
+        let repository = self.repository(&request.source.repository_url)?;
         let (index_bytes, index_digest) = if let Some(expected) = expected_index_digest {
             (
                 self.transport
@@ -703,10 +721,6 @@ fn verify_digest(bytes: &[u8], digest: &str, label: &'static str) -> Result<(), 
     Ok(())
 }
 
-fn parse_repository_url(value: &str) -> Result<ParsedRepository, ApplicationError> {
-    crate::adapters::oci::parse_repository_url(value).map_err(invalid_provider)
-}
-
 fn available_providers(tags: impl IntoIterator<Item = String>) -> Vec<AvailableProvider> {
     let mut releases = BTreeMap::<String, BTreeSet<Version>>::new();
     for tag in tags {
@@ -730,18 +744,6 @@ fn available_providers(tags: impl IntoIterator<Item = String>) -> Vec<AvailableP
 fn provider_release_tag(provider_id: &str, version: &Version) -> Result<String, ApplicationError> {
     trakkin_provider_release::release_tag(provider_id, version)
         .ok_or_else(|| invalid_provider("invalid or oversized provider release tag"))
-}
-
-fn tagged_reference(
-    source: &ProviderSource,
-    provider_id: &str,
-    version: &Version,
-) -> Result<Reference, ApplicationError> {
-    let repository = parse_repository_url(&source.repository_url)?;
-    let tag = provider_release_tag(provider_id, version)?;
-    format!("{}:{tag}", repository.reference)
-        .parse::<Reference>()
-        .map_err(invalid_provider)
 }
 
 fn provider_source_error(message: String) -> ApplicationError {

@@ -29,7 +29,7 @@ struct Adapter {
 
 impl Adapter {
     fn key(value: &str) -> Key {
-        Key::new(SERVICE.id(), value)
+        Key::new(crate::PROVIDER_ID, value)
     }
 
     fn account() -> control::Account {
@@ -144,7 +144,7 @@ impl Adapter {
 
 #[async_trait]
 impl ControlProvider for Adapter {
-    const PROVIDER_ID: &'static str = SERVICE.id();
+    const PROVIDER_ID: &'static str = crate::PROVIDER_ID;
     const PROVIDER_VERSION: &'static str = VERSION;
 
     async fn describe_connection(&self) -> Result<Vec<control::ConfigurationField>> {
@@ -208,15 +208,15 @@ impl ControlProvider for Adapter {
                 key: Self::key("library"),
                 account_key: Self::account().key,
                 display_name: match SERVICE {
-                    Service::TvTracker => "Watchlist",
-                    Service::AnimeTracker => "Anime List",
+                    Service::TvTracker => "Anime",
+                    Service::AnimeTracker => "Anime",
                     Service::MediaServer => "Movies and TV",
-                    Service::BookTracker => "Reading List",
+                    Service::BookTracker => "Manga",
                     Service::GameTracker => "Games",
                 }
                 .into(),
                 kind: control::Term {
-                    namespace: "demo".into(),
+                    namespace: "dev.trakkin.media".into(),
                     name: SERVICE.kind().into(),
                 },
                 availability: control::LibraryAvailability::Available,
@@ -299,14 +299,10 @@ impl LibraryProvider for Adapter {
         let ids = references
             .iter()
             .map(|reference| {
-                reference
-                    .rsplit_once('/')
-                    .map(|(_, id)| id)
-                    .filter(|id| {
-                        id.parse()
-                            .is_ok_and(|id| SERVICE.reference(id) == *reference)
-                    })
-                    .unwrap_or("")
+                SERVICE
+                    .native_id(reference)
+                    .map(|id| id.to_string())
+                    .unwrap_or_default()
             })
             .collect::<Vec<_>>();
         let rows: Vec<Option<Entry>> = self.post("read", ids).await?;
@@ -315,6 +311,7 @@ impl LibraryProvider for Adapter {
                 .into_iter()
                 .zip(rows)
                 .map(|(reference, row)| {
+                    let row = row.filter(|entry| entry.reference == reference);
                     Match::outcome(
                         reference,
                         Ok(row.into_iter().map(|r| catalog::item(SERVICE, r)).collect()),

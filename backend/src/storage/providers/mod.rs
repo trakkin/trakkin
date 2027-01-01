@@ -8,7 +8,7 @@ pub(crate) use artifacts::artifact_matches;
 pub(crate) use sources::{UpdateCandidate, provider_source_restore_required};
 pub(crate) use support::internal_error;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -99,6 +99,14 @@ impl ProviderStore {
             runtime_root: runtime_root.into().join("executables"),
             platform: host_platform(),
         }
+    }
+
+    pub(crate) fn with_mirrors(mut self, mirrors: BTreeMap<String, String>) -> Self {
+        if !mirrors.is_empty() {
+            self.artifact_source =
+                Arc::new(crate::adapters::provider_oci::OciProviderSource::with_mirrors(mirrors));
+        }
+        self
     }
 
     pub fn with_trusted_tls_roots(

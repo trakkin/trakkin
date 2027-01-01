@@ -7,6 +7,7 @@ import { connection, library, libraryId, profile, scan } from "#tests/support/co
 import { administrator, session } from "#tests/support/session.ts";
 import { destinationId, policy, runDetail } from "#tests/support/synchronization.ts";
 import catalog from "../../../crates/trakkin-fixtures/src/catalog.json" with { type: "json" };
+import providers from "../../../crates/trakkin-fixtures/src/providers.json" with { type: "json" };
 
 const output = "../.cache/docs-media";
 const now = Date.parse("2026-04-09T18:25:00Z");
@@ -30,21 +31,24 @@ const series = [
 });
 const artwork = (index: number) => ({ ...noArtwork, portrait: "/covers/" + index });
 
+const registry = "714f3570-8870-4c39-a621-27fb1307b610";
 const connections = [
   connection({
     displayName: "Living room",
-    providerId: "dev.trakkin.jellyfin",
-    libraries: [library({ displayName: "TV Shows" })],
+    providerId: registry + "/dev.trakkin.jellyfin",
+    providerIcon: providers["dev.trakkin.jellyfin"].icon,
+    libraries: [library({ displayName: "TV Shows", accountDisplayName: "Elias" })],
   }),
   connection({
     id: "ani",
     displayName: "AniList",
-    providerId: "dev.trakkin.anilist",
-    libraries: [library({ id: destinationId, displayName: "Anime" })],
+    providerId: registry + "/dev.trakkin.anilist",
+    providerIcon: providers["dev.trakkin.anilist"].icon,
+    libraries: [library({ id: destinationId, displayName: "Anime", accountDisplayName: "Elias" })],
   }),
 ];
 const saved = policy();
-saved.draft.name = "Living room to my anime list";
+saved.draft.name = "Living room to AniList";
 saved.draft.enabled = false;
 saved.draft.route.channels = [{ channel: "progress", resolver: "union" }];
 
@@ -71,7 +75,7 @@ const write: WriteDetail = {
     itemKey: "0",
     operation: "update",
     origin: "policy",
-    references: [],
+    references: ["co.anilist://media/153518"],
     title: series[0].title,
   },
 };
@@ -101,7 +105,13 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("browse the source library", async ({ page }) => {
-  const entries = series.map(({ title }, index) => catalogEntry(title, String(index), true, artwork(index)));
+  const entries = series.map((show, index) => {
+    const entry = catalogEntry(show.title, String(index), true, artwork(index));
+    if (!show.tmdb) throw new Error("Missing TMDB ID for " + show.title);
+    const reference = "org.themoviedb://tv/" + show.tmdb;
+    entry.item.addresses = [{ kind: "reference", reference }];
+    return entry;
+  });
   await mockApi(page, {
     "GET /auth/session": viewer,
     "GET /connections": connections,

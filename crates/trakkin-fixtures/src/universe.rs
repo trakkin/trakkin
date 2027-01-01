@@ -38,6 +38,7 @@ const NOUNS: &[&str] = &[
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct Entry {
     pub id: u32,
+    pub reference: String,
     pub title: String,
     pub year: u32,
     pub details: Option<Details>,
@@ -205,8 +206,13 @@ impl Universe {
             TvTracker => progress = progress.min(units - 1),
             _ => {}
         }
+        let reference = match (service, work.and_then(|w| w.anilist)) {
+            (AnimeTracker, Some(key)) => format!("co.anilist://media/{key}"),
+            _ => service.native_reference(id),
+        };
         Some(Entry {
             id,
+            reference,
             title,
             scale,
             total: units * scale,

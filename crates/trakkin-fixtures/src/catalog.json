@@ -6,7 +6,10 @@
       "year": 2021,
       "units": 24,
       "native": "ヴァニタスの手記",
-      "image": "https://image.tmdb.org/t/p/w500/hk9joSlfsrVTmcoYzQ7rFg028Fq.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/hk9joSlfsrVTmcoYzQ7rFg028Fq.jpg",
+      "anilist": 131646,
+      "myanimelist": 48580,
+      "tmdb": 121964
     },
     {
       "title": "Delicious in Dungeon",
@@ -14,7 +17,10 @@
       "year": 2024,
       "units": 24,
       "native": "ダンジョン飯",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx153518-IVXPDY5ph3kO.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx153518-IVXPDY5ph3kO.jpg",
+      "anilist": 153518,
+      "myanimelist": 52701,
+      "tmdb": 207784
     },
     {
       "title": "Steins;Gate",
@@ -22,7 +28,10 @@
       "year": 2011,
       "units": 24,
       "native": "シュタインズ・ゲート",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx9253-tIUXF2gfU8Sg.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx9253-tIUXF2gfU8Sg.jpg",
+      "anilist": 9253,
+      "myanimelist": 9253,
+      "tmdb": 42509
     },
     {
       "title": "Vinland Saga",
@@ -30,7 +39,10 @@
       "year": 2019,
       "units": 24,
       "native": "ヴィンランド・サガ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101348-2fhDFPCuMNiz.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101348-2fhDFPCuMNiz.jpg",
+      "anilist": 101348,
+      "myanimelist": 37521,
+      "tmdb": 88803
     },
     {
       "title": "Fullmetal Alchemist",
@@ -38,7 +50,9 @@
       "year": 2003,
       "units": 51,
       "native": "鋼の錬金術師",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx121-zjmixZ428Mwv.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx121-zjmixZ428Mwv.png",
+      "anilist": 121,
+      "myanimelist": 121
     },
     {
       "title": "Cowboy Bebop",
@@ -46,7 +60,10 @@
       "year": 1998,
       "units": 26,
       "native": "カウボーイビバップ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-GCsPm7waJ4kS.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-GCsPm7waJ4kS.png",
+      "anilist": 1,
+      "myanimelist": 1,
+      "tmdb": 30991
     },
     {
       "title": "Frieren: Beyond Journey’s End",
@@ -54,7 +71,9 @@
       "year": 2023,
       "units": 28,
       "native": "葬送のフリーレン",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-qQTzQnEJJ3oB.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-qQTzQnEJJ3oB.jpg",
+      "anilist": 154587,
+      "myanimelist": 52991
     },
     {
       "title": "The Apothecary Diaries",
@@ -62,7 +81,9 @@
       "year": 2023,
       "units": 24,
       "native": "薬屋のひとりごと",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx161645-QLbzHXiYRgV2.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx161645-QLbzHXiYRgV2.jpg",
+      "anilist": 161645,
+      "myanimelist": 54492
     },
     {
       "title": "JUJUTSU KAISEN",
@@ -70,14 +91,18 @@
       "year": 2020,
       "units": 24,
       "native": "呪術廻戦",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113415-LHBAeoZDIsnF.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113415-LHBAeoZDIsnF.jpg",
+      "anilist": 113415,
+      "myanimelist": 40748
     },
     {
       "title": "SPY x FAMILY",
       "kind": "anime",
       "year": 2022,
       "units": 12,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx140960-Kb6R5nYQfjmP.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx140960-Kb6R5nYQfjmP.jpg",
+      "anilist": 140960,
+      "myanimelist": 50265
     },
     {
       "title": "Chainsaw Man",
@@ -85,7 +110,9 @@
       "year": 2022,
       "units": 12,
       "native": "チェンソーマン",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx127230-DdP4vAdssLoz.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx127230-DdP4vAdssLoz.png",
+      "anilist": 127230,
+      "myanimelist": 44511
     },
     {
       "title": "BOCCHI THE ROCK!",
@@ -93,21 +120,27 @@
       "year": 2022,
       "units": 12,
       "native": "ぼっち・ざ・ろっく！",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx130003-HTDmeL4RGeJ4.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx130003-HTDmeL4RGeJ4.png",
+      "anilist": 130003,
+      "myanimelist": 47917
     },
     {
       "title": "Monster",
       "kind": "anime",
       "year": 2004,
       "units": 74,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx19-gtMC64182sm4.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx19-gtMC64182sm4.jpg",
+      "anilist": 19,
+      "myanimelist": 19
     },
     {
       "title": "Death Note",
       "kind": "anime",
       "year": 2006,
       "units": 37,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1535-kUgkcrfOrkUM.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1535-kUgkcrfOrkUM.jpg",
+      "anilist": 1535,
+      "myanimelist": 1535
     },
     {
       "title": "OSHI NO KO",
@@ -115,7 +148,9 @@
       "year": 2023,
       "units": 11,
       "native": "【推しの子】",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx150672-WqmmwZ4nMzAy.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx150672-WqmmwZ4nMzAy.png",
+      "anilist": 150672,
+      "myanimelist": 52034
     },
     {
       "title": "Mob Psycho 100",
@@ -123,7 +158,9 @@
       "year": 2016,
       "units": 12,
       "native": "モブサイコ100",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21507-6YUSbh2m0N1p.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21507-6YUSbh2m0N1p.jpg",
+      "anilist": 21507,
+      "myanimelist": 32182
     },
     {
       "title": "Demon Slayer: Kimetsu no Yaiba",
@@ -131,7 +168,9 @@
       "year": 2019,
       "units": 26,
       "native": "鬼滅の刃",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101922-WBsBl0ClmgYL.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101922-WBsBl0ClmgYL.jpg",
+      "anilist": 101922,
+      "myanimelist": 38000
     },
     {
       "title": "Attack on Titan",
@@ -139,7 +178,9 @@
       "year": 2013,
       "units": 25,
       "native": "進撃の巨人",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx16498-buvcRTBx4NSm.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx16498-buvcRTBx4NSm.jpg",
+      "anilist": 16498,
+      "myanimelist": 16498
     },
     {
       "title": "Samurai Champloo",
@@ -147,14 +188,18 @@
       "year": 2004,
       "units": 26,
       "native": "サムライチャンプルー",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx205-7tHVFu6dPBm9.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx205-7tHVFu6dPBm9.png",
+      "anilist": 205,
+      "myanimelist": 205
     },
     {
       "title": "Hunter x Hunter (2011)",
       "kind": "anime",
       "year": 2011,
       "units": 148,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx11061-y5gsT1hoHuHw.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx11061-y5gsT1hoHuHw.png",
+      "anilist": 11061,
+      "myanimelist": 11061
     },
     {
       "title": "Nichijou - My Ordinary Life",
@@ -162,7 +207,9 @@
       "year": 2011,
       "units": 26,
       "native": "日常",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx10165-tw8Cz7K9tfVJ.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx10165-tw8Cz7K9tfVJ.png",
+      "anilist": 10165,
+      "myanimelist": 10165
     },
     {
       "title": "Kaguya-sama: Love is War",
@@ -170,7 +217,9 @@
       "year": 2019,
       "units": 12,
       "native": "かぐや様は告らせたい～天才たちの恋愛頭脳戦～",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101921-ufrjLzhSz7L1.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101921-ufrjLzhSz7L1.jpg",
+      "anilist": 101921,
+      "myanimelist": 37999
     },
     {
       "title": "Naruto",
@@ -178,7 +227,9 @@
       "year": 2002,
       "units": 220,
       "native": "NARUTO -ナルト-",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20-dE6UHbFFg1A5.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20-dE6UHbFFg1A5.jpg",
+      "anilist": 20,
+      "myanimelist": 20
     },
     {
       "title": "Dororo",
@@ -186,14 +237,18 @@
       "year": 2019,
       "units": 24,
       "native": "どろろ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101347-TGaDwEYqLfm1.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101347-TGaDwEYqLfm1.jpg",
+      "anilist": 101347,
+      "myanimelist": 37520
     },
     {
       "title": "BANANA FISH",
       "kind": "anime",
       "year": 2018,
       "units": 24,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx100388-hjkg1AnlJR5z.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx100388-hjkg1AnlJR5z.jpg",
+      "anilist": 100388,
+      "myanimelist": 36649
     },
     {
       "title": "Kaiju No. 8",
@@ -201,7 +256,9 @@
       "year": 2024,
       "units": 12,
       "native": "怪獣８号",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx153288-25FBfFJzEQ5O.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx153288-25FBfFJzEQ5O.jpg",
+      "anilist": 153288,
+      "myanimelist": 52588
     },
     {
       "title": "The Promised Neverland",
@@ -209,7 +266,9 @@
       "year": 2019,
       "units": 12,
       "native": "約束のネバーランド",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101759-8UR7r9MNVpz2.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101759-8UR7r9MNVpz2.jpg",
+      "anilist": 101759,
+      "myanimelist": 37779
     },
     {
       "title": "Dr. STONE",
@@ -217,7 +276,9 @@
       "year": 2019,
       "units": 24,
       "native": "Dr.STONE",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx105333-GybuoSoOZfpH.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx105333-GybuoSoOZfpH.jpg",
+      "anilist": 105333,
+      "myanimelist": 38691
     },
     {
       "title": "Blue Box",
@@ -225,7 +286,9 @@
       "year": 2024,
       "units": 25,
       "native": "アオのハコ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx170942-KKcLfQzV57nG.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx170942-KKcLfQzV57nG.jpg",
+      "anilist": 170942,
+      "myanimelist": 57181
     },
     {
       "title": "Ranking of Kings",
@@ -233,7 +296,9 @@
       "year": 2021,
       "units": 23,
       "native": "王様ランキング",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113717-9sNnN8WRgK15.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113717-9sNnN8WRgK15.jpg",
+      "anilist": 113717,
+      "myanimelist": 40834
     },
     {
       "title": "BLUE LOCK",
@@ -241,7 +306,9 @@
       "year": 2022,
       "units": 24,
       "native": "ブルーロック",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx137822-U8naszP96vzC.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx137822-U8naszP96vzC.png",
+      "anilist": 137822,
+      "myanimelist": 49596
     },
     {
       "title": "Fruits Basket (2019)",
@@ -249,7 +316,9 @@
       "year": 2019,
       "units": 25,
       "native": "フルーツバスケット 1st Season",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx105334-AZwEdMu4KFtV.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx105334-AZwEdMu4KFtV.jpg",
+      "anilist": 105334,
+      "myanimelist": 38680
     },
     {
       "title": "Attack on Titan Final Season",
@@ -257,7 +326,9 @@
       "year": 2020,
       "units": 16,
       "native": "進撃の巨人 The Final Season",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx110277-sKUNXAsWMNFw.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx110277-sKUNXAsWMNFw.jpg",
+      "anilist": 110277,
+      "myanimelist": 40028
     },
     {
       "title": "Gurren Lagann",
@@ -265,7 +336,9 @@
       "year": 2007,
       "units": 27,
       "native": "天元突破グレンラガン",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx2001-XwRnjzGeFWRQ.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx2001-XwRnjzGeFWRQ.png",
+      "anilist": 2001,
+      "myanimelist": 2001
     },
     {
       "title": "That Time I Got Reincarnated as a Slime",
@@ -273,7 +346,9 @@
       "year": 2018,
       "units": 24,
       "native": "転生したらスライムだった件",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101280-tDxCVJm714nt.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101280-tDxCVJm714nt.jpg",
+      "anilist": 101280,
+      "myanimelist": 37430
     },
     {
       "title": "HAIKYU!!",
@@ -281,7 +356,9 @@
       "year": 2014,
       "units": 25,
       "native": "ハイキュー!!",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20464-ooZUyBe4ptp9.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20464-ooZUyBe4ptp9.png",
+      "anilist": 20464,
+      "myanimelist": 20583
     },
     {
       "title": "PSYCHO-PASS",
@@ -289,7 +366,9 @@
       "year": 2012,
       "units": 22,
       "native": "PSYCHO-PASS サイコパス",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx13601-i42VFuHpqEOJ.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx13601-i42VFuHpqEOJ.jpg",
+      "anilist": 13601,
+      "myanimelist": 13601
     },
     {
       "title": "Mob Psycho 100 II",
@@ -297,7 +376,9 @@
       "year": 2019,
       "units": 13,
       "native": "モブサイコ100 II",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101338-rokVscjRYzdP.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101338-rokVscjRYzdP.jpg",
+      "anilist": 101338,
+      "myanimelist": 37510
     },
     {
       "title": "Attack on Titan Season 2",
@@ -305,7 +386,9 @@
       "year": 2017,
       "units": 12,
       "native": "進撃の巨人 Season２",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20958-HuFJyr54Mmir.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20958-HuFJyr54Mmir.jpg",
+      "anilist": 20958,
+      "myanimelist": 25777
     },
     {
       "title": "Your lie in April",
@@ -313,7 +396,9 @@
       "year": 2014,
       "units": 22,
       "native": "四月は君の嘘",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20665-TLgkL8T8IRFd.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20665-TLgkL8T8IRFd.png",
+      "anilist": 20665,
+      "myanimelist": 23273
     },
     {
       "title": "Rascal Does Not Dream of Bunny Girl Senpai",
@@ -321,7 +406,9 @@
       "year": 2018,
       "units": 13,
       "native": "青春ブタ野郎はバニーガール先輩の夢を見ない",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101291-wfEdgPqtfU0l.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101291-wfEdgPqtfU0l.jpg",
+      "anilist": 101291,
+      "myanimelist": 37450
     },
     {
       "title": "Code Geass: Lelouch of the Rebellion",
@@ -329,7 +416,9 @@
       "year": 2006,
       "units": 25,
       "native": "コードギアス 反逆のルルーシュ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1575-hsmWM2ydNm1m.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1575-hsmWM2ydNm1m.jpg",
+      "anilist": 1575,
+      "myanimelist": 1575
     },
     {
       "title": "Hitoribocchi no Marumaruseikatsu",
@@ -337,7 +426,9 @@
       "year": 2019,
       "units": 12,
       "native": "ひとりぼっちの○○生活",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101386-ZJN6JFf9gKrV.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101386-ZJN6JFf9gKrV.png",
+      "anilist": 101386,
+      "myanimelist": 37614
     },
     {
       "title": "86 EIGHTY-SIX",
@@ -345,7 +436,9 @@
       "year": 2021,
       "units": 11,
       "native": "86－エイティシックス－",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx116589-KawXHB6sApFt.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx116589-KawXHB6sApFt.jpg",
+      "anilist": 116589,
+      "myanimelist": 41457
     },
     {
       "title": "Lycoris Recoil",
@@ -353,7 +446,9 @@
       "year": 2022,
       "units": 13,
       "native": "リコリス・リコイル",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx143270-rfkyiYXhek5w.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx143270-rfkyiYXhek5w.jpg",
+      "anilist": 143270,
+      "myanimelist": 50709
     },
     {
       "title": "Cyberpunk: Edgerunners",
@@ -361,7 +456,9 @@
       "year": 2022,
       "units": 10,
       "native": "サイバーパンク エッジランナーズ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx120377-ayZPoxiWt4Li.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx120377-ayZPoxiWt4Li.jpg",
+      "anilist": 120377,
+      "myanimelist": 42310
     },
     {
       "title": "Vinland Saga Season 2",
@@ -369,7 +466,9 @@
       "year": 2023,
       "units": 24,
       "native": "ヴィンランド・サガ SEASON2",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx136430-gsBsJjA7hGh9.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx136430-gsBsJjA7hGh9.jpg",
+      "anilist": 136430,
+      "myanimelist": 49387
     },
     {
       "title": "Mushoku Tensei: Jobless Reincarnation",
@@ -377,7 +476,9 @@
       "year": 2021,
       "units": 11,
       "native": "無職転生 ～異世界行ったら本気だす～",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx108465-1ANspF1EWyFx.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx108465-1ANspF1EWyFx.jpg",
+      "anilist": 108465,
+      "myanimelist": 39535
     },
     {
       "title": "My Love Story with Yamada-kun at Lv999",
@@ -385,7 +486,9 @@
       "year": 2023,
       "units": 13,
       "native": "山田くんとLv999の恋をする",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154965-vZbBRjtmLp7S.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154965-vZbBRjtmLp7S.jpg",
+      "anilist": 154965,
+      "myanimelist": 53126
     },
     {
       "title": "Solo Leveling",
@@ -393,7 +496,9 @@
       "year": 2024,
       "units": 12,
       "native": "俺だけレベルアップな件",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx151807-it355ZgzquUd.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx151807-it355ZgzquUd.png",
+      "anilist": 151807,
+      "myanimelist": 52299
     },
     {
       "title": "Naruto: Shippuden",
@@ -401,7 +506,9 @@
       "year": 2007,
       "units": 500,
       "native": "NARUTO -ナルト- 疾風伝",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1735-kGfVm0YqCPcu.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1735-kGfVm0YqCPcu.png",
+      "anilist": 1735,
+      "myanimelist": 1735
     },
     {
       "title": "Neon Genesis Evangelion",
@@ -409,14 +516,18 @@
       "year": 1995,
       "units": 26,
       "native": "新世紀エヴァンゲリオン",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx30-AI1zr74Dh4ye.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx30-AI1zr74Dh4ye.jpg",
+      "anilist": 30,
+      "myanimelist": 30
     },
     {
       "title": "Fate/Zero",
       "kind": "anime",
       "year": 2011,
       "units": 13,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx10087-M4Hd9qrHGrXk.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx10087-M4Hd9qrHGrXk.png",
+      "anilist": 10087,
+      "myanimelist": 10087
     },
     {
       "title": "HAIKYU!! TO THE TOP Part 2",
@@ -424,7 +535,9 @@
       "year": 2020,
       "units": 12,
       "native": "ハイキュー!! TO THE TOP 2",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113538-tHVE8j5mOPLu.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113538-tHVE8j5mOPLu.jpg",
+      "anilist": 113538,
+      "myanimelist": 40776
     },
     {
       "title": "Mob Psycho 100 III",
@@ -432,7 +545,9 @@
       "year": 2022,
       "units": 12,
       "native": "モブサイコ100 Ⅲ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx140439-bPKmhe1wNxc9.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx140439-bPKmhe1wNxc9.jpg",
+      "anilist": 140439,
+      "myanimelist": 50172
     },
     {
       "title": "Miss Kobayashi's Dragon Maid S",
@@ -440,7 +555,9 @@
       "year": 2021,
       "units": 12,
       "native": "小林さんちのメイドラゴンＳ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx107717-bixaW1NTGBra.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx107717-bixaW1NTGBra.jpg",
+      "anilist": 107717,
+      "myanimelist": 39247
     },
     {
       "title": "Sound! Euphonium",
@@ -448,7 +565,9 @@
       "year": 2015,
       "units": 13,
       "native": "響け！ユーフォニアム",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20912-SiiG4HPrjQlX.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20912-SiiG4HPrjQlX.jpg",
+      "anilist": 20912,
+      "myanimelist": 27989
     },
     {
       "title": "Toradora!",
@@ -456,7 +575,9 @@
       "year": 2008,
       "units": 25,
       "native": "とらドラ！",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx4224-PXVMBLNwy2aF.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx4224-PXVMBLNwy2aF.jpg",
+      "anilist": 4224,
+      "myanimelist": 4224
     },
     {
       "title": "Dr. STONE: STONE WARS",
@@ -464,7 +585,9 @@
       "year": 2021,
       "units": 11,
       "native": "Dr.STONE STONE WARS",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113936-D4eYd4XwslVI.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113936-D4eYd4XwslVI.jpg",
+      "anilist": 113936,
+      "myanimelist": 40852
     },
     {
       "title": "JoJo's Bizarre Adventure: Stardust Crusaders",
@@ -472,7 +595,9 @@
       "year": 2014,
       "units": 24,
       "native": "ジョジョの奇妙な冒険 スターダストクルセイダース",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20474-xuqem5GBlBtb.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20474-xuqem5GBlBtb.jpg",
+      "anilist": 20474,
+      "myanimelist": 20899
     },
     {
       "title": "Parasyte -the maxim-",
@@ -480,7 +605,9 @@
       "year": 2014,
       "units": 24,
       "native": "寄生獣 セイの格率",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20623-dUARfggnNDOe.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20623-dUARfggnNDOe.jpg",
+      "anilist": 20623,
+      "myanimelist": 22535
     },
     {
       "title": "Assassination Classroom",
@@ -488,7 +615,9 @@
       "year": 2015,
       "units": 22,
       "native": "暗殺教室",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20755-dWrhs569YGUO.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20755-dWrhs569YGUO.jpg",
+      "anilist": 20755,
+      "myanimelist": 24833
     },
     {
       "title": "One-Punch Man",
@@ -496,7 +625,9 @@
       "year": 2015,
       "units": 12,
       "native": "ワンパンマン",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21087-B5DHjqZ3kW4b.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21087-B5DHjqZ3kW4b.jpg",
+      "anilist": 21087,
+      "myanimelist": 30276
     },
     {
       "title": "Bungo Stray Dogs",
@@ -504,7 +635,9 @@
       "year": 2016,
       "units": 12,
       "native": "文豪ストレイドッグス",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21311-hAXyT8Yoh6G9.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21311-hAXyT8Yoh6G9.jpg",
+      "anilist": 21311,
+      "myanimelist": 31478
     },
     {
       "title": "MUSHI-SHI",
@@ -512,21 +645,27 @@
       "year": 2005,
       "units": 26,
       "native": "蟲師",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx457-l6cTtNgI9Bi6.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx457-l6cTtNgI9Bi6.png",
+      "anilist": 457,
+      "myanimelist": 457
     },
     {
       "title": "GTO: Great Teacher Onizuka",
       "kind": "anime",
       "year": 1999,
       "units": 43,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx245-NcQAyTipUMeO.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx245-NcQAyTipUMeO.jpg",
+      "anilist": 245,
+      "myanimelist": 245
     },
     {
       "title": "Trigun",
       "kind": "anime",
       "year": 1998,
       "units": 26,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx6-wd4saT1JzStH.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx6-wd4saT1JzStH.jpg",
+      "anilist": 6,
+      "myanimelist": 6
     },
     {
       "title": "Space Dandy",
@@ -534,7 +673,9 @@
       "year": 2014,
       "units": 13,
       "native": "スペース☆ダンディ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20057-tG83EpH5Gu8K.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20057-tG83EpH5Gu8K.jpg",
+      "anilist": 20057,
+      "myanimelist": 20057
     },
     {
       "title": "The Melancholy of Haruhi Suzumiya",
@@ -542,7 +683,9 @@
       "year": 2006,
       "units": 14,
       "native": "涼宮ハルヒの憂鬱",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx849-wQM3GqLvl62P.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx849-wQM3GqLvl62P.png",
+      "anilist": 849,
+      "myanimelist": 849
     },
     {
       "title": "Ouran High School Host Club",
@@ -550,14 +693,18 @@
       "year": 2006,
       "units": 26,
       "native": "桜蘭高校ホスト部",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx853-fiUtW8yohsSF.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx853-fiUtW8yohsSF.jpg",
+      "anilist": 853,
+      "myanimelist": 853
     },
     {
       "title": "91 Days",
       "kind": "anime",
       "year": 2016,
       "units": 12,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21711-EQN4sCIXRhKf.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21711-EQN4sCIXRhKf.png",
+      "anilist": 21711,
+      "myanimelist": 32998
     },
     {
       "title": "WONDER EGG PRIORITY",
@@ -565,7 +712,9 @@
       "year": 2021,
       "units": 12,
       "native": "ワンダーエッグ・プライオリティ",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx124845-JXORhqCTGt04.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx124845-JXORhqCTGt04.jpg",
+      "anilist": 124845,
+      "myanimelist": 43299
     },
     {
       "title": "Blue Spring Ride",
@@ -573,7 +722,9 @@
       "year": 2014,
       "units": 12,
       "native": "アオハライド",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20596-fJdMHV8xRMgY.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20596-fJdMHV8xRMgY.png",
+      "anilist": 20596,
+      "myanimelist": 21995
     },
     {
       "title": "Tokyo Ghoul",
@@ -581,7 +732,9 @@
       "year": 2014,
       "units": 12,
       "native": "東京喰種 トーキョーグール",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b20605-k665mVkSug8D.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/b20605-k665mVkSug8D.jpg",
+      "anilist": 20605,
+      "myanimelist": 22319
     },
     {
       "title": "Call of the Night",
@@ -589,7 +742,9 @@
       "year": 2022,
       "units": 13,
       "native": "よふかしのうた",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx141391-M3ZgUKTPENUk.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx141391-M3ZgUKTPENUk.jpg",
+      "anilist": 141391,
+      "myanimelist": 50346
     }
   ],
   "parts": [
@@ -599,7 +754,8 @@
       "year": 2021,
       "units": 12,
       "native": "ヴァニタスの手記",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx131646-cuyGfKcekZ62.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx131646-cuyGfKcekZ62.jpg",
+      "anilist": 131646
     },
     {
       "title": "The Case Study of Vanitas Part 2",
@@ -607,7 +763,8 @@
       "year": 2022,
       "units": 12,
       "native": "ヴァニタスの手記 2クール",
-      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx135136-wVMApb1FEmkz.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx135136-wVMApb1FEmkz.jpg",
+      "anilist": 135136
     }
   ],
   "remake": {
@@ -616,7 +773,8 @@
     "year": 2009,
     "units": 64,
     "native": "鋼の錬金術師 FULLMETAL ALCHEMIST",
-    "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx5114-nSWCgQlmOMtj.jpg"
+    "image": "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx5114-nSWCgQlmOMtj.jpg",
+    "anilist": 5114
   },
   "manga": [
     {
@@ -626,7 +784,9 @@
       "units": 111,
       "native": "ダンジョン飯",
       "volumes": 14,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86082-MXizJxzbijdd.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86082-MXizJxzbijdd.jpg",
+      "anilist": 86082,
+      "myanimelist": 85781
     },
     {
       "title": "Death Note",
@@ -634,7 +794,9 @@
       "year": 2003,
       "units": 108,
       "volumes": 12,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30021-FE6kmrfpuKyb.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30021-FE6kmrfpuKyb.jpg",
+      "anilist": 30021,
+      "myanimelist": 21
     },
     {
       "title": "Fullmetal Alchemist",
@@ -643,7 +805,9 @@
       "units": 116,
       "native": "鋼の錬金術師",
       "volumes": 27,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30025-mpPVpCKFTowt.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30025-mpPVpCKFTowt.png",
+      "anilist": 30025,
+      "myanimelist": 25
     },
     {
       "title": "Monster",
@@ -651,7 +815,9 @@
       "year": 1994,
       "units": 162,
       "volumes": 18,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30001-Knby7l1jevE7.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30001-Knby7l1jevE7.jpg",
+      "anilist": 30001,
+      "myanimelist": 1
     },
     {
       "title": "Demon Slayer: Kimetsu no Yaiba",
@@ -660,7 +826,9 @@
       "units": 207,
       "native": "鬼滅の刃",
       "volumes": 23,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx87216-c9bSNVD10UuD.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx87216-c9bSNVD10UuD.png",
+      "anilist": 87216,
+      "myanimelist": 96792
     },
     {
       "title": "Dragon Ball",
@@ -669,7 +837,9 @@
       "units": 520,
       "native": "ドラゴンボール",
       "volumes": 42,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30042-4SetGiEbGc9x.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30042-4SetGiEbGc9x.jpg",
+      "anilist": 30042,
+      "myanimelist": 42
     },
     {
       "title": "Naruto",
@@ -678,7 +848,9 @@
       "units": 700,
       "native": "NARUTO -ナルト-",
       "volumes": 72,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx30011-9yUF1dXWgDOx.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx30011-9yUF1dXWgDOx.jpg",
+      "anilist": 30011,
+      "myanimelist": 11
     },
     {
       "title": "20th Century Boys",
@@ -687,7 +859,9 @@
       "units": 249,
       "native": "20世紀少年",
       "volumes": 22,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30003-E84fwIh22LAQ.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30003-E84fwIh22LAQ.jpg",
+      "anilist": 30003,
+      "myanimelist": 3
     },
     {
       "title": "Slam Dunk",
@@ -695,7 +869,9 @@
       "year": 1990,
       "units": 276,
       "volumes": 31,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30051-5KJyPlO7z5F4.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30051-5KJyPlO7z5F4.png",
+      "anilist": 30051,
+      "myanimelist": 51
     },
     {
       "title": "Bleach",
@@ -703,7 +879,9 @@
       "year": 2001,
       "units": 706,
       "volumes": 74,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30012-1epmVfTSv2rr.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30012-1epmVfTSv2rr.png",
+      "anilist": 30012,
+      "myanimelist": 12
     },
     {
       "title": "Pluto",
@@ -711,7 +889,9 @@
       "year": 2003,
       "units": 65,
       "volumes": 8,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30745-kueBpwriQkvZ.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30745-kueBpwriQkvZ.jpg",
+      "anilist": 30745,
+      "myanimelist": 745
     },
     {
       "title": "Akira",
@@ -719,7 +899,9 @@
       "year": 1982,
       "units": 120,
       "volumes": 6,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30664-JJq9tosQvlpW.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30664-JJq9tosQvlpW.jpg",
+      "anilist": 30664,
+      "myanimelist": 664
     },
     {
       "title": "Vinland Saga",
@@ -728,7 +910,9 @@
       "units": 224,
       "native": "ヴィンランド・サガ",
       "volumes": 29,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30642-0mjRDkf4THpo.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30642-0mjRDkf4THpo.jpg",
+      "anilist": 30642,
+      "myanimelist": 642
     },
     {
       "title": "Jujutsu Kaisen",
@@ -737,7 +921,9 @@
       "units": 272,
       "native": "呪術廻戦",
       "volumes": 30,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx101517-H3TdM3g5ZUe9.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx101517-H3TdM3g5ZUe9.jpg",
+      "anilist": 101517,
+      "myanimelist": 113138
     },
     {
       "title": "Chainsaw Man",
@@ -746,7 +932,9 @@
       "units": 232,
       "native": "チェンソーマン",
       "volumes": 24,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx105778-euxXZEIfDY2u.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx105778-euxXZEIfDY2u.png",
+      "anilist": 105778,
+      "myanimelist": 116778
     },
     {
       "title": "Sailor Moon",
@@ -755,7 +943,9 @@
       "units": 61,
       "native": "美少女戦士セーラームーン",
       "volumes": 18,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30092-tjzz7ymlFfQu.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30092-tjzz7ymlFfQu.png",
+      "anilist": 30092,
+      "myanimelist": 92
     },
     {
       "title": "Gin Tama",
@@ -764,7 +954,9 @@
       "units": 709,
       "native": "銀魂",
       "volumes": 77,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30044-vPmoz3vTPvZs.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30044-vPmoz3vTPvZs.jpg",
+      "anilist": 30044,
+      "myanimelist": 44
     },
     {
       "title": "Fruits Basket",
@@ -773,7 +965,9 @@
       "units": 137,
       "native": "フルーツバスケット",
       "volumes": 23,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30102-MJuQ0e0k2CgU.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30102-MJuQ0e0k2CgU.png",
+      "anilist": 30102,
+      "myanimelist": 102
     },
     {
       "title": "Soul Eater",
@@ -782,7 +976,9 @@
       "units": 117,
       "native": "ソウルイーター",
       "volumes": 25,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30908-nk6Ct4euJelZ.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30908-nk6Ct4euJelZ.jpg",
+      "anilist": 30908,
+      "myanimelist": 908
     },
     {
       "title": "BLAME!",
@@ -790,7 +986,9 @@
       "year": 1997,
       "units": 66,
       "volumes": 10,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30149-YetcNrfacNVj.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30149-YetcNrfacNVj.jpg",
+      "anilist": 30149,
+      "myanimelist": 149
     },
     {
       "title": "Golden Kamuy",
@@ -799,7 +997,9 @@
       "units": 314,
       "native": "ゴールデンカムイ",
       "volumes": 31,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86559-Y4xDmoz4ud43.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86559-Y4xDmoz4ud43.jpg",
+      "anilist": 86559,
+      "myanimelist": 85968
     },
     {
       "title": "Yu Yu Hakusho",
@@ -808,7 +1008,9 @@
       "units": 176,
       "native": "幽☆遊☆白書",
       "volumes": 19,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30053-wCR6xyGzeUYo.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30053-wCR6xyGzeUYo.png",
+      "anilist": 30053,
+      "myanimelist": 53
     },
     {
       "title": "Ouran High School Host Club",
@@ -817,7 +1019,9 @@
       "units": 97,
       "native": "桜蘭高校ホスト部",
       "volumes": 18,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30030-zBHKa3yHdtnM.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30030-zBHKa3yHdtnM.png",
+      "anilist": 30030,
+      "myanimelist": 30
     },
     {
       "title": "Attack on Titan",
@@ -826,7 +1030,9 @@
       "units": 141,
       "native": "進撃の巨人",
       "volumes": 34,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx53390-1RsuABC34P9D.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx53390-1RsuABC34P9D.jpg",
+      "anilist": 53390,
+      "myanimelist": 23390
     },
     {
       "title": "Ranma ½",
@@ -835,7 +1041,9 @@
       "units": 407,
       "native": "らんま1/2",
       "volumes": 38,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30023-NWoD28ZKC73c.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30023-NWoD28ZKC73c.jpg",
+      "anilist": 30023,
+      "myanimelist": 23
     },
     {
       "title": "Hikaru no Go",
@@ -844,7 +1052,9 @@
       "units": 197,
       "native": "ヒカルの碁",
       "volumes": 23,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30020-5NZUzVqJPD2L.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30020-5NZUzVqJPD2L.png",
+      "anilist": 30020,
+      "myanimelist": 20
     },
     {
       "title": "Nausicaä of the Valley of the Wind",
@@ -853,7 +1063,9 @@
       "units": 59,
       "native": "風の谷のナウシカ",
       "volumes": 7,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30651-xLufeLnDPqpn.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30651-xLufeLnDPqpn.jpg",
+      "anilist": 30651,
+      "myanimelist": 651
     },
     {
       "title": "My Hero Academia",
@@ -862,7 +1074,9 @@
       "units": 432,
       "native": "僕のヒーローアカデミア",
       "volumes": 42,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx85486-INqnYx8gL3eX.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx85486-INqnYx8gL3eX.jpg",
+      "anilist": 85486,
+      "myanimelist": 75989
     },
     {
       "title": "Master Keaton",
@@ -871,7 +1085,9 @@
       "units": 144,
       "native": "MASTERキートン",
       "volumes": 18,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx30848-pI1o3k53KCel.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx30848-pI1o3k53KCel.jpg",
+      "anilist": 30848,
+      "myanimelist": 848
     },
     {
       "title": "A Silent Voice",
@@ -880,7 +1096,9 @@
       "units": 64,
       "native": "聲の形",
       "volumes": 7,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx85135-11OOnyaqV71k.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx85135-11OOnyaqV71k.png",
+      "anilist": 85135,
+      "myanimelist": 56805
     },
     {
       "title": "Yu-Gi-Oh!",
@@ -889,7 +1107,9 @@
       "units": 343,
       "native": "遊☆戯☆王",
       "volumes": 38,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30054-HwrRlsJYePNF.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30054-HwrRlsJYePNF.jpg",
+      "anilist": 30054,
+      "myanimelist": 54
     },
     {
       "title": "xxxHOLiC",
@@ -897,7 +1117,9 @@
       "year": 2003,
       "units": 214,
       "volumes": 19,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30010-NEPm8nwp7e0M.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30010-NEPm8nwp7e0M.png",
+      "anilist": 30010,
+      "myanimelist": 10
     },
     {
       "title": "Claymore",
@@ -905,7 +1127,9 @@
       "year": 2001,
       "units": 159,
       "volumes": 27,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30583-Ysqwu8uryIUX.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30583-Ysqwu8uryIUX.png",
+      "anilist": 30583,
+      "myanimelist": 583
     },
     {
       "title": "Paradise Kiss",
@@ -914,7 +1138,9 @@
       "units": 48,
       "native": "パラダイス・キス",
       "volumes": 5,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx30029-yQdvHqd3GxKy.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx30029-yQdvHqd3GxKy.jpg",
+      "anilist": 30029,
+      "myanimelist": 29
     },
     {
       "title": "Land of the Lustrous",
@@ -923,7 +1149,9 @@
       "units": 120,
       "native": "宝石の国",
       "volumes": 13,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx74489-5HtDCFfut8Be.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx74489-5HtDCFfut8Be.jpg",
+      "anilist": 74489,
+      "myanimelist": 44489
     },
     {
       "title": "GTO: Great Teacher Onizuka",
@@ -931,7 +1159,9 @@
       "year": 1997,
       "units": 208,
       "volumes": 25,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30336-KWTPMwsNTeSa.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30336-KWTPMwsNTeSa.png",
+      "anilist": 30336,
+      "myanimelist": 336
     },
     {
       "title": "Tokyo Revengers",
@@ -940,7 +1170,9 @@
       "units": 279,
       "native": "東京卍リベンジャーズ",
       "volumes": 31,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx102988-OoVJxQCH6fbR.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx102988-OoVJxQCH6fbR.jpg",
+      "anilist": 102988,
+      "myanimelist": 104565
     },
     {
       "title": "Bloom Into You",
@@ -949,7 +1181,9 @@
       "units": 53,
       "native": "やがて君になる",
       "volumes": 8,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86218-sIl9tnqHZQyh.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86218-sIl9tnqHZQyh.jpg",
+      "anilist": 86218,
+      "myanimelist": 88660
     },
     {
       "title": "Yokohama Kaidashi Kikou",
@@ -958,7 +1192,9 @@
       "units": 144,
       "native": "ヨコハマ買い出し紀行",
       "volumes": 14,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b30004-k0YUnO94IB4x.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b30004-k0YUnO94IB4x.jpg",
+      "anilist": 30004,
+      "myanimelist": 4
     },
     {
       "title": "Parasyte",
@@ -967,7 +1203,9 @@
       "units": 64,
       "native": "寄生獣",
       "volumes": 10,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30401-siY6wmwnHFi6.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30401-siY6wmwnHFi6.png",
+      "anilist": 30401,
+      "myanimelist": 401
     },
     {
       "title": "Rurouni Kenshin",
@@ -976,7 +1214,9 @@
       "units": 259,
       "native": "るろうに剣心 -明治剣客浪漫譚-",
       "volumes": 28,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30022-jxTlViun1o10.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30022-jxTlViun1o10.jpg",
+      "anilist": 30022,
+      "myanimelist": 22
     },
     {
       "title": "Dorohedoro",
@@ -985,7 +1225,9 @@
       "units": 191,
       "native": "ドロヘドロ",
       "volumes": 23,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31133-Jx6map3Oidz1.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31133-Jx6map3Oidz1.png",
+      "anilist": 31133,
+      "myanimelist": 1133
     },
     {
       "title": "Banana Fish",
@@ -993,7 +1235,9 @@
       "year": 1985,
       "units": 110,
       "volumes": 19,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30756-rlxjQWBAizHX.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30756-rlxjQWBAizHX.jpg",
+      "anilist": 30756,
+      "myanimelist": 756
     },
     {
       "title": "Message to Adolf",
@@ -1002,7 +1246,9 @@
       "units": 36,
       "native": "アドルフに告ぐ",
       "volumes": 5,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31695-B6UuE58PIFKX.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx31695-B6UuE58PIFKX.png",
+      "anilist": 31695,
+      "myanimelist": 1695
     },
     {
       "title": "Tsubasa RESERVoir CHRoNiCLE",
@@ -1011,7 +1257,9 @@
       "units": 233,
       "native": "ツバサ -RESERVoir CHRoNiCLE-",
       "volumes": 28,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30009-09bbURlklWWL.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30009-09bbURlklWWL.jpg",
+      "anilist": 30009,
+      "myanimelist": 9
     },
     {
       "title": "The Summit of the Gods",
@@ -1020,7 +1268,9 @@
       "units": 47,
       "native": "神々の山嶺",
       "volumes": 5,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx34625-OrkkDW8S3r9y.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx34625-OrkkDW8S3r9y.png",
+      "anilist": 34625,
+      "myanimelist": 4625
     },
     {
       "title": "Goodnight Punpun",
@@ -1029,7 +1279,9 @@
       "units": 147,
       "native": "おやすみプンプン",
       "volumes": 13,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx34632-5xMDkx3pXsEh.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx34632-5xMDkx3pXsEh.png",
+      "anilist": 34632,
+      "myanimelist": 4632
     },
     {
       "title": "Bakuman。",
@@ -1038,7 +1290,9 @@
       "units": 176,
       "native": "バクマン。",
       "volumes": 20,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx39711-tjPWXT1AW321.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx39711-tjPWXT1AW321.jpg",
+      "anilist": 39711,
+      "myanimelist": 9711
     },
     {
       "title": "Silver Spoon",
@@ -1047,7 +1301,9 @@
       "units": 131,
       "native": "銀の匙",
       "volumes": 15,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx55096-xdMg0fzQY52d.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx55096-xdMg0fzQY52d.png",
+      "anilist": 55096,
+      "myanimelist": 25096
     },
     {
       "title": "Tokyo Ghoul",
@@ -1056,7 +1312,9 @@
       "units": 144,
       "native": "東京喰種 トーキョーグール",
       "volumes": 14,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx63327-glC9cDxYBja9.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx63327-glC9cDxYBja9.png",
+      "anilist": 63327,
+      "myanimelist": 33327
     },
     {
       "title": "Haikyu!!",
@@ -1065,7 +1323,9 @@
       "units": 404,
       "native": "ハイキュー！！",
       "volumes": 45,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx65243-mR4MnJFmfaOF.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx65243-mR4MnJFmfaOF.png",
+      "anilist": 65243,
+      "myanimelist": 35243
     },
     {
       "title": "orange",
@@ -1074,7 +1334,9 @@
       "units": 39,
       "native": "orange [オレンジ]",
       "volumes": 7,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx65573-PwRU3hisff0g.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx65573-PwRU3hisff0g.jpg",
+      "anilist": 65573,
+      "myanimelist": 35573
     },
     {
       "title": "Your Lie in April",
@@ -1083,7 +1345,9 @@
       "units": 44,
       "native": "四月は君の嘘",
       "volumes": 11,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx67707-srHFl9GBmfig.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx67707-srHFl9GBmfig.png",
+      "anilist": 67707,
+      "myanimelist": 37707
     },
     {
       "title": "Assassination Classroom",
@@ -1092,7 +1356,9 @@
       "units": 188,
       "native": "暗殺教室",
       "volumes": 21,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx69883-zDt4DUXkQS5N.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx69883-zDt4DUXkQS5N.png",
+      "anilist": 69883,
+      "myanimelist": 39883
     },
     {
       "title": "Mob Psycho 100",
@@ -1101,7 +1367,9 @@
       "units": 201,
       "native": "モブサイコ100",
       "volumes": 16,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx85189-06aXUBq5jwce.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx85189-06aXUBq5jwce.jpg",
+      "anilist": 85189,
+      "myanimelist": 60783
     },
     {
       "title": "Dead Dead Demon's Dededede Destruction",
@@ -1110,7 +1378,9 @@
       "units": 101,
       "native": "デッドデッドデーモンズデデデデデストラクション",
       "volumes": 12,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx85316-EGrSrwSMeOxd.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx85316-EGrSrwSMeOxd.jpg",
+      "anilist": 85316,
+      "myanimelist": 70801
     },
     {
       "title": "Fire Force",
@@ -1119,7 +1389,9 @@
       "units": 305,
       "native": "炎炎ノ消防隊",
       "volumes": 34,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx86310-OraykJ8bRNTr.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx86310-OraykJ8bRNTr.jpg",
+      "anilist": 86310,
+      "myanimelist": 91037
     },
     {
       "title": "Kaguya-sama: Love is War",
@@ -1128,7 +1400,9 @@
       "units": 281,
       "native": "かぐや様は告らせたい～天才たちの恋愛頭脳戦～",
       "volumes": 28,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86635-EdaLQmsn86Fy.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86635-EdaLQmsn86Fy.png",
+      "anilist": 86635,
+      "myanimelist": 90125
     },
     {
       "title": "Fire Punch",
@@ -1137,7 +1411,9 @@
       "units": 83,
       "native": "ファイアパンチ",
       "volumes": 8,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx87170-nyuwcN7rU4pc.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx87170-nyuwcN7rU4pc.jpg",
+      "anilist": 87170,
+      "myanimelist": 98270
     },
     {
       "title": "The Promised Neverland",
@@ -1146,7 +1422,9 @@
       "units": 181,
       "native": "約束のネバーランド",
       "volumes": 20,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx87423-gPNtu8QbGped.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx87423-gPNtu8QbGped.jpg",
+      "anilist": 87423,
+      "myanimelist": 100128
     },
     {
       "title": "Blue Flag",
@@ -1155,7 +1433,9 @@
       "units": 54,
       "native": "青のフラッグ",
       "volumes": 8,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx98334-jyJD2etxVK1T.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx98334-jyJD2etxVK1T.jpg",
+      "anilist": 98334,
+      "myanimelist": 103942
     },
     {
       "title": "Dr. STONE",
@@ -1164,7 +1444,9 @@
       "units": 236,
       "native": "Dr.STONE",
       "volumes": 27,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b98416-L44f4idEGMAX.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b98416-L44f4idEGMAX.jpg",
+      "anilist": 98416,
+      "myanimelist": 103897
     },
     {
       "title": "BEASTARS",
@@ -1172,7 +1454,9 @@
       "year": 2016,
       "units": 196,
       "volumes": 22,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx98587-useiMvZ0nfya.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx98587-useiMvZ0nfya.png",
+      "anilist": 98587,
+      "myanimelist": 103701
     },
     {
       "title": "Eyeshield 21",
@@ -1181,7 +1465,9 @@
       "units": 333,
       "native": "アイシールド21",
       "volumes": 37,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30043-b2SqUjwSzfIH.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30043-b2SqUjwSzfIH.png",
+      "anilist": 30043,
+      "myanimelist": 43
     },
     {
       "title": "Black Cat",
@@ -1190,7 +1476,9 @@
       "units": 187,
       "native": "ブラックキャット",
       "volumes": 20,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30040-nSXevTy0dcJ6.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30040-nSXevTy0dcJ6.jpg",
+      "anilist": 30040,
+      "myanimelist": 40
     },
     {
       "title": "Shaman King",
@@ -1199,7 +1487,9 @@
       "units": 288,
       "native": "シャーマンキング",
       "volumes": 32,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30050-QMt9D1G9ZZTV.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30050-QMt9D1G9ZZTV.png",
+      "anilist": 30050,
+      "myanimelist": 50
     },
     {
       "title": "The Prince of Tennis",
@@ -1208,7 +1498,9 @@
       "units": 379,
       "native": "テニスの王子様",
       "volumes": 42,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30049-ipwZTsHitrhC.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30049-ipwZTsHitrhC.png",
+      "anilist": 30049,
+      "myanimelist": 49
     },
     {
       "title": "Full Moon",
@@ -1217,7 +1509,9 @@
       "units": 42,
       "native": "満月をさがして",
       "volumes": 7,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30008-gETc2OY1tby1.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30008-gETc2OY1tby1.jpg",
+      "anilist": 30008,
+      "myanimelist": 8
     },
     {
       "title": "Aria",
@@ -1225,7 +1519,9 @@
       "year": 2002,
       "units": 67,
       "volumes": 12,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30081-oCRaPkTGq4vP.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30081-oCRaPkTGq4vP.jpg",
+      "anilist": 30081,
+      "myanimelist": 81
     },
     {
       "title": "Azumanga Daioh",
@@ -1234,7 +1530,9 @@
       "units": 69,
       "native": "あずまんが大王",
       "volumes": 4,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/n30085-EiFHtQfdeHjp.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/n30085-EiFHtQfdeHjp.jpg",
+      "anilist": 30085,
+      "myanimelist": 85
     },
     {
       "title": "2001 Nights",
@@ -1243,7 +1541,9 @@
       "units": 20,
       "native": "2001夜物語",
       "volumes": 3,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx30067-nxnfBFZzQwdI.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx30067-nxnfBFZzQwdI.jpg",
+      "anilist": 30067,
+      "myanimelist": 67
     },
     {
       "title": "Phantom Thief Jeanne",
@@ -1252,7 +1552,9 @@
       "units": 33,
       "native": "神風怪盗ジャンヌ",
       "volumes": 7,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30036-UhOB1rmvLs3p.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30036-UhOB1rmvLs3p.jpg",
+      "anilist": 30036,
+      "myanimelist": 36
     },
     {
       "title": "Reborn!",
@@ -1261,7 +1563,9 @@
       "units": 411,
       "native": "家庭教師ヒットマンREBORN!",
       "volumes": 42,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30047-Gr8KL98hzzYT.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30047-Gr8KL98hzzYT.jpg",
+      "anilist": 30047,
+      "myanimelist": 47
     },
     {
       "title": "Love★Com",
@@ -1270,7 +1574,9 @@
       "units": 72,
       "native": "ラブ★コン",
       "volumes": 17,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30031-xUpamYLeMCUl.png"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30031-xUpamYLeMCUl.png",
+      "anilist": 30031,
+      "myanimelist": 31
     },
     {
       "title": "Pandora Hearts",
@@ -1279,7 +1585,9 @@
       "units": 107,
       "native": "パンドラハーツ",
       "volumes": 24,
-      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx33031-LzNWgqS69qAj.jpg"
+      "image": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx33031-LzNWgqS69qAj.jpg",
+      "anilist": 33031,
+      "myanimelist": 3031
     }
   ],
   "episodes": [
@@ -1289,7 +1597,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/fxnc6WqwzexfVu33t0Fn12f8PFr.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/fxnc6WqwzexfVu33t0Fn12f8PFr.jpg",
+      "tmdb": 2832215
     },
     {
       "title": "2. In the City of Flowers",
@@ -1297,7 +1606,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/vqhrR2nbdirOz2rVLs9hED8RAKj.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/vqhrR2nbdirOz2rVLs9hED8RAKj.jpg",
+      "tmdb": 3053220
     },
     {
       "title": "3. Fangs That Lay Bare Blood",
@@ -1305,7 +1615,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/9iKVKTphhFWQ4M4pGkk1bwhFpv6.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/9iKVKTphhFWQ4M4pGkk1bwhFpv6.jpg",
+      "tmdb": 3053228
     },
     {
       "title": "4. Night of Mocking Masks",
@@ -1313,7 +1624,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/y0H2fdZ9Yu4hm3XcDsnGWADNoic.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/y0H2fdZ9Yu4hm3XcDsnGWADNoic.jpg",
+      "tmdb": 3053229
     },
     {
       "title": "5. Friends",
@@ -1321,7 +1633,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/3oO4ZLbADd5dep8VUrouiZKMkcQ.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/3oO4ZLbADd5dep8VUrouiZKMkcQ.jpg",
+      "tmdb": 3053230
     },
     {
       "title": "6. Questions",
@@ -1329,7 +1642,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/atwQ3hZ6mWCQMrKtVzmbB3cYLdd.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/atwQ3hZ6mWCQMrKtVzmbB3cYLdd.jpg",
+      "tmdb": 3053231
     },
     {
       "title": "7. Love",
@@ -1337,7 +1651,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/A3CbiU6Mzomc0KOYyFEL3PT75YD.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/A3CbiU6Mzomc0KOYyFEL3PT75YD.jpg",
+      "tmdb": 3078000
     },
     {
       "title": "8. Where Death Slumbers",
@@ -1345,7 +1660,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/vOETQjBEZAlgpPn6eVL1YRYLbKE.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/vOETQjBEZAlgpPn6eVL1YRYLbKE.jpg",
+      "tmdb": 3078001
     },
     {
       "title": "9. Those Who Hunt Crimson",
@@ -1353,7 +1669,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/tHvvL3EQlMZ7xw2lGapns9L63dp.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/tHvvL3EQlMZ7xw2lGapns9L63dp.jpg",
+      "tmdb": 3078002
     },
     {
       "title": "10. Number 69",
@@ -1361,7 +1678,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/pTjwAuz4kDajRPQPJSEmSly91Iy.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/pTjwAuz4kDajRPQPJSEmSly91Iy.jpg",
+      "tmdb": 3078003
     },
     {
       "title": "11. Promises",
@@ -1369,7 +1687,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/lVzujCcQntQ6YbBBgDWx7r9uBmu.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/lVzujCcQntQ6YbBBgDWx7r9uBmu.jpg",
+      "tmdb": 3078005
     },
     {
       "title": "12. Point of Departure",
@@ -1377,7 +1696,8 @@
       "year": 2021,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/maGFYdveRSMhFVXYeJn01488BOX.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/maGFYdveRSMhFVXYeJn01488BOX.jpg",
+      "tmdb": 3078006
     },
     {
       "title": "13. A Chance Encounter",
@@ -1385,7 +1705,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/lj9z8YrHWgrcDpK4khAxHxBEkDT.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/lj9z8YrHWgrcDpK4khAxHxBEkDT.jpg",
+      "tmdb": 3404859
     },
     {
       "title": "14. The Witch and the Young Man",
@@ -1393,7 +1714,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/bIL5r9N6JWSFaWwzQWsKqvkE2Jt.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/bIL5r9N6JWSFaWwzQWsKqvkE2Jt.jpg",
+      "tmdb": 3404860
     },
     {
       "title": "15. The d'Apchiers' Vampire",
@@ -1401,7 +1723,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/nS4u591auOSDHiK3SPo7Y24b2CR.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/nS4u591auOSDHiK3SPo7Y24b2CR.jpg",
+      "tmdb": 3404861
     },
     {
       "title": "16. The Beast",
@@ -1409,7 +1732,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/uCl5fdUgFOU40WnOWei02Pi8g52.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/uCl5fdUgFOU40WnOWei02Pi8g52.jpg",
+      "tmdb": 3404862
     },
     {
       "title": "17. Hands Upon a Nightmare",
@@ -1417,7 +1741,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/ru4M5cqadZsStG4PkAjaKR8kJ3N.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/ru4M5cqadZsStG4PkAjaKR8kJ3N.jpg",
+      "tmdb": 3404863
     },
     {
       "title": "18. Just the Two of Us",
@@ -1425,7 +1750,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/l7jipo9aXtFwMo85yVEU5q9VLzM.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/l7jipo9aXtFwMo85yVEU5q9VLzM.jpg",
+      "tmdb": 3404864
     },
     {
       "title": "19. Snow Flower",
@@ -1433,7 +1759,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/57RTfYluJQTZlSG1XeKZp5b0lJC.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/57RTfYluJQTZlSG1XeKZp5b0lJC.jpg",
+      "tmdb": 3404865
     },
     {
       "title": "20. The Incurable Disease",
@@ -1441,7 +1768,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/7vmF3nf9T8uEUvlFThCn7qUb4sF.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/7vmF3nf9T8uEUvlFThCn7qUb4sF.jpg",
+      "tmdb": 3404866
     },
     {
       "title": "21. Scars",
@@ -1449,7 +1777,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/stwbiWeGaijAN8OywoNYAXcC6Da.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/stwbiWeGaijAN8OywoNYAXcC6Da.jpg",
+      "tmdb": 3404867
     },
     {
       "title": "22. Blue Night",
@@ -1457,7 +1786,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/bRbzGOL9fhsy1YD5RQCxIs4UXs2.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/bRbzGOL9fhsy1YD5RQCxIs4UXs2.jpg",
+      "tmdb": 3404868
     },
     {
       "title": "23. Tears Like Rain",
@@ -1465,7 +1795,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/v4GqUbwnaliDJ4ZJP9o4cF54xAO.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/v4GqUbwnaliDJ4ZJP9o4cF54xAO.jpg",
+      "tmdb": 3404869
     },
     {
       "title": "24. His Wish",
@@ -1473,7 +1804,8 @@
       "year": 2022,
       "units": 1,
       "minutes": 24,
-      "image": "https://image.tmdb.org/t/p/w500/eXeA7F7DakLxr62DuYMtGjnQSy7.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/eXeA7F7DakLxr62DuYMtGjnQSy7.jpg",
+      "tmdb": 3404870
     }
   ],
   "video": [
@@ -1482,7 +1814,9 @@
       "kind": "series",
       "year": 2022,
       "units": 19,
-      "image": "https://image.tmdb.org/t/p/w500/pPHpeI2X1qEd1CS1SeyrdhZ4qnT.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/pPHpeI2X1qEd1CS1SeyrdhZ4qnT.jpg",
+      "tmdb": 95396,
+      "tvdb": 371980
     },
     {
       "title": "Interstellar",
@@ -1490,14 +1824,18 @@
       "year": 2014,
       "units": 1,
       "minutes": 169,
-      "image": "https://image.tmdb.org/t/p/w500/yQvGrMoipbRoddT0ZR8tPoR7NfX.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/yQvGrMoipbRoddT0ZR8tPoR7NfX.jpg",
+      "tmdb": 157336,
+      "tvdb": 131079
     },
     {
       "title": "Breaking Bad",
       "kind": "series",
       "year": 2008,
       "units": 62,
-      "image": "https://image.tmdb.org/t/p/w500/anFx9aTOOYqgS3v7x3R84Kz67ly.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/anFx9aTOOYqgS3v7x3R84Kz67ly.jpg",
+      "tmdb": 1396,
+      "tvdb": 81189
     },
     {
       "title": "Dune: Part Two",
@@ -1505,14 +1843,18 @@
       "year": 2024,
       "units": 1,
       "minutes": 167,
-      "image": "https://image.tmdb.org/t/p/w500/6izwz7rsy95ARzTR3poZ8H6c5pp.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/6izwz7rsy95ARzTR3poZ8H6c5pp.jpg",
+      "tmdb": 693134,
+      "tvdb": 290272
     },
     {
       "title": "Arcane",
       "kind": "series",
       "year": 2021,
       "units": 18,
-      "image": "https://image.tmdb.org/t/p/w500/87C0wecB8bHb1PsrKBI4kJiEkgV.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/87C0wecB8bHb1PsrKBI4kJiEkgV.jpg",
+      "tmdb": 94605,
+      "tvdb": 371028
     },
     {
       "title": "Parasite",
@@ -1521,14 +1863,18 @@
       "units": 1,
       "native": "기생충",
       "minutes": 133,
-      "image": "https://image.tmdb.org/t/p/w500/7IiTTgloJzvGI1TAYymCfbfl3vT.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/7IiTTgloJzvGI1TAYymCfbfl3vT.jpg",
+      "tmdb": 496243,
+      "tvdb": 41517
     },
     {
       "title": "The Last of Us",
       "kind": "series",
       "year": 2023,
       "units": 16,
-      "image": "https://image.tmdb.org/t/p/w500/dmo6TYuuJgaYinXBPjrgG9mB5od.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/dmo6TYuuJgaYinXBPjrgG9mB5od.jpg",
+      "tmdb": 100088,
+      "tvdb": 392256
     },
     {
       "title": "Spirited Away",
@@ -1537,14 +1883,18 @@
       "units": 1,
       "native": "千と千尋の神隠し",
       "minutes": 125,
-      "image": "https://image.tmdb.org/t/p/w500/jUo8cNmU400WtZiJss45HNXlQ2e.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/jUo8cNmU400WtZiJss45HNXlQ2e.jpg",
+      "tmdb": 129,
+      "tvdb": 276
     },
     {
       "title": "Dark",
       "kind": "series",
       "year": 2017,
       "units": 26,
-      "image": "https://image.tmdb.org/t/p/w500/wiiyc3m6HKaQhFBYeuM7ySCNQsG.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/wiiyc3m6HKaQhFBYeuM7ySCNQsG.jpg",
+      "tmdb": 70523,
+      "tvdb": 334824
     },
     {
       "title": "Arrival",
@@ -1552,14 +1902,18 @@
       "year": 2016,
       "units": 1,
       "minutes": 116,
-      "image": "https://image.tmdb.org/t/p/w500/pEzNVQfdzYDzVK0XqxERIw2x2se.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/pEzNVQfdzYDzVK0XqxERIw2x2se.jpg",
+      "tmdb": 329865,
+      "tvdb": 219
     },
     {
       "title": "The Office",
       "kind": "series",
       "year": 2005,
       "units": 186,
-      "image": "https://image.tmdb.org/t/p/w500/dg9e5fPRRId8PoBE0F6jl5y85Eu.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/dg9e5fPRRId8PoBE0F6jl5y85Eu.jpg",
+      "tmdb": 2316,
+      "tvdb": 73244
     },
     {
       "title": "The Dark Knight",
@@ -1567,14 +1921,18 @@
       "year": 2008,
       "units": 1,
       "minutes": 152,
-      "image": "https://image.tmdb.org/t/p/w500/qJ2tW6WMUDux911r6m7haRef0WH.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/qJ2tW6WMUDux911r6m7haRef0WH.jpg",
+      "tmdb": 155,
+      "tvdb": 116
     },
     {
       "title": "Game of Thrones",
       "kind": "series",
       "year": 2011,
       "units": 73,
-      "image": "https://image.tmdb.org/t/p/w500/1XS1oqL89opfnbLl8WnZY1O1uJx.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/1XS1oqL89opfnbLl8WnZY1O1uJx.jpg",
+      "tmdb": 1399,
+      "tvdb": 121361
     },
     {
       "title": "The Matrix",
@@ -1582,14 +1940,18 @@
       "year": 1999,
       "units": 1,
       "minutes": 136,
-      "image": "https://image.tmdb.org/t/p/w500/dXNAPwY7VrqMAo51EKhhCJfaGb5.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/dXNAPwY7VrqMAo51EKhhCJfaGb5.jpg",
+      "tmdb": 603,
+      "tvdb": 169
     },
     {
       "title": "Stranger Things",
       "kind": "series",
       "year": 2016,
       "units": 42,
-      "image": "https://image.tmdb.org/t/p/w500/uOOtwVbSr4QDjAGIifLDwpb2Pdl.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/uOOtwVbSr4QDjAGIifLDwpb2Pdl.jpg",
+      "tmdb": 66732,
+      "tvdb": 305288
     },
     {
       "title": "The Lord of the Rings: The Fellowship of the Ring",
@@ -1597,14 +1959,18 @@
       "year": 2001,
       "units": 1,
       "minutes": 179,
-      "image": "https://image.tmdb.org/t/p/w500/6oom5QYQ2yQTMJIbnvbkBL9cHo6.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/6oom5QYQ2yQTMJIbnvbkBL9cHo6.jpg",
+      "tmdb": 120,
+      "tvdb": 107
     },
     {
       "title": "The Bear",
       "kind": "series",
       "year": 2022,
       "units": 46,
-      "image": "https://image.tmdb.org/t/p/w500/eKfVzzEazSIjJMrw9ADa2x8ksLz.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/eKfVzzEazSIjJMrw9ADa2x8ksLz.jpg",
+      "tmdb": 136315,
+      "tvdb": 403294
     },
     {
       "title": "Dune",
@@ -1612,14 +1978,18 @@
       "year": 2021,
       "units": 1,
       "minutes": 155,
-      "image": "https://image.tmdb.org/t/p/w500/v1tRXZ4JtD2Iv6fjkPvT4GiwslV.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/v1tRXZ4JtD2Iv6fjkPvT4GiwslV.jpg",
+      "tmdb": 438631,
+      "tvdb": 6187
     },
     {
       "title": "Andor",
       "kind": "series",
       "year": 2022,
       "units": 24,
-      "image": "https://image.tmdb.org/t/p/w500/khZqmwHQicTYoS7Flreb9EddFZC.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/khZqmwHQicTYoS7Flreb9EddFZC.jpg",
+      "tmdb": 83867,
+      "tvdb": 393189
     },
     {
       "title": "Blade Runner 2049",
@@ -1627,14 +1997,18 @@
       "year": 2017,
       "units": 1,
       "minutes": 164,
-      "image": "https://image.tmdb.org/t/p/w500/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg",
+      "tmdb": 335984,
+      "tvdb": 117
     },
     {
       "title": "Better Call Saul",
       "kind": "series",
       "year": 2015,
       "units": 63,
-      "image": "https://image.tmdb.org/t/p/w500/fC2HDm5t0kHl7mTm7jxMR31b7by.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/fC2HDm5t0kHl7mTm7jxMR31b7by.jpg",
+      "tmdb": 60059,
+      "tvdb": 273181
     },
     {
       "title": "Inception",
@@ -1642,14 +2016,18 @@
       "year": 2010,
       "units": 1,
       "minutes": 148,
-      "image": "https://image.tmdb.org/t/p/w500/ljsZTbVsrQSqZgWeep2B1QiDKuh.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/ljsZTbVsrQSqZgWeep2B1QiDKuh.jpg",
+      "tmdb": 27205,
+      "tvdb": 113
     },
     {
       "title": "The Boys",
       "kind": "series",
       "year": 2019,
       "units": 40,
-      "image": "https://image.tmdb.org/t/p/w500/in1R2dDc421JxsoRWaIIAqVI2KE.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/in1R2dDc421JxsoRWaIIAqVI2KE.jpg",
+      "tmdb": 76479,
+      "tvdb": 355567
     },
     {
       "title": "Fight Club",
@@ -1657,14 +2035,18 @@
       "year": 1999,
       "units": 1,
       "minutes": 139,
-      "image": "https://image.tmdb.org/t/p/w500/jSziioSwPVrOy9Yow3XhWIBDjq1.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/jSziioSwPVrOy9Yow3XhWIBDjq1.jpg",
+      "tmdb": 550,
+      "tvdb": 247
     },
     {
       "title": "Modern Family",
       "kind": "series",
       "year": 2009,
       "units": 250,
-      "image": "https://image.tmdb.org/t/p/w500/klL4yhwiU8aF4AuF5dCfJA9sRnS.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/klL4yhwiU8aF4AuF5dCfJA9sRnS.jpg",
+      "tmdb": 1421,
+      "tvdb": 95011
     },
     {
       "title": "Spider-Man: Into the Spider-Verse",
@@ -1672,14 +2054,18 @@
       "year": 2018,
       "units": 1,
       "minutes": 117,
-      "image": "https://image.tmdb.org/t/p/w500/iiZZdoQBEYBv6id8su7ImL0oCbD.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/iiZZdoQBEYBv6id8su7ImL0oCbD.jpg",
+      "tmdb": 324857,
+      "tvdb": 33
     },
     {
       "title": "Sherlock",
       "kind": "series",
       "year": 2010,
       "units": 12,
-      "image": "https://image.tmdb.org/t/p/w500/7WTsnHkbA0FaG6R9twfFde0I9hl.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/7WTsnHkbA0FaG6R9twfFde0I9hl.jpg",
+      "tmdb": 19885,
+      "tvdb": 176941
     },
     {
       "title": "The Godfather",
@@ -1687,14 +2073,18 @@
       "year": 1972,
       "units": 1,
       "minutes": 175,
-      "image": "https://image.tmdb.org/t/p/w500/3bhkrj58Vtu7enYsRolD1fZdja1.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/3bhkrj58Vtu7enYsRolD1fZdja1.jpg",
+      "tmdb": 238,
+      "tvdb": 275
     },
     {
       "title": "The Wire",
       "kind": "series",
       "year": 2002,
       "units": 60,
-      "image": "https://image.tmdb.org/t/p/w500/4lbclFySvugI51fwsyxBTOm4DqK.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/4lbclFySvugI51fwsyxBTOm4DqK.jpg",
+      "tmdb": 1438,
+      "tvdb": 79126
     },
     {
       "title": "Oppenheimer",
@@ -1702,14 +2092,18 @@
       "year": 2023,
       "units": 1,
       "minutes": 181,
-      "image": "https://image.tmdb.org/t/p/w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg",
+      "tmdb": 872585,
+      "tvdb": 287533
     },
     {
       "title": "House of the Dragon",
       "kind": "series",
       "year": 2022,
       "units": 26,
-      "image": "https://image.tmdb.org/t/p/w500/7V0Ebks0GgpKvQ7QbLAIdX5dos4.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/7V0Ebks0GgpKvQ7QbLAIdX5dos4.jpg",
+      "tmdb": 94997,
+      "tvdb": 371572
     },
     {
       "title": "Mad Max: Fury Road",
@@ -1717,14 +2111,18 @@
       "year": 2015,
       "units": 1,
       "minutes": 121,
-      "image": "https://image.tmdb.org/t/p/w500/ulcAi4dKpAjHwYGS08vNyx9H6I9.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/ulcAi4dKpAjHwYGS08vNyx9H6I9.jpg",
+      "tmdb": 76341,
+      "tvdb": 383
     },
     {
       "title": "The Mandalorian",
       "kind": "series",
       "year": 2019,
       "units": 24,
-      "image": "https://image.tmdb.org/t/p/w500/sWgBv7LV2PRoQgkxwlibdGXKz1S.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/sWgBv7LV2PRoQgkxwlibdGXKz1S.jpg",
+      "tmdb": 82856,
+      "tvdb": 361753
     },
     {
       "title": "Pulp Fiction",
@@ -1732,14 +2130,18 @@
       "year": 1994,
       "units": 1,
       "minutes": 154,
-      "image": "https://image.tmdb.org/t/p/w500/vQWk5YBFWF4bZaofAbv0tShwBvQ.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/vQWk5YBFWF4bZaofAbv0tShwBvQ.jpg",
+      "tmdb": 680,
+      "tvdb": 228
     },
     {
       "title": "Rick and Morty",
       "kind": "series",
       "year": 2013,
       "units": 91,
-      "image": "https://image.tmdb.org/t/p/w500/owhkU6KRqdXoUQpjV8uyZGPtX58.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/owhkU6KRqdXoUQpjV8uyZGPtX58.jpg",
+      "tmdb": 60625,
+      "tvdb": 275274
     },
     {
       "title": "Pirates of the Caribbean: The Curse of the Black Pearl",
@@ -1747,7 +2149,9 @@
       "year": 2003,
       "units": 1,
       "minutes": 143,
-      "image": "https://image.tmdb.org/t/p/w500/poHwCZeWzJCShH7tOjg8RIoyjcw.jpg"
+      "image": "https://image.tmdb.org/t/p/w500/poHwCZeWzJCShH7tOjg8RIoyjcw.jpg",
+      "tmdb": 22,
+      "tvdb": 64
     }
   ]
 }

@@ -1,0 +1,21 @@
+version = 1
+instance = "trakkin-mappings-print"
+description = "Official Trakkin mappings for print media, including books, comics, and manga."
+licenses = ["ODbL-1.0", "LicenseRef-DbCL-1.0"]
+classes = ["print"]
+
+[agreement]
+title = "Trakkin Mappings Contributor License Agreement v1.0"
+url = "https://github.com/trakkin/trakkin-mappings-print/blob/5e251609b870797b32f2172416d68a0206ac7bbe/CLA.md"
+
+[namespaces."co.anilist"]
+description = "AniList manga."
+
+[namespaces."co.anilist".references]
+'media/[0-9]+' = { chapter = ["chapter"], volume = ["volume"] }
+
+[namespaces."net.myanimelist"]
+description = "MyAnimeList manga."
+
+[namespaces."net.myanimelist".references]
+'manga/[0-9]+' = { chapter = ["chapter"], volume = ["volume"] }

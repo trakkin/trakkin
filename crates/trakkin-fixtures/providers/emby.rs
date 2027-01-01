@@ -1,0 +1,9 @@
+mod provider;
+
+const SERVICE: trakkin_fixtures::Service = trakkin_fixtures::Service::MediaServer;
+const PROVIDER_ID: &str = "dev.trakkin.emby";
+const VERSION: &str = "1.0.0";
+
+fn main() -> anyhow::Result<()> {
+    provider::serve()
+}

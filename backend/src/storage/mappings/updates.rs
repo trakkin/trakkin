@@ -1,4 +1,4 @@
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, convert::Infallible, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
 use sqlx::{FromRow, PgConnection};
@@ -23,11 +23,20 @@ struct DueSource {
 #[derive(Clone)]
 pub struct MappingUpdates {
     store: Arc<MappingStore>,
+    mirrors: BTreeMap<String, String>,
 }
 
 impl MappingUpdates {
     pub fn new(store: Arc<MappingStore>) -> Self {
-        Self { store }
+        Self {
+            store,
+            mirrors: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn with_mirrors(mut self, mirrors: BTreeMap<String, String>) -> Self {
+        self.mirrors = mirrors;
+        self
     }
 
     pub async fn poll_due(
@@ -140,7 +149,7 @@ WHERE id = $1 AND generation = $2
             .git
             .fetch(
                 &source.id,
-                &source.url,
+                self.mirrors.get(&source.url).unwrap_or(&source.url),
                 &source.branch,
                 source.revision.as_deref(),
             )

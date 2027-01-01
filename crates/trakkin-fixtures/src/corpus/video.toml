@@ -1,0 +1,43 @@
+version = 1
+instance = "trakkin-mappings-video"
+description = "Official Trakkin mappings for video media, including movies, TV shows, and anime."
+licenses = ["ODbL-1.0", "LicenseRef-DbCL-1.0"]
+classes = ["video"]
+
+[agreement]
+title = "Trakkin Mappings Contributor License Agreement v1.0"
+url = "https://github.com/trakkin/trakkin-mappings-video/blob/72734a9a1eb429afc93f7cf165b69a6247eb1f52/CLA.md"
+
+[namespaces."co.anilist"]
+description = "AniList anime."
+
+[namespaces."co.anilist".references]
+'media/[0-9]+' = { episode = ["episode"] }
+
+[namespaces."net.myanimelist"]
+description = "MyAnimeList anime."
+
+[namespaces."net.myanimelist".references]
+'anime/[0-9]+' = { episode = ["episode"] }
+
+[namespaces."net.anidb"]
+description = "AniDB anime."
+
+[namespaces."net.anidb".references]
+'anime/[0-9]+' = { episode = ["episode"], special = ["special"] }
+
+[namespaces."org.themoviedb"]
+description = "TheMovieDB movies, TV shows, seasons, episode groups, and episodes."
+
+[namespaces."org.themoviedb".references]
+'(movie|episode)/[0-9]+' = {}
+'tv/[0-9]+' = { season = ["season"], episode = ["season", "episode"] }
+'season/[0-9]+' = { episode = ["season", "episode"] }
+'episode_group/[0-9A-Za-z]+' = { episode = ["group", "episode"] }
+
+[namespaces."com.thetvdb"]
+description = "TheTVDB movies, TV shows, seasons, and episodes."
+
+[namespaces."com.thetvdb".references]
+'(movie|season|episode)/[0-9]+' = {}
+'series/[0-9]+' = { season = ["order", "season"], episode = ["order", "season", "episode"] }

@@ -1,6 +1,6 @@
 pub use super::workers::WorkerFailure;
 
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -49,6 +49,7 @@ pub struct Host {
     database: DatabaseRuntime,
     started_at: OffsetDateTime,
     discovery: DiscoveryStore,
+    mirrors: BTreeMap<String, String>,
 }
 
 pub struct RunningHost {
@@ -104,6 +105,12 @@ impl Host {
     ) -> Result<Self, HostError> {
         let database = DatabaseRuntime::connect(database_url).await?;
         Self::from_database(database, started_at).await
+    }
+
+    /// Override fetch destinations for a local sandbox without changing stored repository URLs.
+    pub fn with_repository_mirrors(mut self, mirrors: BTreeMap<String, String>) -> Self {
+        self.mirrors = mirrors;
+        self
     }
 
     pub fn discovery(&self) -> &DiscoveryStore {
@@ -188,7 +195,8 @@ impl Host {
             pool.clone(),
             data_directory.join("providers"),
             provider_runtime_directory,
-        );
+        )
+        .with_mirrors(self.mirrors.clone());
         provider_registry
             .reconcile()
             .await
@@ -284,7 +292,8 @@ impl Host {
             instance.check_releases(stopping).await
         });
 
-        let updates = MappingUpdates::new(application.mappings.clone());
+        let updates =
+            MappingUpdates::new(application.mappings.clone()).with_mirrors(self.mirrors.clone());
         let stopping = shutdown.clone();
         workers.run_every(
             "mapping updates",
@@ -390,6 +399,7 @@ impl Host {
             database,
             started_at,
             discovery,
+            mirrors: BTreeMap::new(),
         })
     }
 }

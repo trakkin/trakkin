@@ -53,8 +53,8 @@ pub fn profile(service: Service) -> Profile {
         writable,
     ));
     Profile {
-        identity_namespaces: vec![service.id().into()],
-        lookup_namespaces: vec![service.id().into()],
+        identity_namespaces: service.namespaces().iter().map(|s| (*s).into()).collect(),
+        lookup_namespaces: service.namespaces().iter().map(|s| (*s).into()).collect(),
         capability_profiles: vec![CapabilityProfile {
             id: "main".into(),
             fields,
@@ -82,7 +82,7 @@ pub fn profile(service: Service) -> Profile {
 
 pub fn item(service: Service, entry: Entry) -> Item {
     let id = entry.id;
-    let reference = service.reference(id);
+    let reference = entry.reference;
     let mut fields = vec![Observation::membership(
         list(service).0,
         entry.tracked && entry.listed,
@@ -95,11 +95,11 @@ pub fn item(service: Service, entry: Entry) -> Item {
         .as_ref()
         .is_some_and(|details| details.kind == "episode");
     if episode {
-        addresses = vec![ContentAddress::selection(format!(
-            "{} :: episode(episode={})",
-            service.reference(1),
+        addresses.push(ContentAddress::selection(format!(
+            "{} :: episode(season=1, episode={})",
+            service.native_reference(1),
             id - 1
-        ))];
+        )));
     }
     if service == Service::MediaServer {
         if id != 1 {
@@ -118,7 +118,7 @@ pub fn item(service: Service, entry: Entry) -> Item {
         ));
         if service == Service::TvTracker {
             alternates.push(ContentAddress::reference(
-                Service::AnimeTracker.reference(id),
+                Service::AnimeTracker.native_reference(id),
             ));
         }
         extents.push(Extent {
@@ -244,7 +244,11 @@ pub fn history(
             .map(|(id, seconds)| Event {
                 id: Some(format!("history-{id}")),
                 item: Some(id.to_string()),
-                references: vec![service.reference(id)],
+                references: if service == Service::AnimeTracker && id == 5 {
+                    Vec::new()
+                } else {
+                    vec![service.native_reference(id)]
+                },
                 kind: EventKind::Completed.into(),
                 time: Some(Moment {
                     kind: Some(moment::Kind::Instant(Timestamp { seconds, nanos: 0 })),

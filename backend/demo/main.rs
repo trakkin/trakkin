@@ -50,13 +50,13 @@ struct Args {
 #[derive(Subcommand)]
 enum Action {
     Advance {
-        #[arg(long, default_value = Service::TvTracker.slug())]
+        #[arg(long, default_value = "simkl")]
         provider: Service,
         #[arg(long, default_value_t = 8)]
         item: u32,
     },
     Fail {
-        #[arg(long, default_value = Service::AnimeTracker.slug())]
+        #[arg(long, default_value = "anilist")]
         provider: Service,
         #[arg(long, default_value = "write")]
         operation: Fault,
@@ -127,7 +127,11 @@ async fn command(parent: &Path, action: Action) -> Result<()> {
     match action {
         Action::Advance { provider, item } => {
             let entry = library.advance(provider, item)?;
-            client(&root, &["advance", provider.id(), &item.to_string()]).await?;
+            client(
+                &root,
+                &["advance", provider.provider_id(), &item.to_string()],
+            )
+            .await?;
             println!(
                 "{provider}: {} \u{2192} {} ticks",
                 entry.title, entry.progress
@@ -143,13 +147,13 @@ async fn command(parent: &Path, action: Action) -> Result<()> {
                 .filter(|s| provider.is_none_or(|p| p == *s))
             {
                 library.fault(service, None)?;
-                client(&root, &["restore", service.id()]).await?;
+                client(&root, &["restore", service.provider_id()]).await?;
             }
         }
         Action::Change => {
             {
                 let _lock = library.lock()?;
-                corpus::correct(&root.join("corpus.git"))?;
+                corpus::correct(&root.join("video.git"))?;
             }
             client(&root, &["change"]).await?;
         }
@@ -161,7 +165,7 @@ async fn command(parent: &Path, action: Action) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let mut args = Args::parse();
-    let parent = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../target"));
+    let parent = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/app"));
     if let Some(action) = args.action {
         return command(parent, action).await;
     }
@@ -181,7 +185,7 @@ async fn main() -> Result<()> {
     let port = listener.local_addr()?.port();
     let Credentials { key, token, .. } = Credentials::open(root, port)?;
     let library = Library::open(root.join("upstream"), world.clone(), token.to_string())?;
-    corpus::generate(&root.join("corpus.git"), world, false)?;
+    corpus::publish(root, world)?;
     let binaries = std::env::var_os("TRAKKIN_FIXTURE_BINARIES")
         .context("Use mise run demo to build the fixture providers")?;
     let registry = Arc::new(Registry::load(
@@ -192,7 +196,8 @@ async fn main() -> Result<()> {
         .router()
         .merge(registry.router())
         .merge(artwork(world.clone())?)
-        .merge(GitService::new(root.clone()).router("/corpus.git/{*path}"));
+        .merge(GitService::new(root.clone()).router("/video.git/{*path}"))
+        .merge(GitService::new(root.clone()).router("/print.git/{*path}"));
     let mut term = signal(SignalKind::terminate())?;
     let data = root.join("app");
     let auth = AuthConfig {
@@ -203,7 +208,28 @@ async fn main() -> Result<()> {
         }),
         ..Default::default()
     };
-    let host = Host::from_database(open_database(&data).await?, OffsetDateTime::now_utc()).await?;
+    let local = format!("http://127.0.0.1:{port}");
+    let database = open_database(&data).await?;
+    let pool = database.pool();
+    let host = Host::from_database(database, OffsetDateTime::now_utc())
+        .await?
+        .with_repository_mirrors(
+            [
+                (
+                    "https://ghcr.io/trakkin/trakkin-providers".into(),
+                    format!("{local}/demo/providers"),
+                ),
+                (
+                    "https://github.com/trakkin/trakkin-mappings-video.git".into(),
+                    format!("{local}/video.git"),
+                ),
+                (
+                    "https://github.com/trakkin/trakkin-mappings-print.git".into(),
+                    format!("{local}/print.git"),
+                ),
+            ]
+            .into(),
+        );
     let instance = host
         .instance(PublicUrl::default(), Some(address), &auth)
         .await?;
@@ -216,6 +242,10 @@ async fn main() -> Result<()> {
             auth,
             instance,
         )
+        .await?;
+    sqlx::query("UPDATE app_users SET name = $1 WHERE admin AND name = 'demo'")
+        .bind(trakkin_fixtures::MAINTAINER)
+        .execute(&pool)
         .await?;
     let router = trakkin::http::router(host.application(), data);
     let session = root.join("session.json");
@@ -239,7 +269,7 @@ async fn main() -> Result<()> {
         let active = fs::File::open(&session)?;
         active.try_lock()?;
         eprintln!(
-            "Demo ready: http://{address}{root_path} (sign in with demo / trakkin-demo)\nRegistry: http://127.0.0.1:{port}/demo/providers\nMappings: http://127.0.0.1:{port}/corpus.git\nState: {}",
+            "Demo ready: http://{address}{root_path} (sign in with demo / trakkin-demo)\nProviders and mappings use local fixtures at {local}.\nState: {}",
             root.display()
         );
         std::future::pending().await
@@ -306,18 +336,13 @@ async fn fetch_artwork(
     Ok(([(header::CONTENT_TYPE, kind)], bytes))
 }
 
-/// Opens the demo's database, which starts without the official sources.
 async fn open_database(path: &Path) -> Result<DatabaseRuntime> {
-    let isolated = path.join("isolated");
     let database = DatabaseRuntime::start(path).await?;
-    if !isolated.try_exists()? {
-        sqlx::raw_sql(
-            "DELETE FROM provider_sources; DELETE FROM mapping_sources WHERE kind = 'git'",
-        )
+    // Unsigned simulators must never inherit the production registry's signing identity.
+    sqlx::query("UPDATE provider_sources SET id = gen_random_uuid() WHERE id = $1")
+        .bind(uuid::uuid!("714f3570-8870-4c39-a621-27fb1307b610"))
         .execute(&database.pool())
         .await?;
-        fs::write(isolated, [])?;
-    }
     Ok(database)
 }
 

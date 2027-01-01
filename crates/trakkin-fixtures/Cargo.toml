@@ -10,33 +10,40 @@ license.workspace = true
 publish.workspace = true
 
 [[example]]
-name = "anime-tracker"
-path = "providers/anime-tracker.rs"
+name = "anilist"
+path = "providers/anilist.rs"
 
 [[example]]
-name = "book-tracker"
-path = "providers/book-tracker.rs"
+name = "emby"
+path = "providers/emby.rs"
 
 [[example]]
 name = "game-tracker"
 path = "providers/game-tracker.rs"
 
 [[example]]
-name = "media-server"
-path = "providers/media-server.rs"
+name = "jellyfin"
+path = "providers/jellyfin.rs"
 
 [[example]]
-name = "tv-tracker"
-path = "providers/tv-tracker.rs"
+name = "myanimelist"
+path = "providers/myanimelist.rs"
 
 [[example]]
-name = "tv-tracker-next"
-path = "providers/tv-tracker-next.rs"
+name = "plex"
+path = "providers/plex.rs"
+
+[[example]]
+name = "simkl"
+path = "providers/simkl.rs"
+
+[[example]]
+name = "simkl-next"
+path = "providers/simkl-next.rs"
 
 [dependencies]
 anyhow.workspace = true
 axum = { workspace = true, optional = true }
-base64 = { workspace = true, optional = true }
 clap.workspace = true
 crc32fast = "1.5.6"
 flate2.workspace = true
@@ -63,7 +70,6 @@ corpus = ["dep:trakkin-mappings-corpus", "dep:trakkin-mappings-language"]
 services = [
   "corpus",
   "dep:axum",
-  "dep:base64",
   "dep:hex",
   "dep:sha2",
   "dep:tempfile",

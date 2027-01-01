@@ -24,22 +24,26 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 pub const MAINTAINER: &str = "Elias";
-pub const SERVICES: [Service; 5] = [
+pub const SERVICES: [Service; 4] = [
     Service::TvTracker,
     Service::AnimeTracker,
     Service::MediaServer,
     Service::BookTracker,
-    Service::GameTracker,
 ];
 pub const SECOND_PART: u32 = 10_000_001;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum Service {
+    #[value(name = "simkl")]
     TvTracker,
+    #[value(name = "anilist")]
     AnimeTracker,
+    #[value(name = "jellyfin")]
     MediaServer,
+    #[value(name = "myanimelist")]
     BookTracker,
+    #[value(skip)]
     GameTracker,
 }
 
@@ -56,6 +60,16 @@ impl fmt::Display for Service {
 }
 
 impl Service {
+    pub const fn provider_id(self) -> &'static str {
+        match self {
+            Self::TvTracker => "dev.trakkin.simkl",
+            Self::AnimeTracker => "dev.trakkin.anilist",
+            Self::MediaServer => "dev.trakkin.jellyfin",
+            Self::BookTracker => "dev.trakkin.myanimelist",
+            Self::GameTracker => self.id(),
+        }
+    }
+
     pub const fn id(self) -> &'static str {
         match self {
             Self::TvTracker => "example.tv-tracker",

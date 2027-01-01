@@ -9,7 +9,6 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use trakkin_provider_release::{
@@ -18,7 +17,7 @@ use trakkin_provider_release::{
 };
 use trakkin_provider_sdk::PROTOCOL_VERSION;
 
-use crate::{SERVICES, Service, art};
+use crate::{SERVICES, Service};
 
 const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
@@ -38,34 +37,32 @@ impl Registry {
             other => anyhow::bail!("unsupported demo platform: {other}"),
         };
         let config = this.object("application/vnd.oci.empty.v1+json", b"{}".to_vec());
-        for service in SERVICES {
-            let icon = art::picture(service.color(), 128, 128)?;
-            let icon = format!("data:image/png;base64,{}", BASE64_STANDARD.encode(icon));
-            for &version in if service == Service::TvTracker && updates {
+        let providers: BTreeMap<String, serde_json::Map<String, Value>> =
+            serde_json::from_str(include_str!("providers.json"))?;
+        for (id, display) in providers {
+            let slug = id.trim_start_matches("dev.trakkin.");
+            for &version in if id == Service::TvTracker.provider_id() && updates {
                 &["1.0.0", "1.1.0"][..]
             } else {
                 &["1.0.0"][..]
             } {
-                let id = service.id();
                 let filename = if version == "1.1.0" {
-                    "tv-tracker-next"
+                    "simkl-next"
                 } else {
-                    service.slug()
+                    slug
                 };
                 let binary = this.object(
                     PROVIDER_BINARY_MEDIA_TYPE,
                     fs::read(directory.join(filename))?,
                 );
-                let metadata = json!({
+                let mut metadata = json!({
                     "schema": PROVIDER_SCHEMA,
                     "id": id,
-                    "name": service.to_string(),
                     "version": version,
-                    "description": format!("Local demo provider for {service}."),
                     "platforms": [format!("linux/{arch}")],
                     "protocol": PROTOCOL_VERSION.to_string(),
-                    "icon": icon,
                 });
+                metadata.as_object_mut().unwrap().extend(display.clone());
                 let meta =
                     this.object(PROVIDER_METADATA_MEDIA_TYPE, serde_json::to_vec(&metadata)?);
                 let image = json!({
@@ -84,7 +81,7 @@ impl Registry {
                     "manifests": [manifest],
                 });
                 let index = this.object(INDEX, serde_json::to_vec(&release)?);
-                let tag = release_tag(id, &version.parse()?).unwrap();
+                let tag = release_tag(&id, &version.parse()?).unwrap();
                 this.tags
                     .insert(tag, index["digest"].as_str().unwrap().into());
             }
@@ -97,8 +94,8 @@ impl Registry {
         SERVICES
             .into_iter()
             .map(|service| {
-                let tag = release_tag(service.id(), &version).unwrap();
-                (service.id(), self.tags[&tag].as_str())
+                let tag = release_tag(service.provider_id(), &version).unwrap();
+                (service.provider_id(), self.tags[&tag].as_str())
             })
             .collect()
     }
