@@ -22,7 +22,6 @@ if [[ -n "$TAG" ]]; then
         major=${minor%.*}
         stable=$(printf '%s\n' "$tags" "$TAG" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -Vr)
         for alias in "$minor" "$major" latest; do
-            [[ "$alias" != v0 ]] || continue
             newest=$(awk -v alias="$alias" 'alias == "latest" || index($0, alias ".") == 1 {print; exit}' <<< "$stable")
             if [[ "$newest" == "$TAG" ]]; then
                 oras tag "$source" "$alias"

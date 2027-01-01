@@ -5,14 +5,18 @@ description: "Update the server through Docker Compose. Update individual provid
 
 ## Image tags
 
-| Tag      | Image selected on pull                    |
-| -------- | ----------------------------------------- |
-| `main`   | A development build from the main branch  |
-| `latest` | The newest stable release                 |
-| `v0.2`   | The newest stable patch in the 0.2 series |
-| `v0.2.1` | That exact release                        |
+| Tag      | Image selected on pull                      |
+| -------- | ------------------------------------------- |
+| `main`   | A development build from the main branch    |
+| `latest` | The newest stable release                   |
+| `v0`     | The newest stable release in the 0.x series |
+| `v1`     | The newest stable release in the 1.x series |
+| `v0.2`   | The newest stable patch in the 0.2 series   |
+| `v0.2.1` | That exact release                          |
 
-The version numbers above are examples. Check [published releases](https://github.com/trakkin/trakkin/releases) for available tags and upgrade notes. Major tags start with `v1`. Use the exact tag for a prerelease.
+The version numbers above are examples. A major tag follows new minor releases, so `v0` can move from `v0.2.1` to `v0.3.0`. Use `v0.2` to stay on the 0.2 series. Prereleases require an exact tag.
+
+Check [published releases](https://github.com/trakkin/trakkin/releases) for available tags and upgrade notes.
 
 ## Server update
 
