@@ -342,8 +342,12 @@ impl Session {
     pub async fn next_update(&mut self) -> Result<Option<CredentialsUpdate>, Status> {
         while let Some(message) = self.incoming.message().await? {
             check_message_size(&message).map_err(invalid)?;
-            let Some(Provider::CredentialsUpdate(update)) = message.message else {
-                continue;
+            let update = match message.message {
+                Some(Provider::CredentialsUpdate(update)) => update,
+                Some(Provider::Handshake(_)) => {
+                    return Err(Status::invalid_argument("duplicate session handshake"));
+                }
+                None => continue,
             };
             if update.patches.is_empty()
                 || !(0..Revision::MAX).contains(&update.base_revision)

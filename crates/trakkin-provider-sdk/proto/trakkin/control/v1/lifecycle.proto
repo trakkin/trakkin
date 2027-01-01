@@ -5,18 +5,6 @@ package trakkin.control.v1;
 import "google/protobuf/duration.proto";
 import "trakkin/common/v1/error.proto";
 
-message HandshakeRequest {
-  string process_instance_id = 1;
-  string protocol_version = 2;
-}
-
-message HandshakeResponse {
-  string provider_id = 1;
-  string provider_version = 2;
-  string process_instance_id = 3;
-  string protocol_version = 4;
-}
-
 message HealthRequest {}
 
 enum HealthStatus {

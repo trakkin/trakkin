@@ -76,7 +76,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     concurrency:
       group: publish-app
       queue: max
@@ -106,6 +106,12 @@ jobs:
         uses: trakkin/.github/release@0285fd88ad27137a7efcd9b891ffcac1338a5e7b
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+      - name: Build the provider conformance checker
+        if: steps.release.outputs.tag
+        run: |
+          mise install core:rust
+          mise exec -- bash .github/scripts/build-provider-checker.sh "$RUNNER_TEMP/provider-checker"
+          "$RUNNER_TEMP/provider-checker/trakkin-provider-conformance-linux-amd64" --version
       - name: Assemble the tested images
         id: index
         env:
@@ -142,6 +148,6 @@ jobs:
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             args=()
             if [[ "$TAG" == *-* ]]; then args+=(--prerelease); fi
-            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES" --latest="$LATEST" "${args[@]}"
+            gh release create "$TAG" "$RUNNER_TEMP/provider-checker/"* --verify-tag --title "$TAG" --notes-file "$NOTES" --latest="$LATEST" "${args[@]}"
           fi
           if [[ "$LATEST" == true ]]; then gh workflow run docs.yaml --ref main; fi

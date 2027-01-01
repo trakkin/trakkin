@@ -1,14 +1,11 @@
 use std::{
     future::Future,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
+use futures_util::{StreamExt, stream::BoxStream};
 use tokio::{sync::Semaphore, time::Instant};
-use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
 
@@ -30,7 +27,6 @@ pub struct Service<T> {
     provider: Arc<T>,
     process_instance_id: String,
     shutdown: CancellationToken,
-    handshaken: AtomicBool,
     credentials: OnceLock<Credentials>,
     image_reads: Semaphore,
 }
@@ -49,7 +45,6 @@ impl<T> Service<T> {
             provider,
             process_instance_id: process_instance_id.into(),
             shutdown,
-            handshaken: AtomicBool::new(false),
             credentials: OnceLock::new(),
             image_reads: Semaphore::new(MAX_CONCURRENT_IMAGE_READS),
         }
@@ -84,13 +79,24 @@ impl<T> Service<T> {
 
 #[tonic::async_trait]
 impl<T: ControlProvider> ControlService for Service<T> {
-    type SessionStream = ReceiverStream<Result<wire::ProviderMessage, Status>>;
+    type SessionStream = BoxStream<'static, Result<wire::ProviderMessage, Status>>;
 
-    async fn handshake(
+    async fn session(
         &self,
-        request: Request<wire::HandshakeRequest>,
-    ) -> RpcResult<wire::HandshakeResponse> {
-        let request = request.into_inner();
+        request: Request<Streaming<wire::HostMessage>>,
+    ) -> RpcResult<Self::SessionStream> {
+        let mut incoming = request.into_inner();
+        let first = tokio::select! {
+            message = incoming.message() => message?,
+            _ = self.shutdown.cancelled() => return Err(Status::unavailable("provider is shutting down")),
+        };
+        let Some(wire::host_message::Message::Handshake(request)) =
+            first.and_then(|message| message.message)
+        else {
+            return Err(Status::failed_precondition(
+                "the first session message must be a handshake",
+            ));
+        };
         if request.process_instance_id != self.process_instance_id {
             return Err(Status::failed_precondition("bootstrap instance mismatch"));
         }
@@ -102,28 +108,22 @@ impl<T: ControlProvider> ControlService for Service<T> {
         ] {
             text(value, name).map_err(|error| Status::data_loss(error.to_string()))?;
         }
-        self.handshaken.store(true, Ordering::Relaxed);
-        Ok(Response::new(wire::HandshakeResponse {
+        let handshake = wire::HandshakeResponse {
             provider_id: T::PROVIDER_ID.into(),
             provider_version: T::PROVIDER_VERSION.into(),
             process_instance_id: self.process_instance_id.clone(),
             protocol_version: PROTOCOL_VERSION.to_string(),
-        }))
-    }
-
-    async fn session(
-        &self,
-        request: Request<Streaming<wire::HostMessage>>,
-    ) -> RpcResult<Self::SessionStream> {
-        if !self.handshaken.load(Ordering::Relaxed) {
-            return Err(Status::failed_precondition("handshake required"));
-        }
-        let (credentials, messages) =
-            Credentials::connect(request.into_inner(), self.shutdown.clone());
+        };
+        let (credentials, messages) = Credentials::connect(incoming, self.shutdown.clone());
         self.credentials
             .set(credentials)
             .map_err(|_| Status::already_exists("session already open"))?;
-        Ok(Response::new(messages))
+        let first = wire::ProviderMessage {
+            message: Some(wire::provider_message::Message::Handshake(handshake)),
+        };
+        Ok(Response::new(
+            tokio_stream::once(Ok(first)).chain(messages).boxed(),
+        ))
     }
 
     async fn health(

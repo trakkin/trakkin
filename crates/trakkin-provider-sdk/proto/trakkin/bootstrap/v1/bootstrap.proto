@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package trakkin.bootstrap.v1;
 
+// Before gRPC starts, the host writes one line of camelCase JSON to stdin.
+// The 16 KiB limit includes the newline. A zero port lets the OS choose one.
 message LaunchRequest {
   uint32 bootstrap_version = 1;
   string process_instance_id = 2;
@@ -9,6 +11,8 @@ message LaunchRequest {
   string launch_token = 4;
 }
 
+// Write one JSON line to stdout once the listener is ready. Echo the launch
+// identity and token, and report the actual loopback address and port.
 message ReadyMessage {
   uint32 bootstrap_version = 1;
   string process_instance_id = 2;

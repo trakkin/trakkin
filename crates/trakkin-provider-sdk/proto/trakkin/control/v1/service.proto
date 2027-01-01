@@ -9,8 +9,13 @@ import "trakkin/control/v1/library.proto";
 import "trakkin/control/v1/lifecycle.proto";
 import "trakkin/control/v1/session.proto";
 
+// Authenticate every RPC on both services with the x-trakkin-launch-token
+// metadata from bootstrap. Reject a missing or incorrect token as UNAUTHENTICATED.
 service ControlService {
-  rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
+  // The host sends its handshake immediately. Reply before waiting for any
+  // other message, even if the provider never changes credentials.
+  // The host closes its send stream when it calls Shutdown. Finish the stream
+  // on EOF, and keep serving Shutdown until its response has been sent.
   // buf:lint:ignore RPC_REQUEST_STANDARD_NAME
   // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
   rpc Session(stream HostMessage) returns (stream ProviderMessage);

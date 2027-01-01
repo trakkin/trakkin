@@ -5,7 +5,24 @@ description: "Check the executable against its manifest, then test service behav
 
 ## Conformance check
 
-The SDK includes a checker that launches a provider without a service account. It compares the handshake with the manifest and verifies that the provider rejects a write to an unopened connection.
+Download `trakkin-provider-conformance-linux-amd64` or `trakkin-provider-conformance-linux-arm64` from the same [Trakkin release](https://github.com/trakkin/trakkin/releases) as your [protocol files](./protocol.mdx). On Linux ARM64, for example, run the following from your provider directory.
+
+```sh
+chmod +x ./trakkin-provider-conformance-linux-arm64
+./trakkin-provider-conformance-linux-arm64 ./provider provider.toml
+```
+
+The checker runs the executable directly, outside Trakkin's sandbox. Only use it with code you trust. It needs no service account. It checks startup and the identity in [`provider.toml`](/provider-release), tries invalid requests and asks the process to shut down. It doesn't sign in or scan your service.
+
+| Where the check stopped        | What to check                                                                                         |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Ready message                  | Write one line of JSON to stdout and flush it. Send logs to stderr.                                   |
+| Session without a launch token | Apply the token check to streaming RPCs as well as ordinary calls.                                    |
+| Session handshake              | Reply to the first message before waiting for a credential change.                                    |
+| ListItems                      | Reject invalid page limits before looking up the library.                                             |
+| Process exit after Shutdown    | Return from the session handler on end of stream. Check for other streams still waiting for messages. |
+
+## Build from source
 
 For a working example, check out [trakkin](https://github.com/trakkin/trakkin) and [trakkin-providers](https://github.com/trakkin/trakkin-providers) side by side. Build and test the AniList provider from `trakkin-providers`.
 
@@ -22,8 +39,6 @@ mise exec -- cargo run --locked --manifest-path crates/Cargo.toml \
   ../trakkin-providers/target/debug/trakkin-provider-anilist \
   ../trakkin-providers/providers/anilist/provider.toml
 ```
-
-Replace the last two paths to check your provider. If startup fails, check whether the provider writes logs to standard output before the ready message. For an identity error, compare the running adapter's ID and version with the supplied manifest.
 
 ## Service fixtures
 

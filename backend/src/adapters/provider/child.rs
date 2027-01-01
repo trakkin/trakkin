@@ -327,20 +327,17 @@ async fn initialize_child(
         .map_err(|_| ProviderProcessError::InvalidControlConfiguration)?;
     let library = LibraryClient::new(channel, token, RPC_TIMEOUT)
         .with_budgets(Duration::from_secs(20), Duration::from_secs(30));
-    let handshake = control
-        .handshake(&launch.process_instance_id)
-        .await
-        .map_err(|error| match error {
-            ClientError::Request(_) | ClientError::Response(_) => {
-                ProviderProcessError::InvalidHandshake
-            }
-            error => ProviderProcessError::control("Handshake", error),
-        })?;
+    let (handshake, session) =
+        control
+            .session(&launch.process_instance_id)
+            .await
+            .map_err(|error| match error {
+                ClientError::Request(_) | ClientError::Response(_) => {
+                    ProviderProcessError::InvalidHandshake
+                }
+                error => ProviderProcessError::control("Session", error),
+            })?;
     validate_handshake(&handshake, target)?;
-    let session = control
-        .session()
-        .await
-        .map_err(|error| ProviderProcessError::control("Session", error))?;
     Ok((
         control,
         library,

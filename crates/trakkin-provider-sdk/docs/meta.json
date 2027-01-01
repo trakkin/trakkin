@@ -1,4 +1,4 @@
 {
   "title": "Provider SDK",
-  "pages": ["index", "testing"]
+  "pages": ["index", "protocol", "testing"]
 }

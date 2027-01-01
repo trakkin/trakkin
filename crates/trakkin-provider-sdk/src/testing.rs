@@ -1,4 +1,4 @@
-use std::{ffi::OsStr, process::Stdio, time::Duration};
+use std::{ffi::OsStr, fmt::Display, future::Future, process::Stdio, time::Duration};
 
 use serde::Deserialize;
 use tokio::{
@@ -6,7 +6,7 @@ use tokio::{
     process::{Child, Command},
     time::timeout,
 };
-use tonic::{Code, Request, transport::Channel};
+use tonic::{Code, Request, Status, transport::Channel};
 
 use crate::{
     BOOTSTRAP_VERSION, ClientError, LaunchRequest, LaunchToken, MAX_BOOTSTRAP_MESSAGE_BYTES,
@@ -16,7 +16,10 @@ use crate::{
     control::{self, Handshake, Health, Secrets},
     library::{self, library_service_client::LibraryServiceClient, list_items_response::Outcome},
     parse_ready_message,
-    wire::trakkin::control::v1::{HandshakeRequest, control_service_client::ControlServiceClient},
+    wire::trakkin::control::v1::{
+        HandshakeRequest, HealthRequest, HostMessage, control_service_client::ControlServiceClient,
+        host_message::Message,
+    },
 };
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -39,16 +42,13 @@ struct Manifest {
 
 impl Provider {
     pub async fn launch(command: &mut Command, expected_id: &str) -> Result<Self> {
-        timeout(TIMEOUT, Self::start(command, expected_id)).await?
-    }
-
-    async fn start(command: &mut Command, expected_id: &str) -> Result<Self> {
         let mut child = command
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
-            .spawn()?;
+            .spawn()
+            .map_err(|error| format!("Could not start provider: {error}"))?;
         let mut token = [0; 32];
         getrandom::fill(&mut token)?;
         let launch = LaunchRequest {
@@ -59,45 +59,78 @@ impl Provider {
         };
         let mut message = serde_json::to_vec(&launch)?;
         message.push(b'\n');
-        child.stdin.take().unwrap().write_all(&message).await?;
+        step(
+            "Send launch request",
+            child.stdin.take().unwrap().write_all(&message),
+        )
+        .await?;
         let mut line = Vec::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .take(MAX_BOOTSTRAP_MESSAGE_BYTES + 1)
-            .read_until(b'\n', &mut line)
-            .await?;
+        let mut stdout =
+            BufReader::new(child.stdout.take().unwrap()).take(MAX_BOOTSTRAP_MESSAGE_BYTES + 1);
+        step(
+            "Read ready message from stdout",
+            stdout.read_until(b'\n', &mut line),
+        )
+        .await?;
         let (_, address) = parse_ready_message(&line, &launch)?;
-        let channel = Channel::from_shared(format!("http://{address}"))?
-            .connect()
-            .await?;
+        let channel = step(
+            "Connect to provider",
+            Channel::from_shared(format!("http://{address}"))?.connect(),
+        )
+        .await?;
         let token = LaunchToken::new(&launch.launch_token)?;
         let mut raw = ControlServiceClient::new(channel.clone());
         let mut hello = HandshakeRequest {
             process_instance_id: launch.process_instance_id.clone(),
             protocol_version: PROTOCOL_VERSION.to_string(),
         };
-        if !matches!(raw.handshake(hello.clone()).await, Err(status) if status.code() == Code::Unauthenticated)
-        {
-            return Err("handshake without a launch token was not rejected".into());
-        }
+        expect_rejection(
+            "Health without a launch token",
+            Code::Unauthenticated,
+            raw.health(HealthRequest {}),
+        )
+        .await?;
+        expect_rejection(
+            "Session without a launch token",
+            Code::Unauthenticated,
+            open_session(&mut raw, hello.clone(), None),
+        )
+        .await?;
         hello.protocol_version = Version::new(PROTOCOL_VERSION.major + 1, 0, 0).to_string();
-        let mut request = Request::new(hello);
-        token.apply(&mut request);
-        if !matches!(raw.handshake(request).await, Err(status) if status.code() == Code::FailedPrecondition)
-        {
-            return Err("an incompatible protocol was not rejected".into());
-        }
+        expect_rejection(
+            "Session with an incompatible protocol",
+            Code::FailedPrecondition,
+            open_session(&mut raw, hello, Some(&token)),
+        )
+        .await?;
+
         let mut control = control::Client::new(channel.clone(), token.clone(), TIMEOUT)?;
-        let handshake = control.handshake(&launch.process_instance_id).await?;
+        let (handshake, session) = step(
+            "Session handshake",
+            control.session(&launch.process_instance_id),
+        )
+        .await?;
         if handshake.provider_id != expected_id {
-            return Err("unexpected provider identity".into());
+            return Err(format!(
+                "Expected provider {expected_id}, received {}",
+                handshake.provider_id
+            )
+            .into());
         }
-        let session = control.session().await?;
-        if control.health().await? != Health::Ready {
-            return Err("provider is not ready".into());
+        if step("Health", control.health()).await? != Health::Ready {
+            return Err("Provider is not ready".into());
         }
-        control.describe_connection().await?;
-        control.list_authentication_methods().await?;
-        check_page_bounds(channel.clone(), &token).await?;
+        step("DescribeConnection", control.describe_connection()).await?;
+        step(
+            "ListAuthenticationMethods",
+            control.list_authentication_methods(),
+        )
+        .await?;
+        step(
+            "ListItems with invalid page limits",
+            check_page_bounds(channel.clone(), &token),
+        )
+        .await?;
         let library = library::Client::new(channel, token, TIMEOUT);
         Ok(Self {
             child,
@@ -109,12 +142,61 @@ impl Provider {
     }
 
     pub async fn shutdown(mut self) -> Result<()> {
-        self.control.shutdown(None).await?;
-        if !timeout(TIMEOUT, self.child.wait()).await??.success() {
-            return Err("provider exited unsuccessfully".into());
+        step("Shutdown", self.control.shutdown(None)).await?;
+        let status = step("Wait for process exit after Shutdown", self.child.wait()).await?;
+        if !status.success() {
+            return Err(format!("Provider exited with {status}").into());
         }
         Ok(())
     }
+}
+
+async fn step<T, E: Display>(
+    name: &str,
+    operation: impl Future<Output = std::result::Result<T, E>>,
+) -> Result<T> {
+    timeout(TIMEOUT, operation)
+        .await
+        .map_err(|_| format!("{name} timed out after {} seconds", TIMEOUT.as_secs()))?
+        .map_err(|error| format!("{name}: {error}").into())
+}
+
+async fn expect_rejection<T>(
+    name: &str,
+    expected: Code,
+    call: impl Future<Output = std::result::Result<T, Status>>,
+) -> Result<()> {
+    step(name, async {
+        match call.await {
+            Err(status) if status.code() == expected => Ok(()),
+            Err(status) => Err(format!("Expected {expected:?}, received {status}")),
+            Ok(_) => Err(format!(
+                "Expected {expected:?}, but the request was accepted"
+            )),
+        }
+    })
+    .await
+}
+
+async fn open_session(
+    client: &mut ControlServiceClient<Channel>,
+    handshake: HandshakeRequest,
+    token: Option<&LaunchToken>,
+) -> std::result::Result<(), Status> {
+    let mut request = Request::new(tokio_stream::once(HostMessage {
+        message: Some(Message::Handshake(handshake)),
+    }));
+    if let Some(token) = token {
+        token.apply(&mut request);
+    }
+    // Some servers send response headers before they reject a streaming call.
+    client
+        .session(request)
+        .await?
+        .into_inner()
+        .message()
+        .await?;
+    Ok(())
 }
 
 async fn check_page_bounds(channel: Channel, token: &LaunchToken) -> Result<()> {
@@ -130,7 +212,7 @@ async fn check_page_bounds(channel: Channel, token: &LaunchToken) -> Result<()> 
         let response = raw.list_items(request).await?.into_inner();
         if !matches!(response.outcome, Some(Outcome::Failure(error)) if error.kind == crate::wire::trakkin::common::v1::FailureKind::InvalidInput as i32)
         {
-            return Err("invalid page limit was not rejected".into());
+            return Err(format!("Expected INVALID_INPUT for page limit {limit}").into());
         }
     }
     Ok(())
@@ -142,19 +224,36 @@ pub async fn check(executable: impl AsRef<OsStr>, manifest: &str) -> Result<()> 
     let manifest: Manifest = toml::from_str(manifest)?;
     let mut provider = Provider::launch(&mut Command::new(executable), &manifest.id).await?;
     if provider.handshake.provider_version != manifest.version {
-        return Err("unexpected provider version".into());
+        return Err(format!(
+            "Expected version {}, received {}",
+            manifest.version, provider.handshake.provider_version
+        )
+        .into());
     }
-    provider
-        .session
-        .changed(Secrets {
+    step(
+        "Send credential change",
+        provider.session.changed(Secrets {
             revision: 1,
             values: Vec::new(),
-        })
-        .await?;
+        }),
+    )
+    .await?;
+    tokio::select! {
+        biased;
+        update = provider.session.next_update() => match update? {
+            None => return Err("Session closed before Shutdown".into()),
+            Some(_) => return Err("Provider changed credentials before sign-in".into()),
+        },
+        result = check_unopened_library(&mut provider.library) => result?,
+    }
+    provider.shutdown().await
+}
+
+async fn check_unopened_library(client: &mut library::Client) -> Result<()> {
     let library = Key::new("fixture", "unopened");
-    match provider.library.describe(library.clone(), "describe").await {
+    match client.describe(library.clone(), "describe").await {
         Ok(_) | Err(ClientError::Provider(_)) => {}
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(format!("Describe: {error}").into()),
     }
     let write = library::Write {
         operation: library::Operation::Update as i32,
@@ -166,7 +265,7 @@ pub async fn check(executable: impl AsRef<OsStr>, manifest: &str) -> Result<()> 
         )],
         ..Default::default()
     };
-    match provider.library.write(library, "write", vec![write]).await {
+    match client.write(library, "write", vec![write]).await {
         Err(ClientError::Provider(_)) => {}
         Ok(writes)
             if matches!(
@@ -176,7 +275,8 @@ pub async fn check(executable: impl AsRef<OsStr>, manifest: &str) -> Result<()> 
                     ..
                 }]
             ) => {}
-        _ => return Err("write to an unopened connection was not rejected".into()),
+        Err(error) => return Err(format!("Write: {error}").into()),
+        Ok(_) => return Err("Provider accepted a write to an unopened connection".into()),
     }
-    provider.shutdown().await
+    Ok(())
 }

@@ -1,10 +1,12 @@
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use prost::Message;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::sync::CancellationToken;
 use tonic::{
-    Request,
+    Request, Status,
     body::Body as RequestBody,
     client::GrpcService,
     codegen::{Body, Bytes, StdError},
@@ -35,6 +37,7 @@ pub struct Client<T = Channel> {
     client: ControlServiceClient<T>,
     token: LaunchToken,
     timeout: Duration,
+    shutdown: CancellationToken,
 }
 
 macro_rules! call {
@@ -66,6 +69,7 @@ where
                 .max_encoding_message_size(MAX_MESSAGE_BYTES),
             token,
             timeout,
+            shutdown: CancellationToken::new(),
         })
     }
 
@@ -74,25 +78,47 @@ where
         Ok(authorized(message, &self.token, self.timeout))
     }
 
-    pub async fn handshake(&mut self, process_instance_id: &str) -> Result<Handshake, ClientError> {
+    pub async fn session(
+        &mut self,
+        process_instance_id: &str,
+    ) -> Result<(Handshake, Session), ClientError> {
         text(process_instance_id, "process instance ID").map_err(ClientError::Request)?;
-        let response = call!(
-            self,
-            handshake,
-            wire::HandshakeRequest {
-                process_instance_id: process_instance_id.into(),
-                protocol_version: PROTOCOL_VERSION.to_string(),
-            }
-        );
-        decode_handshake(response, process_instance_id).map_err(ClientError::Response)
-    }
-
-    pub async fn session(&mut self) -> Result<Session, ClientError> {
+        let hello = wire::HostMessage {
+            message: Some(wire::host_message::Message::Handshake(
+                wire::HandshakeRequest {
+                    process_instance_id: process_instance_id.into(),
+                    protocol_version: PROTOCOL_VERSION.to_string(),
+                },
+            )),
+        };
+        check_message_size(&hello).map_err(ClientError::Request)?;
         let (outgoing, messages) = mpsc::channel(8);
-        let mut request = Request::new(ReceiverStream::new(messages));
+        let stream = tokio_stream::once(hello)
+            .chain(ReceiverStream::new(messages))
+            .take_until(self.shutdown.clone().cancelled_owned());
+        let mut request = Request::new(stream);
         self.token.apply(&mut request);
-        let incoming = await_response(self.timeout, self.client.session(request)).await?;
-        Ok(Session { outgoing, incoming })
+
+        // A gRPC deadline on the request would also end the credential stream.
+        let (first, incoming) = tokio::time::timeout(self.timeout, async {
+            let mut incoming = self.client.session(request).await?.into_inner();
+            let first = incoming.message().await?;
+            Ok::<_, Status>((first, incoming))
+        })
+        .await
+        .map_err(|_| Status::deadline_exceeded("timed out waiting for the session handshake"))??;
+        let first = first.ok_or(ClientError::Response(ValidationError::Missing(
+            "session handshake",
+        )))?;
+        check_message_size(&first).map_err(ClientError::Response)?;
+        let Some(wire::provider_message::Message::Handshake(response)) = first.message else {
+            return Err(ClientError::Response(ValidationError::Unexpected(
+                "first session message",
+            )));
+        };
+        let handshake =
+            decode_handshake(response, process_instance_id).map_err(ClientError::Response)?;
+        Ok((handshake, Session { outgoing, incoming }))
     }
 
     pub async fn health(&mut self) -> Result<Health, ClientError> {
@@ -251,6 +277,8 @@ where
             .map(|period| encode_duration(period, "grace period"))
             .transpose()
             .map_err(ClientError::Request)?;
+        // The credential store may still own the session while the provider drains its RPCs.
+        self.shutdown.cancel();
         call!(self, shutdown, wire::ShutdownRequest { grace_period });
         Ok(())
     }

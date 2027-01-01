@@ -1,13 +1,19 @@
 ---
 title: "Provider development"
-description: "Use the Rust SDK to expose a service's accounts and libraries to Trakkin."
+description: "Connect a service to Trakkin with the Rust SDK or implement the provider protocol directly."
 ---
 
-A provider is an executable that implements two traits from `trakkin-provider-sdk`. `ControlProvider` manages connections. `LibraryProvider` handles the items and activity in a selected library.
+A provider runs as a separate process. Trakkin starts it and connects to its gRPC server over loopback. One service manages connections. The other reads and updates libraries.
+
+If you're using Go or another language with gRPC support, start with the [provider protocol](./protocol.mdx). You can generate bindings and [test your executable](./testing.mdx) without a Rust toolchain.
+
+## Rust SDK
+
+The `trakkin-provider-sdk` crate handles startup, the session stream and message validation. Implement `ControlProvider` for connection setup and `LibraryProvider` for library operations.
 
 For a working example, see [AniList](https://github.com/trakkin/trakkin-providers/tree/main/providers/anilist) for a tracking service or [Jellyfin](https://github.com/trakkin/trakkin-providers/tree/main/providers/jellyfin) for a media server. Each official provider builds in its own Cargo workspace.
 
-## Process startup
+### Process startup
 
 Enable the SDK's `process` feature and pass an adapter constructor to `run_provider`. The AniList executable uses this entry point.
 
@@ -27,7 +33,7 @@ The SDK reads a launch request from standard input and writes a ready message to
 
 Set `PROVIDER_ID` and `PROVIDER_VERSION` on `ControlProvider` to match [`provider.toml`](/provider-release). The SDK speaks protocol `1.0.0`. The handshake checks protocol major versions independently of the provider's release number.
 
-## Connection setup
+### Connection setup
 
 Implement the control methods in the order a user sets up a connection.
 
@@ -41,13 +47,13 @@ Implement the control methods in the order a user sets up a connection.
 
 For interactive sign-in, implement `start_authentication`, `continue_authentication` and `cancel_authentication`. Use a stable library key so a rename from Movies to Films preserves the user's policy.
 
-## Library scans
+### Library scans
 
 Start with `LibraryProvider::describe` and `list_items`. Describe the fields the service supports, including which ones it can write. For example, a provider may be able to read a finish date even if the service has no API to change it.
 
 Return stable item keys across scan pages. Use [catalog references](/identifiers) to identify the same content on other services. Implement `get_items` for direct reads by key and `lookup` for supported external references.
 
-## Writes and events
+### Writes and events
 
 Enable writes only for fields your adapter can update. A rating change should preserve unrelated fields such as progress. Declare side effects when the upstream service changes other values automatically.
 

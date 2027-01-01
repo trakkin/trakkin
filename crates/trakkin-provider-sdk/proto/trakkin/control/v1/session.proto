@@ -4,6 +4,37 @@ package trakkin.control.v1;
 
 import "trakkin/control/v1/connection.proto";
 
+// Each side sends its handshake exactly once, before any credential messages.
+message HostMessage {
+  oneof message {
+    HandshakeRequest handshake = 1;
+    CredentialsAck credentials_ack = 2;
+    CredentialsStale credentials_stale = 3;
+    CredentialsChanged credentials_changed = 4;
+  }
+}
+
+message ProviderMessage {
+  oneof message {
+    HandshakeResponse handshake = 1;
+    CredentialsUpdate credentials_update = 2;
+  }
+}
+
+message HandshakeRequest {
+  string process_instance_id = 1;
+  string protocol_version = 2;
+}
+
+message HandshakeResponse {
+  string provider_id = 1;
+  string provider_version = 2;
+  string process_instance_id = 3;
+  string protocol_version = 4;
+}
+
+// Use a nonzero request ID. Wait for the matching ack or stale reply
+// before sending another update.
 message CredentialsUpdate {
   uint64 request_id = 1;
   int64 base_revision = 2;
@@ -24,18 +55,4 @@ message CredentialsStale {
 message CredentialsChanged {
   int64 revision = 1;
   repeated SecretValue secrets = 2;
-}
-
-message ProviderMessage {
-  oneof message {
-    CredentialsUpdate credentials_update = 1;
-  }
-}
-
-message HostMessage {
-  oneof message {
-    CredentialsAck credentials_ack = 1;
-    CredentialsStale credentials_stale = 2;
-    CredentialsChanged credentials_changed = 3;
-  }
 }

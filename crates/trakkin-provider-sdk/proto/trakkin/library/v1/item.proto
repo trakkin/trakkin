@@ -60,6 +60,7 @@ message Item {
   State state = 11;
 }
 
+// A complete page ends the scan. Omit its cursor so a later scan starts fresh.
 message ItemPage {
   repeated Item items = 1;
   optional string cursor = 2;
@@ -70,6 +71,7 @@ message ListItemsRequest {
   trakkin.common.v1.Context context = 1;
   trakkin.common.v1.Key library = 2;
   optional string cursor = 3;
+  // Reject limits outside 1..500 with FAILURE_KIND_INVALID_INPUT.
   uint32 limit = 4;
 }
 

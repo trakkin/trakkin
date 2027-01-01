@@ -384,8 +384,7 @@ impl Running {
 
     async fn open_credentials(&self) -> (Client, control::Session, Credentials) {
         let mut client = self.client();
-        client.handshake(INSTANCE).await.unwrap();
-        let session = client.session().await.unwrap();
+        let (_, session) = client.session(INSTANCE).await.unwrap();
         client
             .open_connection(ConnectionConfiguration::default())
             .await
@@ -412,10 +411,7 @@ impl Drop for Running {
 async fn provider_control_shares_bootstrap_and_typed_boundaries() {
     let mut running = Running::start().await;
     let mut client = running.client();
-    let handshake = client.handshake(INSTANCE).await.unwrap();
-    assert_eq!(handshake.provider_id, Fixture::PROVIDER_ID);
-    assert_eq!(handshake.provider_version, Fixture::PROVIDER_VERSION);
-    let wrong_instance = client.handshake("wrong").await;
+    let wrong_instance = client.session("wrong").await;
     assert!(matches!(
         wrong_instance,
         Err(ClientError::Transport(error)) if error.code() == Code::FailedPrecondition
@@ -435,7 +431,9 @@ async fn provider_control_shares_bootstrap_and_typed_boundaries() {
         ConfigurationValueKind::Integer
     );
 
-    let mut session = client.session().await.unwrap();
+    let (handshake, mut session) = client.session(INSTANCE).await.unwrap();
+    assert_eq!(handshake.provider_id, Fixture::PROVIDER_ID);
+    assert_eq!(handshake.provider_version, Fixture::PROVIDER_VERSION);
     let rejected = client
         .start_authentication(StartAuthenticationRequest {
             credentials: Secrets::default(),
@@ -682,14 +680,19 @@ async fn control_rejects_bad_requests_results_and_images() {
     assert_eq!(malformed.code(), Code::InvalidArgument);
     assert_eq!(running.state.start_calls.load(Ordering::SeqCst), 0);
     let mut client = running.client();
+    let early_update = control_wire::HostMessage {
+        message: Some(control_wire::host_message::Message::CredentialsChanged(
+            control_wire::CredentialsChanged::default(),
+        )),
+    };
+    let error = raw
+        .session(running.request(tokio_stream::once(early_update)))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    let (_, _session) = client.session(INSTANCE).await.unwrap();
     assert!(matches!(
-        client.session().await,
-        Err(ClientError::Transport(status)) if status.code() == Code::FailedPrecondition
-    ));
-    client.handshake(INSTANCE).await.unwrap();
-    let _session = client.session().await.unwrap();
-    assert!(matches!(
-        client.session().await,
+        client.session(INSTANCE).await,
         Err(ClientError::Transport(status)) if status.code() == Code::AlreadyExists
     ));
     let setting = ConfigurationValue::text("server", "example");
@@ -795,8 +798,7 @@ async fn control_rejects_bad_requests_results_and_images() {
 async fn dropping_control_client_call_cancels_dispatched_provider_future() {
     let running = Running::start().await;
     let mut client = running.client();
-    client.handshake(INSTANCE).await.unwrap();
-    let _session = client.session().await.unwrap();
+    let (_, _session) = client.session(INSTANCE).await.unwrap();
     let call = tokio::spawn(async move {
         client
             .start_authentication(StartAuthenticationRequest {
