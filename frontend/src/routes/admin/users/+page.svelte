@@ -23,8 +23,9 @@ import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { deleteUser, listUsers, revokeSessions, setUserAccess, type Account } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
+import { administration } from "#/lib/components/layout/navigation.ts";
+import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
 import { focusReturn } from "#/lib/state/focus.ts";
-import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 import AccountEditor from "#/routes/admin/users/AccountEditor.svelte";
 
 type Confirmation = {
@@ -146,7 +147,10 @@ async function confirm() {
 }
 </script>
 
-<AdminFrame refresh={{ label: "Refresh users", loading, onclick: load }}>
+<SectionFrame
+  section={administration}
+  refresh={{ label: "Refresh users", loading, onclick: load }}
+>
   {#if loadError}
     <UnavailableState
       title="Accounts unavailable"
@@ -276,7 +280,7 @@ async function confirm() {
       {/if}
     </div>
   {/if}
-</AdminFrame>
+</SectionFrame>
 
 <Dialog.Root
   open={!!selected}

@@ -1,10 +1,11 @@
 <script lang="ts">
+import Cable from "@lucide/svelte/icons/cable";
 import Download from "@lucide/svelte/icons/download";
 import Pin from "@lucide/svelte/icons/pin";
-import Plug from "@lucide/svelte/icons/plug";
 import Trash from "@lucide/svelte/icons/trash";
 import { IconButton, Switch } from "@trakkin/svelte";
 import type { ProviderResponse } from "#/lib/api/generated/client.ts";
+import { newConnectionHref } from "#/lib/presentation/links.ts";
 import { providerName } from "#/lib/presentation/providers.ts";
 
 type Props = {
@@ -12,12 +13,11 @@ type Props = {
   busy: boolean;
   trusted: boolean;
   onpolicy: (policy: ProviderResponse["updatePolicy"]) => Promise<void>;
-  onconnect: () => void;
   onupdate: () => void;
   onremove: () => void;
 };
 
-let { provider, busy, trusted, onpolicy, onconnect, onupdate, onremove }: Props = $props();
+let { provider, busy, trusted, onpolicy, onupdate, onremove }: Props = $props();
 
 let requested = $state<boolean>();
 const name = $derived(providerName(provider));
@@ -59,7 +59,8 @@ async function setAutomatic(checked: boolean) {
   class="control-group cursor-pointer text-meta text-text-secondary has-disabled:cursor-not-allowed min-[22.5rem]:mx-1"
   title={updateHint}
 >
-  Auto updates
+  <span class="max-sm:hidden">Automatic updates</span>
+  <span class="sm:hidden">Updates</span>
   <Switch
     aria-label={`Automatic updates for ${name}`}
     title={updateHint}
@@ -75,19 +76,15 @@ async function setAutomatic(checked: boolean) {
   variant={pinned ? "primary" : "secondary"}
   disabled={busy}
   onclick={() => onpolicy(pinned ? "manual" : "pinned")}
->
-  <Pin
-    aria-hidden="true"
-    class={pinned ? "fill-current" : undefined}
-  />
-</IconButton>
+  icon={Pin}
+/>
 <IconButton
   label={`Connect ${name}`}
-  title="Create connection"
+  title="New connection"
   size="sm"
   disabled={!trusted || busy}
-  onclick={onconnect}
-  icon={Plug}
+  href={newConnectionHref(provider.providerId)}
+  icon={Cable}
 />
 <IconButton
   label={`Remove provider ${name}`}

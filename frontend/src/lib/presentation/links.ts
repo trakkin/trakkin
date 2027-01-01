@@ -21,3 +21,7 @@ export function mappingHref(filters: { endpoint?: string; source?: string }, cre
 export function runHref(id: string) {
   return resolve(`synchronization?${new URLSearchParams({ run: id })}`);
 }
+
+export function newConnectionHref(providerId: string) {
+  return resolve(`integrations/connections?${new URLSearchParams({ create: "1", provider: providerId })}`);
+}

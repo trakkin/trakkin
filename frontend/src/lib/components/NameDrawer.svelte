@@ -7,25 +7,14 @@ type Props = {
   open: boolean;
   title: string;
   closeLabel: string;
-  saveLabel: string;
   initialName?: string;
   maxlength?: number;
   onsave: (name: string) => Promise<void>;
   onclose: () => void;
-  onrestorefocus?: () => void;
+  onrestorefocus?: (event: Event) => void;
 };
 
-let {
-  open,
-  title,
-  closeLabel,
-  saveLabel,
-  initialName = "",
-  maxlength,
-  onsave,
-  onclose,
-  onrestorefocus,
-}: Props = $props();
+let { open, title, closeLabel, initialName = "", maxlength, onsave, onclose, onrestorefocus }: Props = $props();
 
 let input = $state<HTMLInputElement>();
 let name = $state("");
@@ -74,11 +63,7 @@ async function save(event: SubmitEvent) {
       input?.focus();
       input?.select();
     }}
-    onCloseAutoFocus={(event) => {
-      if (!onrestorefocus) return;
-      event.preventDefault();
-      onrestorefocus();
-    }}
+    onCloseAutoFocus={onrestorefocus}
   >
     <Dialog.Header
       {title}
@@ -93,7 +78,7 @@ async function save(event: SubmitEvent) {
       class="flex min-h-0 flex-1 flex-col"
       onsubmit={save}
     >
-      <Dialog.Body class="space-y-3">
+      <Dialog.Body class="space-y-(--dialog-padding)">
         <Field label="Name">
           <TextInput
             bind:ref={input}
@@ -119,7 +104,7 @@ async function save(event: SubmitEvent) {
           loading={busy}
           disabled={!changed}
         >
-          {saveLabel}
+          Save changes
         </Button>
       </Dialog.Footer>
     </form>

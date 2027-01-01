@@ -4,8 +4,8 @@ import { IconButton, Notice, Switch, TextInput } from "@trakkin/svelte";
 import type { Snippet } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import type { Setting, SettingChange } from "#/lib/api/generated/client.ts";
+import SaveActions from "#/lib/components/SaveActions.svelte";
 import { setting } from "#/routes/admin/configuration/options.ts";
-import SaveActions from "#/routes/admin/configuration/SaveActions.svelte";
 import SettingGrid from "#/routes/admin/configuration/SettingGrid.svelte";
 import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 

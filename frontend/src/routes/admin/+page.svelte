@@ -17,9 +17,10 @@ import { onDestroy, onMount } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { auditHistory, serverOverview, type AuditEvent, type Overview } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
+import { administration } from "#/lib/components/layout/navigation.ts";
+import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
 import { formatBytes, formatUptime } from "#/lib/presentation/format.ts";
 import { session } from "#/lib/state/session.ts";
-import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 import Maintenance from "#/routes/admin/Maintenance.svelte";
 
 const request = latestRequest();
@@ -64,7 +65,10 @@ async function load() {
   {/if}
 {/snippet}
 
-<AdminFrame refresh={{ label: "Refresh overview", loading: loading, onclick: load }}>
+<SectionFrame
+  section={administration}
+  refresh={{ label: "Refresh overview", loading: loading, onclick: load }}
+>
   {#if error}
     <UnavailableState
       title="Overview unavailable"
@@ -163,4 +167,4 @@ async function load() {
       </PageSection>
     </div>
   {/if}
-</AdminFrame>
+</SectionFrame>

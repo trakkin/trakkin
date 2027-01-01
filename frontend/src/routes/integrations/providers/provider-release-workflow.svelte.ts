@@ -93,8 +93,6 @@ export function providerReleaseWorkflow(
     if (installed.version === version) return "Replace provider";
     return newer ? "Update provider" : `Switch to v${version}`;
   });
-  const pendingKey = $derived(installed ? `provider:${installed.providerId}` : "provider:install");
-
   const disabled = $derived(
     inspection?.compatibility !== "compatible" ||
       !!inspection?.verificationError ||
@@ -172,9 +170,6 @@ export function providerReleaseWorkflow(
     },
     get disabled() {
       return disabled;
-    },
-    get pendingKey() {
-      return pendingKey;
     },
     selectVersion,
     inspect,

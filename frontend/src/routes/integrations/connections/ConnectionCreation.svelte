@@ -1,10 +1,20 @@
 <script lang="ts">
 import { resolve } from "$app/paths";
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
+import Cable from "@lucide/svelte/icons/cable";
 import PackageOpen from "@lucide/svelte/icons/package-open";
-import Plus from "@lucide/svelte/icons/plus";
 import X from "@lucide/svelte/icons/x";
-import { Button, EmptyState, Field, IconButton, LoadingState, Notice, Select, TextInput } from "@trakkin/svelte";
+import {
+  Button,
+  EmptyState,
+  Field,
+  IconButton,
+  LoadingState,
+  Notice,
+  SectionHeading,
+  Select,
+  TextInput,
+} from "@trakkin/svelte";
 import { getAbortSignal, onDestroy, tick, untrack } from "svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionDirectoryEntry } from "#/lib/api/connections.ts";
@@ -34,6 +44,7 @@ const lifetime = new AbortController();
 let providers = $state<ProviderChoice[]>([]);
 let installed = $state<ProviderResponse[]>([]);
 let repositories = $state<ProviderSourceResponse[]>([]);
+let nameInput = $state<HTMLInputElement>();
 let providerId = $state("");
 let name = $state("");
 let loading = $state(true);
@@ -87,7 +98,7 @@ onDestroy(() => lifetime.abort());
 
 async function focusName(signal: AbortSignal) {
   await tick();
-  if (!signal.aborted) document.getElementById("connection-name")?.focus();
+  if (!signal.aborted) nameInput?.focus();
 }
 
 async function load(signal: AbortSignal) {
@@ -170,14 +181,18 @@ async function install(id: string, current: AbortSignal) {
     id="connection-composer"
     class="min-h-0 overflow-y-auto border-b border-border-strong bg-surface-raised/20"
   >
-    <header class="page-gutter flex items-center justify-between pt-3">
-      <h2 class="flex items-center gap-2 text-label font-medium"><Plus size={14} />New connection</h2>
-      <IconButton
-        label="Close new connection"
-        onclick={onclose}
-      >
-        <X size={14} />
-      </IconButton>
+    <header class="page-gutter pt-3">
+      <SectionHeading icon={Cable}>
+        New connection
+        {#snippet actions()}
+          <IconButton
+            size="sm"
+            label="Close new connection"
+            onclick={onclose}
+            icon={X}
+          />
+        {/snippet}
+      </SectionHeading>
     </header>
     <form
       class="page-gutter space-y-3 py-3"
@@ -193,12 +208,9 @@ async function install(id: string, current: AbortSignal) {
             disabled={busy || loading || !!loadError}
           />
         </Field>
-        <Field
-          label="Name"
-          for="connection-name"
-        >
+        <Field label="Name">
           <TextInput
-            id="connection-name"
+            bind:ref={nameInput}
             aria-label="Connection name"
             bind:value={name}
             placeholder={choice?.name}
@@ -226,7 +238,7 @@ async function install(id: string, current: AbortSignal) {
         <EmptyState
           compact
           icon={PackageOpen}
-          title="No providers available."
+          title="No providers available"
           description={$currentUser?.admin
             ? "Check that a source you trust lists a provider for this service."
             : "Ask an administrator to install a provider for your service."}
@@ -237,7 +249,7 @@ async function install(id: string, current: AbortSignal) {
                 size="sm"
                 href={resolve("integrations/sources")}
               >
-                View provider sources<ArrowRight size={13} />
+                View provider sources
               </Button>
             {/if}
           {/snippet}
@@ -256,7 +268,7 @@ async function install(id: string, current: AbortSignal) {
                 size="sm"
                 onclick={() => release.inspect()}
               >
-                Retry inspection
+                Retry
               </Button>
             {/snippet}
           </Notice>
@@ -284,14 +296,10 @@ async function install(id: string, current: AbortSignal) {
           loading={busy}
           disabled={loading || !!loadError || !providerId || !!(installation && release.disabled)}
         >
-          {#if busy}
-            Preparing connection&hellip;
-          {:else}
-            Continue<ArrowRight
+          Continue{#if !busy}<ArrowRight
               aria-hidden="true"
               size={14}
-            />
-          {/if}
+            />{/if}
         </Button>
       </div>
     </form>

@@ -14,7 +14,8 @@ import {
   type UpdateInstanceSettings,
 } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
-import AdminFrame from "#/routes/admin/AdminFrame.svelte";
+import { administration } from "#/lib/components/layout/navigation.ts";
+import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
 import Authentication from "#/routes/admin/configuration/Authentication.svelte";
 import NetworkSetting from "#/routes/admin/configuration/NetworkSetting.svelte";
 import OptionsForm from "#/routes/admin/configuration/OptionsForm.svelte";
@@ -64,7 +65,10 @@ async function saveOptions(options: SettingChange[]) {
 }
 </script>
 
-<AdminFrame refresh={{ label: "Refresh configuration", loading: busy, onclick: load }}>
+<SectionFrame
+  section={administration}
+  refresh={{ label: "Refresh configuration", loading: busy, onclick: load }}
+>
   {#if error}
     <UnavailableState
       title="Configuration unavailable"
@@ -182,4 +186,4 @@ async function saveOptions(options: SettingChange[]) {
       </div>
     {/key}
   {/if}
-</AdminFrame>
+</SectionFrame>

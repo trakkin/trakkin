@@ -1,7 +1,7 @@
 <script lang="ts">
 import { Notice, TextInput } from "@trakkin/svelte";
 import { getErrorMessage } from "#/lib/api/client.ts";
-import SaveActions from "#/routes/admin/configuration/SaveActions.svelte";
+import SaveActions from "#/lib/components/SaveActions.svelte";
 import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
 type Props = {

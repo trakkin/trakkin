@@ -1,10 +1,11 @@
 <script lang="ts">
-import Save from "@lucide/svelte/icons/save";
-import { Button, Checkbox, Chip, Notice, Panel } from "@trakkin/svelte";
+import RefreshCw from "@lucide/svelte/icons/refresh-cw";
+import { Checkbox, Chip, Notice, Panel, SectionHeading } from "@trakkin/svelte";
 import { tick } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import type { ConnectionDirectoryEntry } from "#/lib/api/connections.ts";
 import { changeConnectionChecks, type ConnectionChecks } from "#/lib/api/generated/client.ts";
+import SectionSaveActions from "#/lib/components/SectionSaveActions.svelte";
 import { cronFieldCountError } from "#/lib/presentation/cron.ts";
 import CronInput from "#/routes/integrations/connections/CronInput.svelte";
 
@@ -72,42 +73,23 @@ async function save(event: SubmitEvent) {
   novalidate
   onsubmit={save}
 >
-  <div class="flex min-h-7 flex-wrap items-center justify-between gap-x-3">
-    <h3
-      id={`${id}-heading`}
-      class="text-label font-medium text-text-primary"
-    >
-      Check for changes
-    </h3>
-    {#if dirty}
-      <div class="flex gap-1">
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onclick={() => edit()}
-        >
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          size="sm"
-          variant="ghost"
-          icon={Save}
-          loading={busy}
-        >
-          Save checks
-        </Button>
-      </div>
-    {:else if saved}
-      <span
-        role="status"
-        class="text-meta text-success"
-      >
-        Checks saved
-      </span>
-    {/if}
-  </div>
+  <SectionHeading
+    id={`${id}-heading`}
+    level={3}
+    icon={RefreshCw}
+    class="min-h-7"
+  >
+    Check for changes
+    {#snippet actions()}
+      <SectionSaveActions
+        label="checks"
+        {dirty}
+        {saved}
+        {busy}
+        oncancel={() => edit()}
+      />
+    {/snippet}
+  </SectionHeading>
   <Panel class="mt-2 grid divide-y divide-border-subtle lg:grid-cols-2 lg:divide-x lg:divide-y-0">
     <div class="flex flex-col justify-between gap-4 px-3 py-4 sm:px-4">
       <label class={["flex items-start gap-2.5", follow === null && "cursor-not-allowed"]}>

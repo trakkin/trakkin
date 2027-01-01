@@ -9,7 +9,7 @@ type Props = {
   connection: Connection | null;
   onclose: () => void;
   ondeleted: (id: string, forget: boolean) => void;
-  onrestorefocus: () => void;
+  onrestorefocus: (event: Event) => void;
 };
 
 let { connection, onclose, ondeleted, onrestorefocus }: Props = $props();
@@ -89,10 +89,7 @@ async function confirm() {
     disabled={blocked}
     {error}
     onconfirm={confirm}
-    onCloseAutoFocus={(event) => {
-      event.preventDefault();
-      onrestorefocus();
-    }}
+    onCloseAutoFocus={onrestorefocus}
   >
     Saved credentials will be deleted. Trakkin will disable policies that use this connection. Unless you choose to
     forget it, you can reconnect later and keep your library data and sync records.

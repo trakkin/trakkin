@@ -21,6 +21,8 @@ import { getErrorMessage } from "#/lib/api/client.ts";
 import { downloadLogs, listLogs, type LogEntryResponse as LogEntry } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import { streamLogs } from "#/lib/api/logs.ts";
+import { administration } from "#/lib/components/layout/navigation.ts";
+import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
 import { saveFile } from "#/lib/presentation/download.ts";
 import {
   inlineFields,
@@ -30,7 +32,6 @@ import {
   messageFor,
   searchableText,
 } from "#/lib/presentation/logs.ts";
-import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 
 const levelItems = [
   { label: "All levels", value: "ALL" },
@@ -245,7 +246,10 @@ function entryKey(entry: LogEntry, index: number) {
 
 <svelte:window oncopy={copyLogs} />
 
-<AdminFrame refresh={{ label: "Refresh logs", loading: loading || reloading, onclick: refreshLogs }}>
+<SectionFrame
+  section={administration}
+  refresh={{ label: "Refresh logs", loading: loading || reloading, onclick: refreshLogs }}
+>
   <SearchToolbar
     label="Log filters"
     searchLabel="Search logs"
@@ -392,4 +396,4 @@ function entryKey(entry: LogEntry, index: number) {
       </section>
     {/if}
   </div>
-</AdminFrame>
+</SectionFrame>

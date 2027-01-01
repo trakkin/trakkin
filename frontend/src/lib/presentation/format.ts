@@ -37,7 +37,7 @@ export function groupByDay<T>(items: T[], time: (item: T) => number): DayGroup<T
 }
 
 export function formatInterval(minutes: number): string {
-  return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes} min`;
+  return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
 }
 
 export function formatUptime(seconds: number): string {

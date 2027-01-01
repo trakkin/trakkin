@@ -21,8 +21,9 @@ import { formatTimestamp } from "@trakkin/svelte/format";
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { auditHistory, type AuditEvent } from "#/lib/api/generated/client.ts";
 import { latestRequest } from "#/lib/api/latest-request.ts";
+import { administration } from "#/lib/components/layout/navigation.ts";
+import SectionFrame from "#/lib/components/layout/SectionFrame.svelte";
 import { formatInstant } from "#/lib/presentation/format.ts";
-import AdminFrame from "#/routes/admin/AdminFrame.svelte";
 
 const resources = [
   { value: "all", label: "All areas" },
@@ -78,7 +79,10 @@ async function load(before?: number) {
 }
 </script>
 
-<AdminFrame refresh={{ label: "Refresh audit history", loading: loading, onclick: () => void load() }}>
+<SectionFrame
+  section={administration}
+  refresh={{ label: "Refresh audit history", loading: loading, onclick: () => void load() }}
+>
   <SearchToolbar
     label="Audit filters"
     searchLabel="Search audit history"
@@ -184,7 +188,7 @@ async function load(before?: number) {
       {/if}
     </div>
   {/if}
-</AdminFrame>
+</SectionFrame>
 <Dialog.Root
   open={!!selected}
   onOpenChange={(open) => {

@@ -5,7 +5,7 @@ import { AlertDialog, Button, CopyButton, Notice, TextInput } from "@trakkin/sve
 import { getErrorMessage } from "#/lib/api/client.ts";
 import { connectOidc, disconnectOidc, type SignInSettings } from "#/lib/api/generated/client.ts";
 import { oidcCallbackUrl } from "#/lib/api/paths.ts";
-import SaveActions from "#/routes/admin/configuration/SaveActions.svelte";
+import SaveActions from "#/lib/components/SaveActions.svelte";
 import SettingGrid from "#/routes/admin/configuration/SettingGrid.svelte";
 import SettingRow from "#/routes/admin/configuration/SettingRow.svelte";
 
@@ -155,7 +155,6 @@ async function disconnect() {
     {#if dirty}
       <SaveActions
         {busy}
-        saving={busy}
         label="Verify and save"
         oncancel={reset}
       >
@@ -173,7 +172,7 @@ async function disconnect() {
               confirming = true;
             }}
           >
-            Disconnect
+            Disconnect provider
           </Button>
         </div>
       {:else}
@@ -199,7 +198,7 @@ async function disconnect() {
   <AlertDialog.Confirm
     title="Disconnect identity provider?"
     variant="danger"
-    confirmLabel="Disconnect"
+    confirmLabel="Disconnect provider"
     {busy}
     error={disconnectError}
     onconfirm={disconnect}

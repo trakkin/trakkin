@@ -47,7 +47,7 @@ const steps = $derived(
         ? "No providers are available. Try refreshing a source or adding one you trust."
         : "Sources list the providers you can install. Choose one you trust.",
       action: existingSources ? "View sources" : "Add source",
-      href: resolve(existingSources ? "integrations/sources" : "integrations/sources?add=1"),
+      href: resolve(existingSources ? "integrations/sources" : "integrations/sources?create=1"),
     },
     {
       label: "Provider",

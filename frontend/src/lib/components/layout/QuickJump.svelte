@@ -54,7 +54,7 @@ const actions: Destination[] = [
   },
   {
     label: "Add provider source",
-    href: resolve("integrations/sources?add=1"),
+    href: resolve("integrations/sources?create=1"),
     icon: CirclePlus,
     keywords: "trust repository",
   },
@@ -68,7 +68,7 @@ const actions: Destination[] = [
   { label: "Create policy", href: resolve("synchronization?create=1"), icon: CirclePlus, keywords: "new sync rule" },
 ];
 const views: Destination[] = [
-  ...administration.slice(1),
+  ...administration.views.slice(1),
   { label: "Connections", href: resolve("integrations/connections"), icon: Cable },
   { label: "Providers", href: resolve("integrations/providers"), icon: Package, keywords: "install releases" },
   { label: "Provider sources", href: resolve("integrations/sources"), icon: ShieldCheck },

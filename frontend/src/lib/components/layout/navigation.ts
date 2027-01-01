@@ -13,6 +13,8 @@ import Waypoints from "@lucide/svelte/icons/waypoints";
 import type { NavigationItem } from "@trakkin/svelte";
 import type { Session } from "#/lib/api/generated/client.ts";
 
+export type Section = { title: string; views: { href: string; label: string }[] };
+
 const adminPages = new Set<string>([
   resolve("integrations/providers"),
   resolve("integrations/sources"),
@@ -29,18 +31,38 @@ export const navigation: NavigationItem[] = [
   { href: resolve("admin"), icon: Settings, label: "Administration" },
 ];
 
-export const administration = [
-  { href: resolve("admin"), icon: Gauge, label: "Overview" },
-  {
-    href: resolve("admin/configuration"),
-    icon: SlidersHorizontal,
-    label: "Configuration",
-    keywords: "settings network server bind url authentication sign-in oidc sessions database recovery updates",
-  },
-  { href: resolve("admin/users"), icon: Users, label: "Users", keywords: "create account password sessions" },
-  { href: resolve("admin/audit"), icon: ClipboardList, label: "Audit", keywords: "history events changes" },
-  { href: resolve("admin/logs"), icon: ScrollText, label: "Logs", keywords: "diagnostics" },
-];
+export const integrations = {
+  title: "Integrations",
+  views: [
+    { href: resolve("integrations/connections"), label: "Connections" },
+    { href: resolve("integrations/providers"), label: "Providers" },
+    { href: resolve("integrations/sources"), label: "Sources" },
+  ],
+};
+
+export const mappings = {
+  title: "Mappings",
+  views: [
+    { href: resolve("mappings"), label: "Records" },
+    { href: resolve("mappings/sources"), label: "Sources" },
+  ],
+};
+
+export const administration = {
+  title: "Administration",
+  views: [
+    { href: resolve("admin"), icon: Gauge, label: "Overview" },
+    {
+      href: resolve("admin/configuration"),
+      icon: SlidersHorizontal,
+      label: "Configuration",
+      keywords: "settings network server bind url authentication sign-in oidc sessions database recovery updates",
+    },
+    { href: resolve("admin/users"), icon: Users, label: "Users", keywords: "create account password sessions" },
+    { href: resolve("admin/audit"), icon: ClipboardList, label: "Audit", keywords: "history events changes" },
+    { href: resolve("admin/logs"), icon: ScrollText, label: "Logs", keywords: "diagnostics" },
+  ],
+};
 
 export function accessIssue(href: string, session?: Session) {
   const [path, query] = href.split("?");
