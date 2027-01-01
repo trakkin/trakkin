@@ -1,5 +1,5 @@
 use trakkin_mappings_language::{
-    Argument, Code, Digest, Limits, MAXIMUM_NATIVE_REF_BYTES, check_unique_assertions, parse,
+    Argument, Code, Digest, Limits, MAX_NATIVE_REF_BYTES, check_unique_assertions, parse,
     parse_with_limits,
 };
 
@@ -247,7 +247,7 @@ fn quoted_references_survive_editing_without_reinterpreting_mapping_syntax() {
 
 #[test]
 fn escaped_references_are_measured_after_decoding() {
-    let opaque = "\\u00e9".repeat((MAXIMUM_NATIVE_REF_BYTES - "a://".len()) / 2);
+    let opaque = "\\u00e9".repeat((MAX_NATIVE_REF_BYTES - "a://".len()) / 2);
     assert!(parse(&format!("\"a://{opaque}\" => b://1")).is_ok());
     assert!(parse(&format!("\"a://{opaque}x\" => b://1")).is_err());
 }

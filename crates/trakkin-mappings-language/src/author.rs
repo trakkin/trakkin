@@ -8,35 +8,26 @@ use crate::{
     Selector, Span, Statement, Value, canonical, parse_selection, parse_with_limits,
 };
 
+/// A mapping statement in guided form.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "schema",
-    derive(utoipa::ToSchema),
-    schema(description = "A mapping statement in guided form.")
-)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct StatementForm {
     pub operator: Operator,
     pub left: ExpressionForm,
     pub right: ExpressionForm,
 }
 
+/// One side of a mapping statement and how its selections combine.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "schema",
-    derive(utoipa::ToSchema),
-    schema(description = "One side of a mapping statement and how its selections combine.")
-)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct ExpressionForm {
     pub mode: Composition,
     pub selections: Vec<SelectionForm>,
 }
 
+/// Content selected from one entry.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "schema",
-    derive(utoipa::ToSchema),
-    schema(description = "Content selected from one entry.")
-)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct SelectionForm {
     pub reference: String,
     pub target: String,
@@ -46,24 +37,18 @@ pub struct SelectionForm {
     pub weight: String,
 }
 
+/// A field value that narrows a selection.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "schema",
-    derive(utoipa::ToSchema),
-    schema(description = "A field value that narrows a selection.")
-)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct PredicateForm {
     pub name: String,
     #[serde(flatten)]
     pub value: ValueForm,
 }
 
+/// An exact value, an inclusive range, or a set of values.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "schema",
-    derive(utoipa::ToSchema),
-    schema(description = "An exact value, an inclusive range, or a set of values.")
-)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ValueForm {
     Exact { value: String },
@@ -71,24 +56,18 @@ pub enum ValueForm {
     Set { values: Vec<String> },
 }
 
+/// A side of a mapping statement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "schema",
-    derive(utoipa::ToSchema),
-    schema(description = "A side of a mapping statement.")
-)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,
     Right,
 }
 
+/// A selection on one side of a statement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "schema",
-    derive(utoipa::ToSchema),
-    schema(description = "A selection on one side of a statement.")
-)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Location {
     pub side: Side,
     pub index: usize,
@@ -99,96 +78,6 @@ pub struct Location {
 pub struct FormError {
     pub location: Option<Location>,
     pub message: String,
-}
-
-pub fn parse_record(source: &str, limits: Limits) -> Result<Record, Diagnostic> {
-    parse_with_limits(
-        source,
-        Limits {
-            records: limits.records.min(1),
-            ..limits
-        },
-    )?
-    .into_records()
-    .pop()
-    .ok_or_else(|| Diagnostic::error(Code::Empty, 0..source.len(), "expected one assertion"))
-}
-
-pub fn replace_statement(
-    source: &str,
-    replacement: &Statement,
-    limits: Limits,
-) -> Result<String, Diagnostic> {
-    let statement = replacement.format_with_limits(limits)?;
-    if source.trim().is_empty() {
-        return Ok(statement);
-    }
-    match parse_record(source, limits) {
-        Ok(existing) => {
-            let mut result = source.to_owned();
-            result.replace_range(existing.statement_span(), &statement);
-            parse_record(&result, limits)?;
-            Ok(result)
-        }
-        Err(error) => {
-            let appended = format!("{}\n{statement}", source.trim_end());
-            parse_record(&appended, limits).map_err(|_| error)?;
-            Ok(appended)
-        }
-    }
-}
-
-pub fn apply_form(source: &str, form: &StatementForm, limits: Limits) -> Result<String, FormError> {
-    let statement = form.statement()?;
-    replace_statement(source, &statement, limits).map_err(|diagnostic| FormError {
-        location: invalid_selection(&statement),
-        message: diagnostic.message,
-    })
-}
-
-fn locations(statement: &Statement) -> impl Iterator<Item = (Location, &Selection)> {
-    [
-        (Side::Left, &statement.left),
-        (Side::Right, &statement.right),
-    ]
-    .into_iter()
-    .flat_map(|(side, expression)| {
-        expression
-            .selections
-            .iter()
-            .enumerate()
-            .map(move |(index, selection)| (Location { side, index }, selection))
-    })
-}
-
-fn invalid_selection(statement: &Statement) -> Option<Location> {
-    locations(statement)
-        .find(|(_, selection)| {
-            let unweighted = Selection {
-                weight: 1,
-                ..(*selection).clone()
-            };
-            parse_selection(&canonical::print_selection(&unweighted, 1, false)).is_err()
-        })
-        .map(|(location, _)| location)
-}
-
-fn fraction(input: &str) -> Result<BigRational, String> {
-    let input = input.trim();
-    let (numerator, denominator) = input.split_once('/').unwrap_or((input, "1"));
-    let integer = |value: &str| {
-        value
-            .parse::<u128>()
-            .map_err(|_| "Use whole numbers or fractions like 1/2 for slice bounds.".to_owned())
-    };
-    let denominator = integer(denominator)?;
-    if denominator == 0 {
-        return Err("Slice denominators must be positive.".to_owned());
-    }
-    Ok(BigRational::new(
-        integer(numerator)?.into(),
-        denominator.into(),
-    ))
 }
 
 impl Statement {
@@ -203,7 +92,7 @@ impl Statement {
                 return Err(Diagnostic::error(
                     Code::Syntax,
                     expression.span.clone(),
-                    "expected one selection for a single expression and at least one for a group",
+                    "A single side needs exactly one selection, and a group needs at least one.",
                 ));
             }
         }
@@ -217,7 +106,7 @@ impl Statement {
             return Err(Diagnostic::error(
                 Code::Limit,
                 0..0,
-                "selection limit exceeded",
+                "There are too many selections.",
             ));
         }
         let text = canonical::authored_statement(self);
@@ -288,7 +177,7 @@ impl ExpressionForm {
         if let Some(message) = message {
             return Err(FormError {
                 location: None,
-                message: message.to_owned(),
+                message: message.into(),
             });
         }
         let selections = self
@@ -352,7 +241,7 @@ impl SelectionForm {
         let root = self
             .reference
             .parse()
-            .map_err(|_| "Choose an entry for every selection.".to_owned())?;
+            .map_err(|_| String::from("Choose an entry for every selection."))?;
         let selector = if self.target.is_empty() {
             None
         } else {
@@ -361,7 +250,7 @@ impl SelectionForm {
         let slice = if self.start.is_empty() && self.end.is_empty() {
             None
         } else {
-            Some((fraction(&self.start)?, fraction(&self.end)?))
+            Some((parse_fraction(&self.start)?, parse_fraction(&self.end)?))
         };
         let weight = if self.weight.trim().is_empty() {
             1
@@ -371,7 +260,7 @@ impl SelectionForm {
                 .parse::<u64>()
                 .ok()
                 .filter(|weight| *weight > 0)
-                .ok_or_else(|| "Weights must be positive whole numbers.".to_owned())?
+                .ok_or_else(|| String::from("Weights must be positive whole numbers."))?
         };
         Ok(Selection {
             span: 0..0,
@@ -398,7 +287,7 @@ impl SelectionForm {
                 value: Value::from(&predicate.value),
             };
             if predicates.insert(name, predicate).is_some() {
-                return Err("Use each field only once.".to_owned());
+                return Err("Use each field only once.".into());
             }
         }
         Ok(Selector { target, predicates })
@@ -433,4 +322,94 @@ impl From<&ValueForm> for Value {
             ValueForm::Set { values } => Self::Set(values.clone()),
         }
     }
+}
+
+pub fn apply_form(source: &str, form: &StatementForm, limits: Limits) -> Result<String, FormError> {
+    let statement = form.statement()?;
+    replace_statement(source, &statement, limits).map_err(|diagnostic| FormError {
+        location: invalid_selection(&statement),
+        message: diagnostic.message,
+    })
+}
+
+pub fn replace_statement(
+    source: &str,
+    replacement: &Statement,
+    limits: Limits,
+) -> Result<String, Diagnostic> {
+    let statement = replacement.format_with_limits(limits)?;
+    if source.trim().is_empty() {
+        return Ok(statement);
+    }
+    match parse_record(source, limits) {
+        Ok(existing) => {
+            let mut result = source.to_owned();
+            result.replace_range(existing.statement_span(), &statement);
+            parse_record(&result, limits)?;
+            Ok(result)
+        }
+        Err(error) => {
+            let appended = format!("{}\n{statement}", source.trim_end());
+            parse_record(&appended, limits).map_err(|_| error)?;
+            Ok(appended)
+        }
+    }
+}
+
+pub fn parse_record(source: &str, limits: Limits) -> Result<Record, Diagnostic> {
+    parse_with_limits(
+        source,
+        Limits {
+            records: limits.records.min(1),
+            ..limits
+        },
+    )?
+    .into_records()
+    .pop()
+    .ok_or_else(|| Diagnostic::error(Code::Empty, 0..source.len(), "Expected one mapping."))
+}
+
+fn locations(statement: &Statement) -> impl Iterator<Item = (Location, &Selection)> {
+    [
+        (Side::Left, &statement.left),
+        (Side::Right, &statement.right),
+    ]
+    .into_iter()
+    .flat_map(|(side, expression)| {
+        expression
+            .selections
+            .iter()
+            .enumerate()
+            .map(move |(index, selection)| (Location { side, index }, selection))
+    })
+}
+
+fn invalid_selection(statement: &Statement) -> Option<Location> {
+    locations(statement)
+        .find(|(_, selection)| {
+            let unweighted = Selection {
+                weight: 1,
+                ..(*selection).clone()
+            };
+            parse_selection(&canonical::print_selection(&unweighted, 1, false)).is_err()
+        })
+        .map(|(location, _)| location)
+}
+
+fn parse_fraction(input: &str) -> Result<BigRational, String> {
+    let input = input.trim();
+    let (numerator, denominator) = input.split_once('/').unwrap_or((input, "1"));
+    let integer = |value: &str| {
+        value
+            .parse::<u128>()
+            .map_err(|_| String::from("Use whole numbers or fractions like 1/2 for slice bounds."))
+    };
+    let denominator = integer(denominator)?;
+    if denominator == 0 {
+        return Err("Slice denominators must be positive.".into());
+    }
+    Ok(BigRational::new(
+        integer(numerator)?.into(),
+        denominator.into(),
+    ))
 }

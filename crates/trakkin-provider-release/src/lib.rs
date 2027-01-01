@@ -9,11 +9,14 @@ pub const PROVIDER_ARTIFACT_TYPE: &str = "application/vnd.trakkin.provider.v1";
 pub const PROVIDER_BINARY_MEDIA_TYPE: &str = "application/vnd.trakkin.provider.binary.v1";
 pub const PROVIDER_METADATA_MEDIA_TYPE: &str = "application/vnd.trakkin.provider.metadata.v1+json";
 pub const PROVIDER_SCHEMA: &str = "trakkin.provider/v1";
-pub const SCHEMA: &str = include_str!("../schemas/provider-v1.schema.json");
+pub const METADATA_JSON_SCHEMA: &str = include_str!("../schemas/provider-v1.schema.json");
 pub const PARITY: &str = include_str!("../metadata-parity.json");
 
 /// 128 KiB as a data URL.
-const MAXIMUM_ICON_LENGTH: usize = 174_787;
+const MAX_ICON_LENGTH: usize = 174_787;
+const MAX_PROVIDER_ID_LENGTH: usize = 256;
+/// The longest tag that an OCI registry accepts.
+const MAX_TAG_LENGTH: usize = 128;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ProviderMetadata {
@@ -56,7 +59,7 @@ pub struct ProviderMaintainer {
 pub struct MetadataError(&'static str);
 
 impl ProviderMetadata {
-    pub fn validate_document(&self) -> Result<(), MetadataError> {
+    pub fn validate(&self) -> Result<(), MetadataError> {
         if self.schema != PROVIDER_SCHEMA {
             return Err(MetadataError("unsupported schema"));
         }
@@ -117,7 +120,7 @@ impl ProviderMetadata {
     }
 
     pub fn tags(&self) -> Result<BTreeMap<String, String>, MetadataError> {
-        self.validate_document()?;
+        self.validate()?;
         let mut tags = BTreeMap::from([
             (
                 "release".into(),
@@ -133,6 +136,69 @@ impl ProviderMetadata {
         }
         Ok(tags)
     }
+}
+
+pub fn valid_provider_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_PROVIDER_ID_LENGTH
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-')
+        })
+        && value
+            .split(['.', '-'])
+            .all(|component| !component.is_empty())
+}
+
+pub fn release_tag(id: &str, version: &Version) -> Option<String> {
+    if !valid_provider_id(id) || !version.build.is_empty() {
+        return None;
+    }
+    let tag = format!("{id}_v{version}");
+    (tag.len() <= MAX_TAG_LENGTH).then_some(tag)
+}
+
+pub fn platform_tag(id: &str, version: &Version, platform: &str) -> Option<String> {
+    if !valid_platform(platform) {
+        return None;
+    }
+    release_tag(id, version)?;
+    let platform = platform.replace('/', "-");
+    let tag = format!("{id}_platform_{platform}_v{version}");
+    (tag.len() <= MAX_TAG_LENGTH).then_some(tag)
+}
+
+pub fn parse_release_tag(tag: &str) -> Option<(String, Version)> {
+    if tag.len() > MAX_TAG_LENGTH {
+        return None;
+    }
+    let (id, version) = tag.split_once("_v")?;
+    let version = Version::parse(version).ok()?;
+    (tag == release_tag(id, &version)?).then(|| (id.into(), version))
+}
+
+/// Returns the content type and the content of an embedded icon.
+pub fn decode_icon(icon: &str) -> Option<(&'static str, Vec<u8>)> {
+    if icon.len() > MAX_ICON_LENGTH {
+        return None;
+    }
+    let (content_type, content) = icon.strip_prefix("data:")?.split_once(";base64,")?;
+    let content_type = match content_type {
+        "image/png" => "image/png",
+        "image/webp" => "image/webp",
+        _ => return None,
+    };
+    let content = BASE64_STANDARD.decode(content).ok()?;
+    (!content.is_empty()).then_some((content_type, content))
+}
+
+fn valid_platform(value: &str) -> bool {
+    value.contains('/')
+        && value.split('/').all(|component| {
+            !component.is_empty()
+                && component
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
 }
 
 fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
@@ -156,72 +222,9 @@ fn usable_icon<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Stri
     })
 }
 
-/// Returns the content type and the content of an embedded icon.
-pub fn decode_icon(icon: &str) -> Option<(&'static str, Vec<u8>)> {
-    if icon.len() > MAXIMUM_ICON_LENGTH {
-        return None;
-    }
-    let (content_type, content) = icon.strip_prefix("data:")?.split_once(";base64,")?;
-    let content_type = match content_type {
-        "image/png" => "image/png",
-        "image/webp" => "image/webp",
-        _ => return None,
-    };
-    let content = BASE64_STANDARD.decode(content).ok()?;
-    (!content.is_empty()).then_some((content_type, content))
-}
-
-pub fn valid_provider_key(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 256
-        && value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'-')
-        })
-        && value
-            .split(['.', '-'])
-            .all(|component| !component.is_empty())
-}
-
-fn valid_platform(value: &str) -> bool {
-    value.contains('/')
-        && value.split('/').all(|component| {
-            !component.is_empty()
-                && component
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
-}
-
-pub fn release_tag(id: &str, version: &Version) -> Option<String> {
-    if !valid_provider_key(id) || !version.build.is_empty() {
-        return None;
-    }
-    let tag = format!("{id}_v{version}");
-    (tag.len() <= 128).then_some(tag)
-}
-
-pub fn platform_tag(id: &str, version: &Version, platform: &str) -> Option<String> {
-    if !valid_platform(platform) {
-        return None;
-    }
-    release_tag(id, version)?;
-    let platform = platform.replace('/', "-");
-    let tag = format!("{id}_platform_{platform}_v{version}");
-    (tag.len() <= 128).then_some(tag)
-}
-
-pub fn parse_release_tag(tag: &str) -> Option<(String, Version)> {
-    if tag.len() > 128 {
-        return None;
-    }
-    let (id, version) = tag.split_once("_v")?;
-    let version = Version::parse(version).ok()?;
-    (tag == release_tag(id, &version)?).then(|| (id.to_owned(), version))
-}
-
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -286,7 +289,7 @@ mod tests {
         }
         for unusable in [
             Value::Null,
-            serde_json::json!({ "light": "data:image/png;base64,iVBORw0KGgo=" }),
+            json!({ "light": "data:image/png;base64,iVBORw0KGgo=" }),
             "https://example.invalid/icon.png".into(),
             "data:image/svg+xml;base64,iVBORw0KGgo=".into(),
             "data:image/png;base64,".into(),

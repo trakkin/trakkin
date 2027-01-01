@@ -1,4 +1,4 @@
-use trakkin_identifiers::{MAXIMUM_NATIVE_REF_BYTES, NativeRef};
+use trakkin_identifiers::{MAX_NATIVE_REF_BYTES, NativeRef};
 
 #[test]
 fn opaque_ids_keep_their_exact_spelling_through_serialization() {
@@ -45,7 +45,7 @@ fn malformed_namespaces_and_control_characters_are_rejected_on_input() {
 #[test]
 fn the_reference_limit_includes_the_namespace_and_counts_utf8_bytes() {
     let mut value = String::from("a://");
-    value.push_str(&"é".repeat((MAXIMUM_NATIVE_REF_BYTES - value.len()) / 2));
+    value.push_str(&"é".repeat((MAX_NATIVE_REF_BYTES - value.len()) / 2));
     assert!(NativeRef::is_valid(&value));
     value.push('x');
     assert!(!NativeRef::is_valid(&value));

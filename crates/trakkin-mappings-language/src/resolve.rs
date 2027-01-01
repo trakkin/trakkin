@@ -22,7 +22,7 @@ struct Budget(usize);
 
 #[derive(Clone, Copy)]
 struct Edge {
-    claim: usize,
+    assertion: usize,
     reverse: bool,
 }
 
@@ -76,21 +76,27 @@ impl Fragment {
 impl Meaning {
     pub fn exact(&self) -> bool {
         self.operator.relation == Relation::Eq
-            && matches!(&self.alignment,
-            Alignment::Positional(parts) if parts.iter().all(Fragment::is_translation))
+            && matches!(
+                &self.alignment,
+                Alignment::Positional(parts) if parts.iter().all(Fragment::is_translation)
+            )
     }
 
     pub fn is_address_proof(&self) -> bool {
         self.operator.polarity == Polarity::Assert
             && self.exact()
-            && matches!(&self.alignment, Alignment::Positional(parts) if !parts.is_empty() && parts.iter().all(Fragment::is_address))
+            && matches!(
+                &self.alignment,
+                Alignment::Positional(parts)
+                    if !parts.is_empty() && parts.iter().all(Fragment::is_address)
+            )
     }
 
     fn subtract(&mut self, cut: &Fragment) {
         let Alignment::Positional(parts) = &mut self.alignment else {
             return;
         };
-        let mut kept = vec![];
+        let mut kept = Vec::new();
         for part in parts.drain(..) {
             if !part.origin.overlaps(&cut.origin)
                 || part.target.domain != cut.target.domain
@@ -127,52 +133,6 @@ impl Budget {
         self.0 = self.0.checked_sub(cost).ok_or(ResolutionLimit)?;
         Ok(())
     }
-}
-
-pub fn resolve(
-    claims: impl IntoIterator<Item = (i64, Meaning)>,
-    work: usize,
-) -> Result<Resolution, ResolutionLimit> {
-    let (priorities, effective): (Vec<_>, Vec<_>) =
-        claims.into_iter().map(|(p, m)| (p, Some(m))).unzip();
-    let mut network = Network {
-        priorities,
-        edges: BTreeMap::new(),
-        budget: Budget(work),
-        result: Resolution {
-            effective,
-            disputed: BTreeSet::new(),
-        },
-    };
-    let mut denials = vec![];
-    for (claim, meaning) in network.result.effective.iter().enumerate() {
-        let meaning = meaning.as_ref().unwrap();
-        if meaning.operator.polarity == Polarity::Reject {
-            denials.push(claim);
-            continue;
-        }
-        for (reverse, side) in [(false, &meaning.left), (true, &meaning.right)] {
-            if reverse && meaning.operator.relation != Relation::Eq {
-                continue;
-            }
-            for domain in side
-                .iter()
-                .map(|unit| &unit.domain)
-                .collect::<BTreeSet<_>>()
-            {
-                network
-                    .edges
-                    .entry(domain.clone())
-                    .or_default()
-                    .push(Edge { claim, reverse });
-            }
-        }
-    }
-    denials.sort_by_key(|&i| network.priorities[i]);
-    for denial in denials {
-        network.enforce(denial)?;
-    }
-    Ok(network.result)
 }
 
 impl Network {
@@ -212,8 +172,12 @@ impl Network {
                     self.cut(index, &path.denied);
                     continue;
                 }
-                let conflict_rank =
-                    |step: &Step| (!step.part.is_address(), self.priorities[step.edge.claim]);
+                let conflict_rank = |step: &Step| {
+                    (
+                        !step.part.is_address(),
+                        self.priorities[step.edge.assertion],
+                    )
+                };
                 let weakest = path.steps.iter().map(conflict_rank).max().unwrap();
                 let cuts = path
                     .steps
@@ -221,9 +185,9 @@ impl Network {
                     .filter(|step| conflict_rank(step) == weakest)
                     .collect::<Vec<_>>();
                 for step in cuts {
-                    let claim = step.edge.claim;
+                    let assertion = step.edge.assertion;
                     if weakest.1 == priority {
-                        self.result.disputed.extend([index, claim]);
+                        self.result.disputed.extend([index, assertion]);
                     }
                     let fragment = step.part.restrict(shift(
                         &path.denied.origin,
@@ -231,7 +195,7 @@ impl Network {
                         &step.offset,
                     ));
                     self.cut(
-                        claim,
+                        assertion,
                         &if step.edge.reverse {
                             fragment.reversed()
                         } else {
@@ -247,25 +211,25 @@ impl Network {
         if !matches!(denial.alignment, Alignment::Collective) {
             return Ok(());
         }
-        let mut opponents = vec![];
+        let mut opponents = Vec::new();
         for edge in self.edges.get(&denial.left[0].domain).into_iter().flatten() {
             self.budget.spend(1)?;
-            if self.result.effective[edge.claim]
+            if self.result.effective[edge.assertion]
                 .as_ref()
                 .is_some_and(|m| contradicts(m, denial))
             {
-                if self.priorities[edge.claim] < priority {
+                if self.priorities[edge.assertion] < priority {
                     self.result.effective[index] = None;
                     return Ok(());
                 }
-                opponents.push(edge.claim);
+                opponents.push(edge.assertion);
             }
         }
-        for claim in opponents {
-            if self.priorities[claim] == priority {
-                self.result.disputed.extend([index, claim]);
+        for assertion in opponents {
+            if self.priorities[assertion] == priority {
+                self.result.disputed.extend([index, assertion]);
             }
-            self.result.effective[claim] = None;
+            self.result.effective[assertion] = None;
         }
         Ok(())
     }
@@ -285,7 +249,7 @@ impl Network {
         while let Some((origin_window, domain, offset, steps)) = pending.pop() {
             for &edge in self.edges.get(&domain).into_iter().flatten() {
                 self.budget.spend(1)?;
-                let Some(meaning) = &self.result.effective[edge.claim] else {
+                let Some(meaning) = &self.result.effective[edge.assertion] else {
                     continue;
                 };
                 let Alignment::Positional(parts) = &meaning.alignment else {
@@ -308,7 +272,8 @@ impl Network {
                     if part.origin.domain != domain {
                         continue;
                     }
-                    if !part.is_address() && above.is_some_and(|p| self.priorities[edge.claim] >= p)
+                    if !part.is_address()
+                        && above.is_some_and(|p| self.priorities[edge.assertion] >= p)
                     {
                         continue;
                     }
@@ -344,7 +309,7 @@ impl Network {
                     if matched {
                         if above.is_some_and(|p| {
                             path.iter().all(|s| s.part.is_address())
-                                && path.iter().any(|s| self.priorities[s.edge.claim] >= p)
+                                && path.iter().any(|s| self.priorities[s.edge.assertion] >= p)
                         }) {
                             continue;
                         }
@@ -364,6 +329,54 @@ impl Network {
         }
         Ok(None)
     }
+}
+
+pub fn resolve(
+    assertions: impl IntoIterator<Item = (i64, Meaning)>,
+    work: usize,
+) -> Result<Resolution, ResolutionLimit> {
+    let (priorities, effective): (Vec<_>, Vec<_>) = assertions
+        .into_iter()
+        .map(|(priority, meaning)| (priority, Some(meaning)))
+        .unzip();
+    let mut network = Network {
+        priorities,
+        edges: BTreeMap::new(),
+        budget: Budget(work),
+        result: Resolution {
+            effective,
+            disputed: BTreeSet::new(),
+        },
+    };
+    let mut denials = Vec::new();
+    for (assertion, meaning) in network.result.effective.iter().enumerate() {
+        let meaning = meaning.as_ref().unwrap();
+        if meaning.operator.polarity == Polarity::Reject {
+            denials.push(assertion);
+            continue;
+        }
+        for (reverse, side) in [(false, &meaning.left), (true, &meaning.right)] {
+            if reverse && meaning.operator.relation != Relation::Eq {
+                continue;
+            }
+            for domain in side
+                .iter()
+                .map(|unit| &unit.domain)
+                .collect::<BTreeSet<_>>()
+            {
+                network
+                    .edges
+                    .entry(domain.clone())
+                    .or_default()
+                    .push(Edge { assertion, reverse });
+            }
+        }
+    }
+    denials.sort_by_key(|&i| network.priorities[i]);
+    for denial in denials {
+        network.enforce(denial)?;
+    }
+    Ok(network.result)
 }
 
 fn shift(interval: &Interval, domain: &Domain, offset: &BigRational) -> Interval {

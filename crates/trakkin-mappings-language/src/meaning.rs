@@ -5,7 +5,7 @@ use num_rational::BigRational;
 use serde_json::{Value as Json, json};
 
 use crate::{
-    Digest, Identifier, NativeRef, Operator, Polarity, Record, Relation, canonical::fraction,
+    Digest, Identifier, NativeRef, Operator, Polarity, Record, Relation, canonical::print_fraction,
     domain_digest,
 };
 
@@ -105,21 +105,52 @@ impl Interval {
             && compare_upper_bounds(self.upper.as_ref(), other.upper.as_ref()).is_ge()
     }
 
+    fn from_json(value: &Json) -> Option<Self> {
+        let [domain, lower, upper] = value.as_array()?.as_slice() else {
+            return None;
+        };
+        let domain = match domain.as_array()?.as_slice() {
+            [tag, reference] if tag == "id" => Domain::Id(reference.as_str()?.parse().ok()?),
+            [tag, root, target, at] if tag == "point" => Domain::Point {
+                root: root.as_str()?.parse().ok()?,
+                target: target.as_str()?.parse().ok()?,
+                at: serde_json::from_value(at.clone()).ok()?,
+            },
+            [tag, root, target, axis, at] if tag == "axis" => Domain::Axis {
+                root: root.as_str()?.parse().ok()?,
+                target: target.as_str()?.parse().ok()?,
+                axis: axis.as_str()?.parse().ok()?,
+                at: serde_json::from_value(at.clone()).ok()?,
+            },
+            _ => return None,
+        };
+        let lower = lower.as_str()?.parse::<BigRational>().ok()?;
+        let upper = if upper.is_null() {
+            None
+        } else {
+            Some(upper.as_str()?.parse::<BigRational>().ok()?)
+        };
+        match &domain {
+            Domain::Axis { axis, at, .. } if at.contains_key(axis) => return None,
+            Domain::Id(_) | Domain::Point { .. } if upper.is_none() => return None,
+            _ => {}
+        }
+        upper
+            .as_ref()
+            .is_none_or(|upper| &lower < upper)
+            .then_some(Self {
+                domain,
+                lower,
+                upper,
+            })
+    }
+
     fn json(&self) -> Json {
         json!([
             self.domain.json(),
-            fraction(&self.lower),
-            self.upper.as_ref().map(fraction)
+            print_fraction(&self.lower),
+            self.upper.as_ref().map(print_fraction)
         ])
-    }
-}
-
-pub fn compare_upper_bounds(a: Option<&BigRational>, b: Option<&BigRational>) -> Ordering {
-    match (a, b) {
-        (Some(a), Some(b)) => a.cmp(b),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
     }
 }
 
@@ -136,12 +167,29 @@ impl Fragment {
         &self.target.lower + (point - &self.origin.lower) * &self.slope
     }
 
+    fn from_json(value: &Json) -> Option<Self> {
+        let [origin, target, tail @ ..] = value.as_array()?.as_slice() else {
+            return None;
+        };
+        let (origin, target) = (Interval::from_json(origin)?, Interval::from_json(target)?);
+        let slope = match (&origin.upper, &target.upper, tail) {
+            (Some(a), Some(b), []) => (b - &target.lower) / (a - &origin.lower),
+            (None, None, [slope]) => slope.as_str()?.parse::<BigRational>().ok()?,
+            _ => return None,
+        };
+        (slope > integer(0)).then_some(Self {
+            origin,
+            target,
+            slope,
+        })
+    }
+
     fn json(&self) -> Json {
         if self.origin.upper.is_none() {
             json!([
                 self.origin.json(),
                 self.target.json(),
-                fraction(&self.slope)
+                print_fraction(&self.slope)
             ])
         } else {
             json!([self.origin.json(), self.target.json()])
@@ -150,6 +198,50 @@ impl Fragment {
 }
 
 impl Meaning {
+    pub fn from_canonical_json(input: &str) -> Option<Self> {
+        let document: Json = serde_json::from_str(input).ok()?;
+        let [polarity, relation, mode, left, right, tail @ ..] = document.as_array()?.as_slice()
+        else {
+            return None;
+        };
+        let meaning = Self {
+            operator: Operator {
+                polarity: match polarity.as_str()? {
+                    "assert" => Polarity::Assert,
+                    "reject" => Polarity::Reject,
+                    _ => return None,
+                },
+                relation: match relation.as_str()? {
+                    "eq" => Relation::Eq,
+                    "implies" => Relation::Implies,
+                    _ => return None,
+                },
+            },
+            left: left
+                .as_array()?
+                .iter()
+                .map(Interval::from_json)
+                .collect::<Option<_>>()?,
+            right: right
+                .as_array()?
+                .iter()
+                .map(Interval::from_json)
+                .collect::<Option<_>>()?,
+            alignment: match (mode.as_str()?, tail) {
+                ("collective", []) => Alignment::Collective,
+                ("positional", [fragments]) => Alignment::Positional(
+                    fragments
+                        .as_array()?
+                        .iter()
+                        .map(Fragment::from_json)
+                        .collect::<Option<_>>()?,
+                ),
+                _ => return None,
+            },
+        };
+        (meaning.canonical_json() == input).then_some(meaning)
+    }
+
     pub fn fingerprint(&self) -> Digest {
         domain_digest("trakkin:meaning:v1", self.canonical_json().as_bytes())
     }
@@ -205,104 +297,24 @@ impl Meaning {
         }
         .to_string()
     }
+}
 
-    pub fn from_canonical_json(input: &str) -> Option<Self> {
-        fn interval(value: &Json) -> Option<Interval> {
-            let [domain, lower, upper] = value.as_array()?.as_slice() else {
-                return None;
-            };
-            let domain = match domain.as_array()?.as_slice() {
-                [tag, reference] if tag == "id" => Domain::Id(reference.as_str()?.parse().ok()?),
-                [tag, root, target, at] if tag == "point" => Domain::Point {
-                    root: root.as_str()?.parse().ok()?,
-                    target: target.as_str()?.parse().ok()?,
-                    at: serde_json::from_value(at.clone()).ok()?,
-                },
-                [tag, root, target, axis, at] if tag == "axis" => Domain::Axis {
-                    root: root.as_str()?.parse().ok()?,
-                    target: target.as_str()?.parse().ok()?,
-                    axis: axis.as_str()?.parse().ok()?,
-                    at: serde_json::from_value(at.clone()).ok()?,
-                },
-                _ => return None,
-            };
-            let lower = lower.as_str()?.parse::<BigRational>().ok()?;
-            let upper = if upper.is_null() {
-                None
-            } else {
-                Some(upper.as_str()?.parse::<BigRational>().ok()?)
-            };
-            match &domain {
-                Domain::Axis { axis, at, .. } if at.contains_key(axis) => return None,
-                Domain::Id(_) | Domain::Point { .. } if upper.is_none() => return None,
-                _ => (),
-            }
-            upper
-                .as_ref()
-                .is_none_or(|upper| &lower < upper)
-                .then_some(Interval {
-                    domain,
-                    lower,
-                    upper,
-                })
-        }
-        fn fragment(value: &Json) -> Option<Fragment> {
-            let [origin, target, tail @ ..] = value.as_array()?.as_slice() else {
-                return None;
-            };
-            let (origin, target) = (interval(origin)?, interval(target)?);
-            let slope = match (&origin.upper, &target.upper, tail) {
-                (Some(a), Some(b), []) => (b - &target.lower) / (a - &origin.lower),
-                (None, None, [slope]) => slope.as_str()?.parse::<BigRational>().ok()?,
-                _ => return None,
-            };
-            (slope > integer(0)).then_some(Fragment {
-                origin,
-                target,
-                slope,
-            })
-        }
-        let document: Json = serde_json::from_str(input).ok()?;
-        let [polarity, relation, mode, left, right, tail @ ..] = document.as_array()?.as_slice()
-        else {
-            return None;
-        };
-        let meaning = Self {
-            operator: Operator {
-                polarity: match polarity.as_str()? {
-                    "assert" => Polarity::Assert,
-                    "reject" => Polarity::Reject,
-                    _ => return None,
-                },
-                relation: match relation.as_str()? {
-                    "eq" => Relation::Eq,
-                    "implies" => Relation::Implies,
-                    _ => return None,
-                },
-            },
-            left: left
-                .as_array()?
-                .iter()
-                .map(interval)
-                .collect::<Option<_>>()?,
-            right: right
-                .as_array()?
-                .iter()
-                .map(interval)
-                .collect::<Option<_>>()?,
-            alignment: match (mode.as_str()?, tail) {
-                ("collective", []) => Alignment::Collective,
-                ("positional", [fragments]) => Alignment::Positional(
-                    fragments
-                        .as_array()?
-                        .iter()
-                        .map(fragment)
-                        .collect::<Option<_>>()?,
-                ),
-                _ => return None,
-            },
-        };
-        (meaning.canonical_json() == input).then_some(meaning)
+pub fn evaluation_json(record: &Record, meaning: &Meaning) -> serde_json::Result<Json> {
+    Ok(json!({
+        "id": record.assertion_id(),
+        "revision": record.revision(),
+        "fingerprint": meaning.fingerprint(),
+        "statement": record.canonical_statement(),
+        "meaning": serde_json::from_str::<Json>(&meaning.canonical_json())?,
+    }))
+}
+
+pub fn compare_upper_bounds(a: Option<&BigRational>, b: Option<&BigRational>) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => a.cmp(b),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
     }
 }
 
@@ -337,14 +349,4 @@ pub(crate) fn interval_order(left: &Interval, right: &Interval) -> Ordering {
         .cmp(&right.domain)
         .then_with(|| left.lower.cmp(&right.lower))
         .then_with(|| compare_upper_bounds(left.upper.as_ref(), right.upper.as_ref()))
-}
-
-pub fn evaluation_json(record: &Record, meaning: &Meaning) -> serde_json::Result<Json> {
-    Ok(json!({
-        "id": record.assertion_id(),
-        "record_token": record.revision(),
-        "fingerprint": meaning.fingerprint(),
-        "statement": record.canonical_statement(),
-        "meaning": serde_json::from_str::<Json>(&meaning.canonical_json())?,
-    }))
 }

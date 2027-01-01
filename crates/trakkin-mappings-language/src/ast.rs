@@ -22,12 +22,9 @@ pub enum Code {
     Weight,
 }
 
+/// Whether a diagnostic blocks the mapping.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "schema",
-    derive(utoipa::ToSchema),
-    schema(description = "Whether a diagnostic blocks the mapping.")
-)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Error,
@@ -101,12 +98,9 @@ pub enum Polarity {
     Reject,
 }
 
+/// How the selections on one side combine.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "schema",
-    derive(utoipa::ToSchema),
-    schema(description = "How the selections on one side combine.")
-)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Composition {
     Single,
@@ -209,15 +203,6 @@ impl Statement {
     }
 }
 
-impl Relation {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Eq => "eq",
-            Self::Implies => "implies",
-        }
-    }
-}
-
 impl Operator {
     pub const ALL: [Self; 4] = [
         Self {
@@ -248,6 +233,15 @@ impl Operator {
     }
 }
 
+impl Relation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Eq => "eq",
+            Self::Implies => "implies",
+        }
+    }
+}
+
 impl TryFrom<String> for Operator {
     type Error = String;
 
@@ -261,7 +255,7 @@ impl TryFrom<String> for Operator {
 
 impl From<Operator> for String {
     fn from(operator: Operator) -> Self {
-        operator.as_str().to_owned()
+        operator.as_str().into()
     }
 }
 

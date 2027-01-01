@@ -2,10 +2,11 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 
 use crate::{
-    NativeRef,
+    Alignment, Code, Composition, Coordinates, Diagnostic, Domain, Expression, Fragment, Interval,
+    Meaning, NativeRef, Operator, Polarity, Predicate, Record, Relation, Selection, Span,
+    Statement, Value,
     canonical::common_weight,
     meaning::{integer, interval_order, normalize_fragments},
-    *,
 };
 
 const MAX_INTERVALS: usize = 200_000;
@@ -28,22 +29,43 @@ struct ResolvedExpression {
     units: Vec<Unit>,
 }
 
-impl Default for EvaluationBudget {
-    fn default() -> Self {
-        Self::bounded(1_000_000, MAX_INTERVALS * 3)
-    }
-}
-
 impl EvaluationBudget {
     pub fn bounded(work: usize, intervals: usize) -> Self {
         Self { work, intervals }
     }
 
     fn spend(&mut self, work: usize, intervals: usize, span: &Span) -> Result<(), Diagnostic> {
-        let limit = || Diagnostic::error(Code::Limit, span.clone(), "evaluation budget exceeded");
+        let limit = || {
+            Diagnostic::error(
+                Code::Limit,
+                span.clone(),
+                "This mapping is too large to evaluate.",
+            )
+        };
         self.work = self.work.checked_sub(work).ok_or_else(limit)?;
         self.intervals = self.intervals.checked_sub(intervals).ok_or_else(limit)?;
         Ok(())
+    }
+}
+
+impl Default for EvaluationBudget {
+    fn default() -> Self {
+        Self::bounded(1_000_000, MAX_INTERVALS * 3)
+    }
+}
+
+impl Unit {
+    fn extent(&self) -> Option<BigInt> {
+        self.count.as_ref().map(|count| count * &self.weight)
+    }
+
+    fn scale(&self) -> BigRational {
+        match &self.interval.upper {
+            Some(upper) => {
+                (upper - &self.interval.lower) / integer(self.extent().expect("finite interval"))
+            }
+            None => integer(1) / integer(self.weight.clone()),
+        }
     }
 }
 
@@ -74,7 +96,7 @@ pub fn evaluate(record: &Record, budget: &mut EvaluationBudget) -> Result<Meanin
             return Err(Diagnostic::error(
                 Code::Weight,
                 record.statement_span(),
-                "collective mode requires unit weights after normalization",
+                "All selections need the same weight if their order doesn't matter.",
             ));
         }
         Alignment::Collective
@@ -96,7 +118,7 @@ pub fn address_equivalence(
         return Err(Diagnostic::error(
             Code::Weight,
             selection.span.clone(),
-            "a content address cannot carry a weight",
+            "A content address can't have a weight.",
         ));
     }
     let right = expression(
@@ -135,104 +157,6 @@ pub fn address_equivalence(
     })
 }
 
-impl Unit {
-    fn extent(&self) -> Option<BigInt> {
-        self.count.as_ref().map(|count| count * &self.weight)
-    }
-
-    fn scale(&self) -> BigRational {
-        match &self.interval.upper {
-            Some(upper) => {
-                (upper - &self.interval.lower) / integer(self.extent().expect("finite interval"))
-            }
-            None => integer(1) / integer(self.weight.clone()),
-        }
-    }
-}
-
-fn expression(
-    expr: &Expression,
-    divisor: u64,
-    budget: &mut EvaluationBudget,
-) -> Result<ResolvedExpression, Diagnostic> {
-    let mut ordered = expr.composition != Composition::Collective;
-    let mut units = Vec::new();
-    for selection in &expr.selections {
-        let (intervals, ordered_selection) = selection_intervals(selection, budget)?;
-        if intervals.is_empty() {
-            return Err(Diagnostic::error(
-                Code::Empty,
-                selection.span.clone(),
-                "a selection must contain at least one coordinate",
-            ));
-        }
-        if expr.composition == Composition::Ordered && !ordered_selection {
-            return Err(Diagnostic::error(
-                Code::Extent,
-                selection.span.clone(),
-                "an ordered selection cannot span multiple unordered coordinate sets",
-            ));
-        }
-        ordered &= ordered_selection;
-        if units.len() + intervals.len() > MAX_INTERVALS {
-            return Err(Diagnostic::error(
-                Code::Limit,
-                expr.span.clone(),
-                "resolved interval limit exceeded",
-            ));
-        }
-        if selection.slice.is_some() && intervals.len() != 1 {
-            return Err(Diagnostic::error(
-                Code::Slice,
-                selection.span.clone(),
-                "a slice requires exactly one position",
-            ));
-        }
-        for mut interval in intervals {
-            let count = interval.width().map(|width| width.to_integer());
-            if let Some((lower, upper)) = &selection.slice {
-                if lower < &integer(0) || lower >= upper || upper > &integer(1) {
-                    return Err(Diagnostic::error(
-                        Code::Slice,
-                        selection.span.clone(),
-                        "expected 0 <= slice start < slice end <= 1",
-                    ));
-                }
-                if count.as_ref() != Some(&BigInt::from(1)) {
-                    return Err(Diagnostic::error(
-                        Code::Slice,
-                        selection.span.clone(),
-                        "a slice requires exactly one position",
-                    ));
-                }
-                interval.upper = Some(&interval.lower + upper);
-                interval.lower += lower;
-            }
-            units.push(Unit {
-                interval,
-                count,
-                weight: (selection.weight / divisor).into(),
-            });
-        }
-    }
-    if ordered && units.iter().rev().skip(1).any(|unit| unit.count.is_none()) {
-        return Err(Diagnostic::error(
-            Code::Extent,
-            expr.span.clone(),
-            "an open range must be the last unit of an ordered expression",
-        ));
-    }
-    let coverage = normalize_coverage(
-        units.iter().map(|unit| unit.interval.clone()).collect(),
-        &expr.span,
-    )?;
-    Ok(ResolvedExpression {
-        ordered,
-        coverage,
-        units,
-    })
-}
-
 pub fn exact_coordinate(selection: &Selection) -> Result<Interval, Diagnostic> {
     if selection.slice.is_none()
         && selection.weight == 1
@@ -249,13 +173,91 @@ pub fn exact_coordinate(selection: &Selection) -> Result<Interval, Diagnostic> {
     Err(Diagnostic::error(
         Code::Extent,
         selection.span.clone(),
-        "a content address must name one exact coordinate",
+        "A content address must name one exact position.",
     ))
 }
 
-fn ordinal(value: &str) -> Option<BigInt> {
-    let number: BigInt = value.parse().ok()?;
-    (number.to_string() == value).then_some(number)
+fn expression(
+    expr: &Expression,
+    divisor: u64,
+    budget: &mut EvaluationBudget,
+) -> Result<ResolvedExpression, Diagnostic> {
+    let mut ordered = expr.composition != Composition::Collective;
+    let mut units = Vec::new();
+    for selection in &expr.selections {
+        let (intervals, ordered_selection) = selection_intervals(selection, budget)?;
+        if intervals.is_empty() {
+            return Err(Diagnostic::error(
+                Code::Empty,
+                selection.span.clone(),
+                "A selection needs at least one position.",
+            ));
+        }
+        if expr.composition == Composition::Ordered && !ordered_selection {
+            return Err(Diagnostic::error(
+                Code::Extent,
+                selection.span.clone(),
+                "An ordered side can't select from several unordered sets.",
+            ));
+        }
+        ordered &= ordered_selection;
+        if units.len() + intervals.len() > MAX_INTERVALS {
+            return Err(Diagnostic::error(
+                Code::Limit,
+                expr.span.clone(),
+                "This mapping selects too many ranges.",
+            ));
+        }
+        if selection.slice.is_some() && intervals.len() != 1 {
+            return Err(Diagnostic::error(
+                Code::Slice,
+                selection.span.clone(),
+                "A slice needs exactly one position.",
+            ));
+        }
+        for mut interval in intervals {
+            let count = interval.width().map(|width| width.to_integer());
+            if let Some((lower, upper)) = &selection.slice {
+                if lower < &integer(0) || lower >= upper || upper > &integer(1) {
+                    return Err(Diagnostic::error(
+                        Code::Slice,
+                        selection.span.clone(),
+                        "A slice must start before it ends, both between 0 and 1.",
+                    ));
+                }
+                if count.as_ref() != Some(&BigInt::from(1)) {
+                    return Err(Diagnostic::error(
+                        Code::Slice,
+                        selection.span.clone(),
+                        "A slice needs exactly one position.",
+                    ));
+                }
+                interval.upper = Some(&interval.lower + upper);
+                interval.lower += lower;
+            }
+            units.push(Unit {
+                interval,
+                count,
+                weight: (selection.weight / divisor).into(),
+            });
+        }
+    }
+    if ordered && units.iter().rev().skip(1).any(|unit| unit.count.is_none()) {
+        return Err(Diagnostic::error(
+            Code::Extent,
+            expr.span.clone(),
+            "An open range must be the last selection of its side.",
+        ));
+    }
+    let coverage = normalize_coverage(
+        units.iter().map(|unit| unit.interval.clone()).collect(),
+        &expr.span,
+    )?;
+    Ok(ResolvedExpression {
+        ordered,
+        coverage,
+        units,
+    })
 }
 
 fn selection_intervals(
@@ -268,7 +270,10 @@ fn selection_intervals(
     };
     let error = |code, message| Diagnostic::error(code, selection.span.clone(), message);
     if selector.predicates.is_empty() {
-        return Err(error(Code::Extent, "a selector requires coordinates"));
+        return Err(error(
+            Code::Extent,
+            "Add at least one field to the selector.",
+        ));
     }
     let mut ranges = selector
         .predicates
@@ -276,10 +281,7 @@ fn selection_intervals(
         .filter(|(_, p)| matches!(p.value, Value::Range { .. }));
     let range = ranges.next();
     if ranges.next().is_some() {
-        return Err(error(
-            Code::Predicate,
-            "a selector allows at most one range",
-        ));
+        return Err(error(Code::Predicate, "Only one field can have a range."));
     }
     let axis = range.or_else(|| {
         selector
@@ -303,11 +305,11 @@ fn selection_intervals(
     let lanes = fixed
         .iter()
         .try_fold(1_usize, |count, (_, p)| count.checked_mul(values(p)))
-        .ok_or_else(|| error(Code::Limit, "coordinate set expansion limit exceeded"))?;
+        .ok_or_else(|| error(Code::Limit, "These sets select too many positions."))?;
     let count = lanes
         .checked_mul(axis.map_or(1, |(_, p)| values(p)))
         .filter(|count| *count <= MAX_INTERVALS)
-        .ok_or_else(|| error(Code::Limit, "coordinate set expansion limit exceeded"))?;
+        .ok_or_else(|| error(Code::Limit, "These sets select too many positions."))?;
     budget.spend(count * selector.predicates.len(), count, &selection.span)?;
     let mut coordinates = vec![Coordinates::new()];
     for (name, predicate) in fixed {
@@ -330,10 +332,14 @@ fn selection_intervals(
     let mut intervals = Vec::with_capacity(count);
     if let Some((axis, predicate)) = axis {
         let integer_bound = |value: &str| {
-            let value = ordinal(value)
-                .ok_or_else(|| error(Code::Predicate, "expected a canonical integer bound"))?;
+            let value = ordinal(value).ok_or_else(|| {
+                error(
+                    Code::Predicate,
+                    "Expected a whole number without leading zeros.",
+                )
+            })?;
             if value.bits() >= MAX_ENDPOINT_BITS {
-                return Err(error(Code::Limit, "integer endpoint exceeds bit limit"));
+                return Err(error(Code::Limit, "This number is too large."));
             }
             Ok(value)
         };
@@ -357,7 +363,7 @@ fn selection_intervals(
                 let lower = integer_bound(lower)?;
                 let upper = upper.as_deref().map(integer_bound).transpose()?;
                 if upper.as_ref().is_some_and(|upper| upper < &lower) {
-                    return Err(error(Code::Predicate, "range bounds are reversed"));
+                    return Err(error(Code::Predicate, "The range ends before it starts."));
                 }
                 vec![(lower, upper.map(|upper| upper + 1))]
             }
@@ -403,7 +409,7 @@ fn normalize_coverage(
                 return Err(Diagnostic::error(
                     Code::Overlap,
                     span.clone(),
-                    "overlapping native coverage in one operand",
+                    "One side selects the same content twice.",
                 ));
             }
             if previous.upper.as_ref() == Some(&interval.lower) {
@@ -431,7 +437,7 @@ fn align(
             Code::Extent,
             span.clone(),
             format!(
-                "ordered extents differ: {} vs {}",
+                "The sides have different lengths: {} and {}.",
                 print(left_extent),
                 print(right_extent)
             ),
@@ -445,7 +451,7 @@ fn align(
             return Err(Diagnostic::error(
                 Code::Limit,
                 span.clone(),
-                "alignment fragment limit exceeded",
+                "This mapping has too many parts.",
             ));
         }
         let a_left = a.extent().map(|n| n - &left_used);
@@ -463,7 +469,7 @@ fn align(
                     return Err(Diagnostic::error(
                         Code::Limit,
                         span.clone(),
-                        "rational endpoint exceeds bit limit",
+                        "The weights or slices of this mapping are too fine.",
                     ));
                 }
                 Ok(value)
@@ -498,4 +504,9 @@ fn align(
         }
     }
     Ok(normalize_fragments(fragments))
+}
+
+fn ordinal(value: &str) -> Option<BigInt> {
+    let number: BigInt = value.parse().ok()?;
+    (number.to_string() == value).then_some(number)
 }

@@ -1,6 +1,12 @@
-use std::collections::BTreeMap;
+use std::{
+    cmp,
+    collections::{BTreeMap, btree_map::Entry},
+};
 
-use crate::{meaning::normalize_fragments, *};
+use crate::{
+    Alignment, Code, Diagnostic, Digest, Fragment, Interval, Meaning, Polarity, Record, Relation,
+    Selection, canonical::assertion_id, compare_upper_bounds, meaning::normalize_fragments,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Comparison {
@@ -31,7 +37,7 @@ impl Record {
             return Err(Diagnostic::error(
                 Code::Metadata,
                 self.span(),
-                "negative assertions require a rationale comment",
+                "Explain in a comment why this mapping is rejected.",
             ));
         }
         Ok(())
@@ -81,8 +87,8 @@ pub fn compare_meanings(first: &Meaning, second: &Meaning) -> Comparison {
                 |fragment| &fragment.origin,
                 |a, b| {
                     a.target.domain == b.target.domain
-                        && (a.map(std::cmp::max(&a.origin.lower, &b.origin.lower))
-                            != b.map(std::cmp::max(&a.origin.lower, &b.origin.lower))
+                        && (a.map(cmp::max(&a.origin.lower, &b.origin.lower))
+                            != b.map(cmp::max(&a.origin.lower, &b.origin.lower))
                             || a.slope != b.slope)
                 },
             ) {
@@ -109,6 +115,41 @@ pub fn compare_meanings(first: &Meaning, second: &Meaning) -> Comparison {
     }
 }
 
+pub fn contradicts(first: &Meaning, second: &Meaning) -> bool {
+    let (assertion, denial) = match (first.operator.polarity, second.operator.polarity) {
+        (Polarity::Assert, Polarity::Reject) => (first, second),
+        (Polarity::Reject, Polarity::Assert) => (second, first),
+        _ => return false,
+    };
+    if assertion.operator.relation == Relation::Implies && denial.operator.relation == Relation::Eq
+    {
+        return false;
+    }
+    entails(assertion, denial, false)
+        || (assertion.operator.relation == Relation::Eq && entails(assertion, denial, true))
+}
+
+pub fn check_unique_assertions<'a>(
+    records: impl IntoIterator<Item = &'a Record>,
+) -> Result<(), DuplicateAssertion> {
+    let mut seen = BTreeMap::new();
+    for record in records {
+        let canonical = record.canonical_statement();
+        match seen.entry(assertion_id(&canonical)) {
+            Entry::Vacant(entry) => {
+                entry.insert(canonical);
+            }
+            Entry::Occupied(entry) => {
+                if entry.get() == &canonical {
+                    return Err(DuplicateAssertion::Duplicate(entry.key().clone()));
+                }
+                return Err(DuplicateAssertion::Collision(entry.key().clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn overlapping_pairs<T>(
     mut left: &[T],
     mut right: &[T],
@@ -132,42 +173,6 @@ fn overlapping_pairs<T>(
         }
     }
     false
-}
-
-pub fn check_unique_assertions<'a>(
-    records: impl IntoIterator<Item = &'a Record>,
-) -> Result<(), DuplicateAssertion> {
-    let mut seen = BTreeMap::new();
-    for record in records {
-        let canonical = record.canonical_statement();
-        let id = domain_digest("trakkin:assertion:v1", canonical.as_bytes());
-        match seen.entry(id) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(canonical);
-            }
-            std::collections::btree_map::Entry::Occupied(entry) => {
-                if entry.get() == &canonical {
-                    return Err(DuplicateAssertion::Duplicate(entry.key().clone()));
-                }
-                return Err(DuplicateAssertion::Collision(entry.key().clone()));
-            }
-        }
-    }
-    Ok(())
-}
-
-pub fn contradicts(first: &Meaning, second: &Meaning) -> bool {
-    let (assertion, denial) = match (first.operator.polarity, second.operator.polarity) {
-        (Polarity::Assert, Polarity::Reject) => (first, second),
-        (Polarity::Reject, Polarity::Assert) => (second, first),
-        _ => return false,
-    };
-    if assertion.operator.relation == Relation::Implies && denial.operator.relation == Relation::Eq
-    {
-        return false;
-    }
-    entails(assertion, denial, false)
-        || (assertion.operator.relation == Relation::Eq && entails(assertion, denial, true))
 }
 
 fn entails(assertion: &Meaning, denial: &Meaning, reverse: bool) -> bool {

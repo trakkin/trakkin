@@ -1,9 +1,9 @@
-use std::{fmt, str::FromStr};
+use std::{borrow::Borrow, fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-pub const MAXIMUM_NATIVE_REF_BYTES: usize = 4_096;
+pub const MAX_NATIVE_REF_BYTES: usize = 4_096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("invalid {0}")]
@@ -51,7 +51,7 @@ macro_rules! string_type {
             }
         }
 
-        impl std::borrow::Borrow<str> for $name {
+        impl Borrow<str> for $name {
             fn borrow(&self) -> &str {
                 &self.0
             }
@@ -80,7 +80,7 @@ string_type!(Identifier, "target or dimension identifier", |s: &str| {
 });
 
 string_type!(NativeRef, "native reference", |s: &str| {
-    s.len() <= MAXIMUM_NATIVE_REF_BYTES
+    s.len() <= MAX_NATIVE_REF_BYTES
         && s.split_once("://").is_some_and(|(ns, opaque)| {
             Namespace::is_valid(ns) && !opaque.is_empty() && !opaque.chars().any(char::is_control)
         })
@@ -101,16 +101,16 @@ impl NativeRef {
 }
 
 impl Digest {
+    pub fn of_bytes(bytes: &[u8]) -> Self {
+        Self(Sha256::digest(bytes).into())
+    }
+
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
 
     pub fn hex(&self) -> String {
         hex::encode(self.0)
-    }
-
-    pub fn of_bytes(bytes: &[u8]) -> Self {
-        Self(Sha256::digest(bytes).into())
     }
 }
 

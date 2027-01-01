@@ -1,49 +1,19 @@
-use std::fmt::{self, Write};
+use std::{
+    fmt::{self, Write},
+    mem,
+};
 
+use num_bigint::Sign;
 use num_rational::BigRational;
 
-use crate::{Digest, domain_digest, *};
-
-pub(crate) fn reference_char(c: char) -> bool {
-    !c.is_whitespace() && !c.is_control() && !",()[]{}<>!#\"@".contains(c)
-}
-
-pub(crate) fn scalar_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"_:+%/-".contains(&b)
-}
-
-pub(crate) fn quote(s: &str) -> String {
-    serde_json::to_string(s).expect("JSON string")
-}
-
-fn reference(s: &str) -> String {
-    if s.chars().all(reference_char) {
-        s.to_owned()
-    } else {
-        quote(s)
-    }
-}
-
-fn scalar(s: &str) -> String {
-    if s.split('.')
-        .all(|segment| !segment.is_empty() && segment.bytes().all(scalar_byte))
-    {
-        s.to_owned()
-    } else {
-        quote(s)
-    }
-}
-
-pub(crate) fn fraction(value: &BigRational) -> String {
-    format!("{}/{}", value.numer(), value.denom())
-}
+use crate::{
+    Annotation, Argument, Composition, Digest, Document, Expression, Record, Relation, Selection,
+    Statement, Value, domain_digest,
+};
 
 impl Record {
     pub fn assertion_id(&self) -> Digest {
-        domain_digest(
-            "trakkin:assertion:v1",
-            self.canonical_statement().as_bytes(),
-        )
+        assertion_id(&self.canonical_statement())
     }
 
     pub fn canonical_statement(&self) -> String {
@@ -88,6 +58,28 @@ impl Document {
     }
 }
 
+impl fmt::Display for Annotation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "#[{}", self.name)?;
+        for argument in &self.arguments {
+            match argument {
+                Argument::Identifier(identifier) => write!(formatter, " {identifier}")?,
+                Argument::Text(text) => write!(formatter, " {}", quote(text))?,
+            }
+        }
+        formatter.write_str("]")
+    }
+}
+
+/// Identifies a mapping by what it states, whatever its comments and annotations say.
+pub(crate) fn assertion_id(canonical_statement: &str) -> Digest {
+    domain_digest("trakkin:assertion:v1", canonical_statement.as_bytes())
+}
+
+pub(crate) fn authored_statement(value: &Statement) -> String {
+    statement(value, false)
+}
+
 pub(crate) fn common_weight(left: &Expression, right: &Expression) -> u64 {
     left.selections
         .iter()
@@ -118,7 +110,7 @@ fn statement(statement: &Statement, canonical: bool) -> String {
     let mut left = expression(left, divisor, canonical);
     let mut right = expression(right, divisor, canonical);
     if canonical && operator.relation == Relation::Eq && left > right {
-        std::mem::swap(&mut left, &mut right);
+        mem::swap(&mut left, &mut right);
     }
     format!("{left} {} {right}", operator.as_str())
 }
@@ -158,10 +150,15 @@ pub(crate) fn print_selection(selection: &Selection, divisor: u64, canonical: bo
         output.push(')');
     }
     if let Some((start, end)) = &selection.slice
-        && (!canonical
-            || !(start.numer().sign() == num_bigint::Sign::NoSign && end.numer() == end.denom()))
+        && (!canonical || !(start.numer().sign() == Sign::NoSign && end.numer() == end.denom()))
     {
-        write!(output, " @slice({}..{})", fraction(start), fraction(end)).unwrap();
+        write!(
+            output,
+            " @slice({}..{})",
+            print_fraction(start),
+            print_fraction(end)
+        )
+        .unwrap();
     }
     let weight = selection.weight / divisor;
     if weight != 1 {
@@ -191,19 +188,36 @@ fn print_value(value: &Value) -> String {
     }
 }
 
-pub(crate) fn authored_statement(value: &Statement) -> String {
-    statement(value, false)
+pub(crate) fn print_fraction(value: &BigRational) -> String {
+    format!("{}/{}", value.numer(), value.denom())
 }
 
-impl fmt::Display for Annotation {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "#[{}", self.name)?;
-        for argument in &self.arguments {
-            match argument {
-                Argument::Identifier(identifier) => write!(formatter, " {identifier}")?,
-                Argument::Text(text) => write!(formatter, " {}", quote(text))?,
-            }
-        }
-        formatter.write_str("]")
+fn reference(s: &str) -> String {
+    if s.chars().all(reference_char) {
+        s.into()
+    } else {
+        quote(s)
     }
+}
+
+fn scalar(s: &str) -> String {
+    if s.split('.')
+        .all(|segment| !segment.is_empty() && segment.bytes().all(scalar_byte))
+    {
+        s.into()
+    } else {
+        quote(s)
+    }
+}
+
+pub(crate) fn quote(s: &str) -> String {
+    serde_json::to_string(s).expect("JSON string")
+}
+
+pub(crate) fn reference_char(c: char) -> bool {
+    !c.is_whitespace() && !c.is_control() && !",()[]{}<>!#\"@".contains(c)
+}
+
+pub(crate) fn scalar_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"_:+%/-".contains(&b)
 }
