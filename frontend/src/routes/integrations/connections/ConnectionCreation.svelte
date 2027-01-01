@@ -198,7 +198,7 @@ async function install(id: string, current: AbortSignal) {
       class="page-gutter space-y-3 py-3"
       onsubmit={submit}
     >
-      <div class="grid gap-3 sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Service">
           <Select
             ariaLabel="Provider"
