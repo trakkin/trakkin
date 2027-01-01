@@ -15,7 +15,6 @@ use trakkin_provider_sdk::{
 };
 
 const PROVIDER: &str = "dev.trakkin.process-test";
-const FIXTURE_EXECUTABLE: &str = "provider-process-fixture";
 
 struct Fixture {
     validation_disabled: bool,
@@ -267,10 +266,10 @@ async fn main() {
     let executable = args.next().unwrap();
     if std::path::Path::new(&executable)
         .file_name()
-        .is_some_and(|name| name == FIXTURE_EXECUTABLE || name == "provider")
+        .is_some_and(|name| name == PROVIDER || name == "provider")
         || args.next().as_deref() == Some("--provider".as_ref())
     {
-        let launch = read_launch_request(io::stdin().lock()).expect("host bootstrap");
+        let launch = read_launch_request(io::stdin().lock()).unwrap();
         let candidate = launch
             .process_instance_id
             .starts_with("provider-candidate-");
@@ -284,7 +283,7 @@ async fn main() {
         };
         serve_provider(&launch, fixture, io::stdout())
             .await
-            .expect("fixture server");
+            .unwrap();
         let failure = format!("fail-retirement-{}", launch.process_instance_id);
         if tokio::net::UnixStream::connect(failure).await.is_ok() {
             std::process::exit(1);
@@ -292,14 +291,14 @@ async fn main() {
     } else {
         tokio::time::timeout(Duration::from_secs(30), exercise_process())
             .await
-            .expect("process conformance timed out");
+            .unwrap();
         #[cfg(feature = "embedded-database")]
         tokio::time::timeout(
             Duration::from_secs(30),
             authentication::exercise_authentication_admission(),
         )
         .await
-        .expect("connection authentication conformance timed out");
+        .unwrap();
     }
 }
 

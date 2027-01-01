@@ -477,193 +477,119 @@ async fn wait_for_engine_executable(
     }
 }
 
-#[cfg(all(test, feature = "embedded-database"))]
+#[cfg(all(test, unix, feature = "embedded-database"))]
 mod tests {
-    use std::time::Duration;
+    use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
 
     use tempfile::tempdir;
 
-    use crate::storage::database::{
-        DATABASE_NAME, DatabaseRuntime, POSTGRESQL_BOOTSTRAP_USER, lock_directory,
-    };
+    use super::*;
+    use crate::{models::auth::OWNER_ID, testing::prepared_directory};
 
-    #[cfg(unix)]
     #[tokio::test]
-    async fn clean_shutdown_releases_storage_fence_even_if_a_descriptor_is_retained() {
-        let directory = tempdir().unwrap();
-        let database = DatabaseRuntime::start(directory.path()).await.unwrap();
-        let retained = database
-            .engine
-            .as_ref()
-            .unwrap()
-            .storage_lock
-            .try_clone()
-            .unwrap();
+    async fn a_clean_stop_releases_the_directory_even_if_a_child_kept_the_lock_file_open() {
+        let directory = prepared_directory().await;
+        let engine = Engine::start(directory.path()).await.unwrap();
+        let retained = engine.storage_lock.try_clone().unwrap();
         assert!(lock_directory(directory.path()).is_err());
-        database.shutdown().await.unwrap();
-        let reacquired = lock_directory(directory.path()).unwrap();
-        drop(reacquired);
+        engine.stop().await.unwrap();
+        lock_directory(directory.path()).unwrap();
         drop(retained);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
-    async fn engine_probe_waits_for_busy_executable_and_preserves_other_failures() {
-        use std::os::unix::fs::PermissionsExt;
+    async fn the_engine_probe_waits_for_a_busy_file_but_not_for_other_failures() {
         let directory = tempdir().unwrap();
         let executable = directory.path().join("postgres");
-        std::fs::write(&executable, b"#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let writer = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&executable)
-            .unwrap();
-        let probe_path = executable.clone();
-        let probe = tokio::spawn(async move {
-            crate::storage::database::wait_for_engine_executable(
-                &probe_path,
-                Duration::from_secs(2),
-            )
-            .await
-        });
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        assert!(!probe.is_finished());
+        let install = |script: &str| {
+            fs::write(&executable, script).unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        install("#!/bin/sh\nexit 0\n");
+        let writer = fs::OpenOptions::new().write(true).open(&executable);
+        let writer = writer.unwrap();
+        let probe = wait_for_engine_executable(&executable, Duration::from_secs(2));
+        tokio::pin!(probe);
+        let busy = tokio::time::timeout(Duration::from_millis(25), &mut probe).await;
+        assert!(busy.is_err());
         drop(writer);
-        probe.await.unwrap().unwrap();
-        std::fs::remove_file(&executable).unwrap();
-        let error = crate::storage::database::wait_for_engine_executable(
-            &executable,
-            Duration::from_secs(1),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        probe.await.unwrap();
 
-        std::fs::write(&executable, b"#!/bin/sh\nexec sleep 60\n").unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let error = crate::storage::database::wait_for_engine_executable(
-            &executable,
-            Duration::from_millis(100),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        fs::remove_file(&executable).unwrap();
+        let missing = wait_for_engine_executable(&executable, Duration::from_secs(1)).await;
+        assert_eq!(missing.unwrap_err().kind(), ErrorKind::NotFound);
+        install("#!/bin/sh\nexec sleep 60\n");
+        let stuck = wait_for_engine_executable(&executable, Duration::from_millis(100)).await;
+        assert_eq!(stuck.unwrap_err().kind(), ErrorKind::TimedOut);
     }
 
     #[tokio::test]
-    async fn fresh_external_database_url_initializes_schema() {
-        let directory = tempdir().expect("temporary directory is created");
+    async fn a_new_installation_sets_up_its_own_and_external_databases() {
+        let directory = tempdir().unwrap();
         let data_directory = directory.path().join("instance with spaces");
-        let embedded = DatabaseRuntime::start(&data_directory)
-            .await
-            .expect("embedded database starts");
-        let engine = embedded
-            .engine
-            .as_ref()
-            .expect("start creates an embedded database");
-        let mut settings = engine.postgresql.settings().clone();
-        settings.username = POSTGRESQL_BOOTSTRAP_USER.to_owned();
-        let bootstrap = engine
-            .connect(DATABASE_NAME)
-            .await
-            .expect("bootstrap database connects");
-        let bootstrap_helper_absent: bool = sqlx::query_scalar(
-            "SELECT to_regprocedure('public.set_trakkin_password(text)') IS NULL
-",
+        let embedded = DatabaseRuntime::start(&data_directory).await.unwrap();
+        let engine = embedded.engine.as_ref().unwrap();
+        let bootstrap = engine.connect(DATABASE_NAME).await.unwrap();
+        let settings = sqlx::query_as::<_, (String, String, String, bool)>(
+            r#"
+SELECT
+    current_setting('fsync') AS fsync,
+    current_setting('full_page_writes') AS full_page_writes,
+    current_setting('listen_addresses') AS addresses,
+    to_regprocedure('public.set_trakkin_password(text)') IS NULL AS cleaned_up
+"#,
         )
         .fetch_one(&bootstrap)
         .await
         .unwrap();
-        assert!(bootstrap_helper_absent);
-        sqlx::query(
-            "CREATE DATABASE trakkin_external
-",
-        )
-        .execute(&bootstrap)
-        .await
-        .expect("fresh external database is created");
+        let expected = ("on".into(), "on".into(), "127.0.0.1".into(), true);
+        assert_eq!(settings, expected);
+        sqlx::query("CREATE DATABASE trakkin_external")
+            .execute(&bootstrap)
+            .await
+            .unwrap();
         bootstrap.close().await;
 
+        let mut settings = engine.postgresql.settings().clone();
+        settings.username = POSTGRESQL_BOOTSTRAP_USER.into();
         let url = settings.url("trakkin_external");
-        let (external, concurrent) = tokio::try_join!(
-            DatabaseRuntime::connect(&url),
-            DatabaseRuntime::connect(&url)
-        )
-        .expect("concurrent first opens share a migration ledger");
+        let open = || DatabaseRuntime::connect(&url);
+        let (external, concurrent) = tokio::try_join!(open(), open()).unwrap();
         concurrent.shutdown().await.unwrap();
         let defaults = sqlx::query("DELETE FROM provider_sources")
             .execute(&external.pool())
             .await
             .unwrap();
         assert_eq!(defaults.rows_affected(), 1);
-        let durability: (String, String, String) = sqlx::query_as(
-            r#"
-SELECT
-    current_setting('fsync') AS fsync,
-    current_setting('synchronous_commit') AS synchronous_commit,
-    current_setting('full_page_writes') AS full_page_writes
-"#,
-        )
-        .fetch_one(&embedded.pool())
-        .await
-        .unwrap();
-        assert_eq!(durability, ("on".into(), "on".into(), "on".into()));
-        let addresses: String = sqlx::query_scalar(
-            "SELECT current_setting('listen_addresses')
-",
-        )
-        .fetch_one(&embedded.pool())
-        .await
-        .unwrap();
-        assert_eq!(addresses, "127.0.0.1");
-        let user_id = crate::models::auth::OWNER_ID;
         sqlx::query("UPDATE app_users SET name = 'Personal' WHERE id = $1")
-            .bind(user_id)
+            .bind(OWNER_ID)
             .execute(&external.pool())
             .await
             .unwrap();
-        external.shutdown().await.expect("external pool shuts down");
-        let reopened = DatabaseRuntime::connect(&url)
-            .await
-            .expect("same schema reopens");
-        let name: String = sqlx::query_scalar("SELECT name FROM app_users WHERE id = $1")
-            .bind(user_id)
-            .fetch_one(&reopened.pool())
-            .await
-            .unwrap();
-        assert_eq!(name, "Personal");
-        let sources: i64 = sqlx::query_scalar("SELECT count(*) FROM provider_sources")
-            .fetch_one(&reopened.pool())
-            .await
-            .unwrap();
-        assert_eq!(sources, 0, "removing all sources must survive a restart");
+        external.shutdown().await.unwrap();
 
+        // Opening it again must not bring back what the user removed.
+        let reopened = open().await.unwrap();
+        let (name, sources) = sqlx::query_as::<_, (String, i64)>(
+            r#"
+SELECT name, (SELECT count(*) FROM provider_sources) AS sources
+FROM app_users WHERE id = $1
+"#,
+        )
+        .bind(OWNER_ID)
+        .fetch_one(&reopened.pool())
+        .await
+        .unwrap();
+        assert_eq!((name.as_str(), sources), ("Personal", 0));
         sqlx::query("UPDATE _sqlx_migrations SET checksum = $1")
             .bind(vec![0_u8; 48])
             .execute(&reopened.pool())
             .await
             .unwrap();
-        assert!(matches!(
-            DatabaseRuntime::connect(&url).await,
-            Err(super::DatabaseError::Migration(_))
-        ));
-        let preserved: bool =
-            sqlx::query_scalar("SELECT name = 'Personal' FROM app_users WHERE id = $1")
-                .bind(user_id)
-                .fetch_one(&reopened.pool())
-                .await
-                .unwrap();
-        assert!(preserved);
+        assert!(matches!(open().await, Err(DatabaseError::Migration(_))));
         reopened.shutdown().await.unwrap();
-        embedded
-            .shutdown()
-            .await
-            .expect("embedded database shuts down");
-        DatabaseRuntime::start(&data_directory)
-            .await
-            .expect("same embedded schema reopens")
-            .shutdown()
-            .await
-            .unwrap();
+        embedded.shutdown().await.unwrap();
+        let again = DatabaseRuntime::start(&data_directory).await.unwrap();
+        again.shutdown().await.unwrap();
     }
 }

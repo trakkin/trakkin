@@ -286,24 +286,6 @@ mod tests {
 
     const KEY: [u8; 32] = [7; 32];
 
-    async fn execute(directory: &Path, statement: &'static str) {
-        let engine = Engine::start(directory).await.unwrap();
-        let pool = engine.connect(DATABASE_NAME).await.unwrap();
-        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
-        pool.close().await;
-        engine.stop().await.unwrap();
-    }
-
-    async fn dump_after(directory: &Path, name: &str, statement: &'static str) -> PathBuf {
-        let source = prepared_directory().await;
-        execute(source.path(), statement).await;
-        let file = directory.join(name);
-        create(source.path(), File::create(&file).unwrap())
-            .await
-            .unwrap();
-        file
-    }
-
     async fn add_credentials(pool: &PgPool) -> (Uuid, Uuid) {
         let provider = Uuid::new_v4();
         let credential = add_credential(pool, KEY, b"private").await;
@@ -327,125 +309,117 @@ mod tests {
         credential
     }
 
-    async fn secret(directory: &Path, secret: Uuid) -> Option<(Vec<u8>, Vec<u8>)> {
-        let database = DatabaseRuntime::start(directory).await.unwrap();
-        let encrypted = sqlx::query_as(
-            "SELECT nonce, ciphertext FROM encrypted_secrets WHERE id = $1
-",
-        )
-        .bind(secret)
-        .fetch_optional(&database.pool())
-        .await
-        .unwrap();
-        database.shutdown().await.unwrap();
-        encrypted
+    /// Runs a statement in Trakkin's database.
+    async fn execute(engine: &Engine, statement: &'static str) {
+        let pool = engine.connect(DATABASE_NAME).await.unwrap();
+        sqlx::raw_sql(statement).execute(&pool).await.unwrap();
+        pool.close().await;
     }
 
     #[tokio::test]
     async fn a_restore_keeps_only_credentials_the_master_key_can_read() {
-        let source = prepared_directory().await;
-        let database = DatabaseRuntime::start(source.path()).await.unwrap();
-        let (connection, identity) = add_credentials(&database.pool()).await;
-        sqlx::query(
-            "INSERT INTO credential_key_state (fingerprint) VALUES (sha256('earlier'))
-",
-        )
-        .execute(&database.pool())
-        .await
-        .unwrap();
-        let output = tempfile::tempdir().unwrap();
-        let file = output.path().join("trakkin.dump");
-        create(source.path(), File::create(&file).unwrap())
+        let directory = prepared_directory().await;
+        let root = directory.path();
+        let database = DatabaseRuntime::start(root).await.unwrap();
+        let (connection, secret) = add_credentials(&database.pool()).await;
+        sqlx::query("INSERT INTO credential_key_state (fingerprint) VALUES (sha256('earlier'))")
+            .execute(&database.pool())
             .await
             .unwrap();
+        let file = root.join("trakkin.dump");
+        create(root, File::create(&file).unwrap()).await.unwrap();
         database.shutdown().await.unwrap();
 
-        let target = output.path().join("restored");
-        let removed = restore(
-            &target,
-            File::open(&file).unwrap(),
-            &ConnectionMasterKey::new([9; 32]),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            removed,
-            RemovedCredentials {
-                connections: vec!["Fixture".into()],
-                openid_connect: true,
-            }
-        );
-        assert!(secret(&target, identity).await.is_none());
+        let engine = Engine::start(root).await.unwrap();
+        for (key, connections) in [([9; 32], 1), (KEY, 0)] {
+            let key = ConnectionMasterKey::new(key);
+            let input = File::open(&file).unwrap().into();
+            let removed = replace(&engine, root, input, &key).await.unwrap();
+            assert_eq!(removed.connections, vec!["Fixture"; connections]);
+            assert_eq!(removed.openid_connect, connections > 0);
+            let pool = engine.connect(DATABASE_NAME).await.unwrap();
+            let kept = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM encrypted_secrets")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(kept == 0, connections > 0);
+            pool.close().await;
+        }
+        engine.stop().await.unwrap();
 
-        let removed = restore(
-            &target,
-            File::open(&file).unwrap(),
-            &ConnectionMasterKey::new(KEY),
+        // The key can still be rotated afterwards.
+        fs::write(root.join("master.key"), KEY).unwrap();
+        key_rotation::rotate(root).await.unwrap();
+        let next = key_rotation::read_key(&root.join("master.key")).unwrap();
+        let database = DatabaseRuntime::start(root).await.unwrap();
+        let (nonce, ciphertext) = sqlx::query_as::<_, (Vec<u8>, Vec<u8>)>(
+            "SELECT nonce, ciphertext FROM encrypted_secrets WHERE id = $1",
         )
+        .bind(secret)
+        .fetch_one(&database.pool())
         .await
         .unwrap();
-        assert_eq!(removed, RemovedCredentials::default());
-        fs::write(target.join("master.key"), KEY).unwrap();
-        key_rotation::rotate(&target).await.unwrap();
-        let next = key_rotation::read_key(&target.join("master.key")).unwrap();
-        let (nonce, ciphertext) = secret(&target, identity).await.unwrap();
-        assert_eq!(
-            decrypt_secret(
-                &ConnectionMasterKey::new(next),
-                connection,
-                "token",
-                &nonce,
-                &ciphertext
-            )
-            .unwrap(),
-            b"private"
-        );
+        let next = ConnectionMasterKey::new(next);
+        let token = decrypt_secret(&next, connection, "token", &nonce, &ciphertext);
+        assert_eq!(token.unwrap(), b"private");
+        database.shutdown().await.unwrap();
     }
 
     #[tokio::test]
     async fn a_refused_dump_leaves_the_data_unchanged() {
-        const NEWER: &str = "INSERT INTO _sqlx_migrations (
+        const NEWER: &str = r#"
+INSERT INTO _sqlx_migrations (
     version, description, success, checksum, execution_time
-) VALUES (9999, 'newer', TRUE, '', 0)";
+) VALUES (9999, 'newer', TRUE, '', 0)
+"#;
+        const FOREIGN: &str = r#"
+DROP SCHEMA public CASCADE;
+CREATE SCHEMA public;
+CREATE TABLE notes (body TEXT)
+"#;
 
-        let output = tempfile::tempdir().unwrap();
-        let good = dump_after(output.path(), "good.dump", "SELECT 1").await;
-        let newer = dump_after(output.path(), "newer.dump", NEWER).await;
-        let foreign = dump_after(
-            output.path(),
-            "foreign.dump",
-            "DROP SCHEMA public CASCADE; CREATE SCHEMA public; CREATE TABLE notes (body TEXT)",
-        )
-        .await;
-        let text = output.path().join("text.dump");
+        let directory = prepared_directory().await;
+        let root = directory.path();
+        let engine = Engine::start(root).await.unwrap();
+        let master_key = ConnectionMasterKey::new(KEY);
+        let load = async |file: &PathBuf| {
+            let input = File::open(file).unwrap().into();
+            replace(&engine, root, input, &master_key).await
+        };
+        let mut dumps = Vec::new();
+        for (name, statement) in [("good", "SELECT 1"), ("newer", NEWER), ("foreign", FOREIGN)] {
+            execute(&engine, statement).await;
+            let file = root.join(name);
+            create(root, File::create(&file).unwrap()).await.unwrap();
+            dumps.push(file);
+        }
+        let [good, newer, foreign] = dumps.try_into().unwrap();
+        load(&good).await.unwrap();
+        let (text, cut) = (root.join("text"), root.join("cut"));
         fs::write(&text, "not a dump").unwrap();
-        let cut = output.path().join("cut.dump");
         let bytes = fs::read(&good).unwrap();
         fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
 
-        let directory = prepared_directory().await;
-        execute(directory.path(), "CREATE TABLE kept (id INT)").await;
-        let master_key = ConnectionMasterKey::new(KEY);
+        execute(&engine, "CREATE TABLE kept (id INT)").await;
         for (file, reason) in [
             (text, "could not load the dump"),
             (cut, "could not load the dump"),
             (foreign, "isn't a dump of a Trakkin database"),
             (newer, "newer version of Trakkin"),
         ] {
-            let error = restore(directory.path(), File::open(&file).unwrap(), &master_key)
-                .await
-                .unwrap_err()
-                .to_string();
+            let error = load(&file).await.unwrap_err().to_string();
             assert!(error.contains(reason), "{}: {error}", file.display());
-            execute(directory.path(), "SELECT id FROM kept").await;
+            execute(&engine, "SELECT id FROM kept").await;
         }
 
-        execute(directory.path(), NEWER).await;
-        assert!(DatabaseRuntime::start(directory.path()).await.is_err());
-        restore(directory.path(), File::open(&good).unwrap(), &master_key)
-            .await
-            .unwrap();
-        execute(directory.path(), "CREATE TABLE kept (id INT)").await;
+        // A database that can't be opened anymore can still be replaced.
+        execute(&engine, NEWER).await;
+        engine.stop().await.unwrap();
+        assert!(DatabaseRuntime::start(root).await.is_err());
+        let input = File::open(&good).unwrap();
+        restore(root, input, &master_key).await.unwrap();
+        let database = DatabaseRuntime::start(root).await.unwrap();
+        database.shutdown().await.unwrap();
     }
 
     #[tokio::test]

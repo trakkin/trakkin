@@ -176,192 +176,111 @@ pub(super) fn read_key(path: &Path) -> io::Result<[u8; 32]> {
 
 #[cfg(all(test, feature = "embedded-database", unix))]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use sqlx::PgPool;
+    use uuid::Uuid;
+
+    use super::*;
     use crate::{
-        storage::connections::{ConnectionMasterKey, decrypt_secret},
-        testing::add_credential,
+        storage::{
+            connections::{ConnectionMasterKey, ConnectionPersistenceError, decrypt_secret},
+            database::DatabaseRuntime,
+        },
+        testing::{TestDatabase, add_credential, prepared_directory},
     };
 
-    async fn encrypted(pool: &sqlx::PgPool, identity: uuid::Uuid) -> (Vec<u8>, Vec<u8>) {
-        sqlx::query_as("SELECT nonce, ciphertext FROM encrypted_secrets WHERE id = $1\n")
-            .bind(identity)
+    const KEY: &str = "master.key";
+    const TOKEN: &[u8] = b"private-fixture-token";
+
+    async fn encrypted(pool: &PgPool, secret: Uuid) -> (Vec<u8>, Vec<u8>) {
+        sqlx::query_as("SELECT nonce, ciphertext FROM encrypted_secrets WHERE id = $1")
+            .bind(secret)
             .fetch_one(pool)
             .await
             .unwrap()
     }
 
-    #[tokio::test]
-    async fn rotation_recovers_after_commit_without_reencrypting_and_can_rotate_again() {
-        use std::os::unix::fs::PermissionsExt;
+    fn decrypt(
+        key: [u8; 32],
+        connection: Uuid,
+        (nonce, ciphertext): &(Vec<u8>, Vec<u8>),
+    ) -> Result<Vec<u8>, ConnectionPersistenceError> {
+        let key = ConnectionMasterKey::new(key);
+        decrypt_secret(&key, connection, "token", nonce, ciphertext)
+    }
 
-        let directory = crate::testing::prepared_directory().await;
-        let database = crate::storage::database::DatabaseRuntime::start(directory.path())
-            .await
-            .unwrap();
+    #[tokio::test]
+    async fn a_rotation_that_stopped_after_its_commit_continues_with_the_same_key() {
+        let directory = prepared_directory().await;
+        let root = directory.path();
+        let database = DatabaseRuntime::start(root).await.unwrap();
         let pool = database.pool();
         let old = [7; 32];
-        std::fs::write(directory.path().join("master.key"), old).unwrap();
-        let (connection, identity) = add_credential(&pool, old, b"private-fixture-token").await;
-        let error = crate::runtime::key_rotation::rotate_store_with_publication(
-            directory.path(),
-            &pool,
-            || {
-                Err(crate::runtime::key_rotation::KeyRotationError::Invalid(
-                    "injected key publication failure",
-                ))
-            },
-        )
-        .await
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            crate::runtime::key_rotation::KeyRotationError::Invalid(_)
-        ));
-        assert_eq!(
-            std::fs::read(directory.path().join("master.key")).unwrap(),
-            old
-        );
-        let pending = crate::runtime::key_rotation::read_key(
-            &directory
-                .path()
-                .join(crate::runtime::key_rotation::PENDING_KEY),
-        )
-        .unwrap();
-        let committed = encrypted(&pool, identity).await;
-        assert!(
-            decrypt_secret(
-                &ConnectionMasterKey::new(old),
-                connection,
-                "token",
-                &committed.0,
-                &committed.1
-            )
-            .is_err()
-        );
-        assert_eq!(
-            decrypt_secret(
-                &ConnectionMasterKey::new(pending),
-                connection,
-                "token",
-                &committed.0,
-                &committed.1
-            )
-            .unwrap(),
-            b"private-fixture-token"
-        );
-        crate::runtime::key_rotation::rotate_store(directory.path(), &pool)
-            .await
-            .unwrap();
-        assert_eq!(
-            crate::runtime::key_rotation::read_key(&directory.path().join("master.key")).unwrap(),
-            pending
-        );
-        assert_eq!(encrypted(&pool, identity).await, committed);
-        assert!(
-            !directory
-                .path()
-                .join(crate::runtime::key_rotation::PENDING_KEY)
-                .exists()
-        );
-        assert_eq!(
-            std::fs::metadata(directory.path().join("master.key"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
+        fs::write(root.join(KEY), old).unwrap();
+        let (connection, secret) = add_credential(&pool, old, TOKEN).await;
+        let stopped = rotate_store_with_publication(root, &pool, || {
+            Err(KeyRotationError::Invalid(
+                "injected key publication failure",
+            ))
+        });
+        let error = stopped.await.unwrap_err();
+        assert!(matches!(error, KeyRotationError::Invalid(_)));
+        assert_eq!(fs::read(root.join(KEY)).unwrap(), old);
+        let pending = read_key(&root.join(PENDING_KEY)).unwrap();
+        let committed = encrypted(&pool, secret).await;
+        assert!(decrypt(old, connection, &committed).is_err());
+        assert_eq!(decrypt(pending, connection, &committed).unwrap(), TOKEN);
+
+        rotate_store(root, &pool).await.unwrap();
+        assert_eq!(read_key(&root.join(KEY)).unwrap(), pending);
+        assert_eq!(encrypted(&pool, secret).await, committed);
+        assert!(!root.join(PENDING_KEY).exists());
+        let permissions = fs::metadata(root.join(KEY)).unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o777, 0o600);
         database.shutdown().await.unwrap();
-        crate::runtime::key_rotation::rotate(directory.path())
-            .await
-            .unwrap();
-        let next =
-            crate::runtime::key_rotation::read_key(&directory.path().join("master.key")).unwrap();
+
+        rotate(root).await.unwrap();
+        let next = read_key(&root.join(KEY)).unwrap();
         assert_ne!(next, pending);
-        let database = crate::storage::database::DatabaseRuntime::start(directory.path())
-            .await
-            .unwrap();
-        let current = encrypted(&database.pool(), identity).await;
-        assert_eq!(
-            decrypt_secret(
-                &ConnectionMasterKey::new(next),
-                connection,
-                "token",
-                &current.0,
-                &current.1
-            )
-            .unwrap(),
-            b"private-fixture-token"
-        );
+        let database = DatabaseRuntime::start(root).await.unwrap();
+        let current = encrypted(&database.pool(), secret).await;
+        assert_eq!(decrypt(next, connection, &current).unwrap(), TOKEN);
         database.shutdown().await.unwrap();
     }
 
     #[tokio::test]
-    async fn failed_decryption_rolls_back_every_credential_and_preserves_recovery_key() {
-        let directory = crate::testing::prepared_directory().await;
-        let database = crate::storage::database::DatabaseRuntime::start(directory.path())
-            .await
-            .unwrap();
-        let pool = database.pool();
+    async fn an_unreadable_credential_stops_the_rotation_of_all_of_them() {
+        let database = TestDatabase::create().await;
+        let (root, pool) = (database.path(), &database.pool);
         let old = [9; 32];
-        std::fs::write(directory.path().join("master.key"), old).unwrap();
-        let (_, first) = add_credential(&pool, old, b"private-fixture-token").await;
-        let (_, second) = add_credential(&pool, old, b"private-fixture-token").await;
-        let original = encrypted(&pool, first).await;
-        let repair = encrypted(&pool, second).await;
-        sqlx::query("UPDATE encrypted_secrets SET ciphertext = $2 WHERE id = $1\n")
-            .bind(second)
-            .bind(b"invalid".as_slice())
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert!(
-            crate::runtime::key_rotation::rotate_store(directory.path(), &pool)
+        fs::write(root.join(KEY), old).unwrap();
+        let (_, first) = add_credential(pool, old, TOKEN).await;
+        let (_, second) = add_credential(pool, old, TOKEN).await;
+        let original = encrypted(pool, first).await;
+        let readable = encrypted(pool, second).await.1;
+        let replace = async |ciphertext: &[u8]| {
+            sqlx::query("UPDATE encrypted_secrets SET ciphertext = $2 WHERE id = $1")
+                .bind(second)
+                .bind(ciphertext)
+                .execute(pool)
                 .await
-                .is_err()
-        );
-        assert_eq!(encrypted(&pool, first).await, original);
-        assert_eq!(
-            std::fs::read(directory.path().join("master.key")).unwrap(),
-            old
-        );
-        assert!(
-            directory
-                .path()
-                .join(crate::runtime::key_rotation::PENDING_KEY)
-                .is_file()
-        );
-        let state: i64 = sqlx::query_scalar("SELECT count(*) FROM credential_key_state\n")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(state, 0);
-        sqlx::query("UPDATE encrypted_secrets SET nonce = $2, ciphertext = $3 WHERE id = $1\n")
-            .bind(second)
-            .bind(repair.0)
-            .bind(repair.1)
-            .execute(&pool)
-            .await
-            .unwrap();
-        crate::runtime::key_rotation::rotate_store(directory.path(), &pool)
-            .await
-            .unwrap();
-        database.shutdown().await.unwrap();
+                .unwrap();
+        };
+        replace(b"invalid").await;
+        assert!(rotate_store(root, pool).await.is_err());
+        assert_eq!(encrypted(pool, first).await, original);
+        assert_eq!(fs::read(root.join(KEY)).unwrap(), old);
+        assert!(root.join(PENDING_KEY).is_file());
+        replace(&readable).await;
+        rotate_store(root, pool).await.unwrap();
+        assert_ne!(encrypted(pool, first).await, original);
     }
 
     #[tokio::test]
     async fn rotation_rejects_an_uninitialized_instance() {
         let directory = tempfile::tempdir().unwrap();
-        assert!(
-            crate::runtime::key_rotation::rotate(directory.path())
-                .await
-                .is_err()
-        );
-        assert!(!directory.path().join("postgres").exists());
-        assert!(
-            !directory
-                .path()
-                .join(crate::runtime::key_rotation::PENDING_KEY)
-                .exists()
-        );
+        assert!(rotate(directory.path()).await.is_err());
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
     }
 }

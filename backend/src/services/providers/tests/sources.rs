@@ -1,9 +1,14 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::fixtures;
+use super::fixtures::{self, Harness};
 use crate::{
-    adapters::provider_oci::ProviderReleasesFuture, models::providers::ProviderSourceChecks,
+    adapters::{provider_oci::ProviderReleasesFuture, sessions::ProcessSessionRegistry},
+    models::{
+        auth::OWNER_ID,
+        providers::{ChangeProviderSourceTrust, ProviderSourceChecks},
+    },
     services::providers::*,
+    testing::{TestDatabase, connections, providers},
 };
 
 #[derive(Default)]
@@ -28,10 +33,11 @@ impl ProviderArtifactSource for Releases {
 }
 
 #[tokio::test]
-async fn each_trusted_provider_source_checks_on_its_own_schedule() {
-    let directory = crate::testing::prepared_directory().await;
-    let (database, mut registry) = fixtures::registry(directory.path()).await;
+async fn each_trusted_source_is_checked_on_its_own_schedule() {
+    let database = TestDatabase::create().await;
+    let mut registry = fixtures::registry(&database);
     registry.artifact_source = Arc::new(Releases::default());
+    providers::seed_source(&database.pool, Uuid::new_v4()).await;
     let manager = ProbedProviderRegistry::new(registry.clone());
     let now = OffsetDateTime::now_utc();
     let after = |minutes| now + time::Duration::minutes(minutes);
@@ -101,28 +107,24 @@ async fn each_trusted_provider_source_checks_on_its_own_schedule() {
         .unwrap();
     assert!(!manager.refresh_due_source(after(380)).await.unwrap());
     assert!(manager.refresh_due_source(after(381)).await.unwrap());
-    database.shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn restored_oci_sources_require_successful_explicit_refresh_before_activation() {
-    let directory = crate::testing::prepared_directory().await;
-    let (database, mut registry) = fixtures::registry(directory.path()).await;
-    let pool = database.pool();
-    sqlx::query("DELETE FROM provider_sources")
-        .execute(&pool)
-        .await
-        .unwrap();
+async fn a_restored_source_stays_blocked_until_someone_refreshes_it() {
+    let database = TestDatabase::create().await;
+    let pool = &database.pool;
+    let mut registry = fixtures::registry(&database);
     let source_id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO provider_sources (
+        r#"
+INSERT INTO provider_sources (
     id, repository_url, trusted_at, restore_quarantined, last_error
-) VALUES ($1, 'https://registry.example/providers', CURRENT_TIMESTAMP, TRUE, $2)
-",
+) VALUES ($1, 'https://registry.example/providers', current_timestamp, TRUE, $2)
+"#,
     )
     .bind(source_id)
     .bind(RESTORE_REFRESH_REQUIRED)
-    .execute(&pool)
+    .execute(pool)
     .await
     .unwrap();
     let releases = Arc::new(Releases::default());
@@ -159,14 +161,11 @@ async fn restored_oci_sources_require_successful_explicit_refresh_before_activat
             .is_err()
     );
     assert_eq!(registry.claim_due_source(due).await.unwrap(), None);
-    let quarantined: bool = sqlx::query_scalar(
-        "SELECT restore_quarantined FROM provider_sources WHERE id = $1
-",
-    )
-    .bind(source_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let quarantined =
+        sqlx::query_scalar::<_, bool>("SELECT restore_quarantined FROM provider_sources")
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert!(quarantined);
 
     releases.fail.store(false, Ordering::SeqCst);
@@ -182,5 +181,52 @@ async fn restored_oci_sources_require_successful_explicit_refresh_before_activat
         .await
         .unwrap();
     transaction.rollback().await.unwrap();
-    database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_revoked_source_stops_its_providers_but_keeps_them_installed() {
+    let harness = Harness::start().await;
+    let digest = harness.publish("1.0.0");
+    harness.install("1.0.0", &digest).await;
+    let (pool, provider) = (&harness.database.pool, harness.provider_id.as_str());
+    let connection = Uuid::new_v4();
+    connections::seed(pool, OWNER_ID, connection, provider, "ready").await;
+    let [first, second] = [(), ()].map(|()| ProcessSessionRegistry::<()>::for_scope(pool.clone()));
+    let assert_usable = async |usable| {
+        for sessions in [&first, &second] {
+            let artifact = sessions.active_artifact(provider).await.unwrap();
+            assert_eq!(artifact.is_some(), usable);
+        }
+        assert_eq!(harness.registry.resolve(provider).await.is_ok(), usable);
+        assert_eq!(harness.copies(), 1);
+    };
+    let trust = async |trusted| {
+        let change = harness
+            .management
+            .change_provider_source_trust(ChangeProviderSourceTrust {
+                source_id: harness.source_id,
+                trusted,
+                changed_at: OffsetDateTime::now_utc(),
+            });
+        assert_eq!(change.await.unwrap().revoked_at.is_none(), trusted);
+    };
+    assert_usable(true).await;
+    trust(false).await;
+    assert_usable(false).await;
+    let refresh = RefreshProviderSource {
+        source_id: harness.source_id,
+        checked_at: OffsetDateTime::now_utc(),
+    };
+    let listed = harness.management.refresh_provider_source(refresh);
+    let listed = listed.await.unwrap();
+    assert_eq!(listed.available_providers[0].provider_id, provider);
+    assert!(listed.revoked_at.is_some());
+    assert_usable(false).await;
+    let status = sqlx::query_scalar::<_, String>("SELECT status FROM connections")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "ready");
+    trust(true).await;
+    assert_usable(true).await;
 }

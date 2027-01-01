@@ -171,7 +171,7 @@ async fn notify(pool: &PgPool, release: &Release) -> Result<(), ApplicationError
 mod tests {
     use super::*;
     #[cfg(feature = "embedded-database")]
-    use crate::{models::auth::User, storage::database::DatabaseRuntime};
+    use crate::{models::auth::User, testing::TestDatabase};
 
     #[test]
     fn release_checks_use_version_precedence_and_reject_unknown_tags() {
@@ -190,9 +190,8 @@ mod tests {
     #[cfg(feature = "embedded-database")]
     #[tokio::test]
     async fn release_checks_preserve_dismissals_and_resolve_after_an_upgrade() {
-        let directory = crate::testing::prepared_directory().await;
-        let database = DatabaseRuntime::start(directory.path()).await.unwrap();
-        let pool = database.pool();
+        let database = TestDatabase::create().await;
+        let pool = database.pool.clone();
         let notices = InAppNotifier::new(pool.clone());
         let owner = User::shared();
         let release = Release {
@@ -221,6 +220,5 @@ mod tests {
         release.update_available = false;
         save_check(&pool, Some(&release)).await.unwrap();
         assert!(notices.list(&owner).await.unwrap()[0].resolved_at.is_some());
-        database.shutdown().await.unwrap();
     }
 }

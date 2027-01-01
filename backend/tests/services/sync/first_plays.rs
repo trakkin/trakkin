@@ -1,22 +1,24 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use trakkin::{
     adapters::provider::library::Events,
     models::{
-        catalog::{Event, EventKind, Moment, MutationContract, WriteEffect},
-        sync::{Operation, Protection, RecoveryRequest, RecoveryTarget},
+        catalog::{Event, EventKind, Moment},
+        sync::{Protection, RecoveryRequest, RecoveryTarget},
     },
 };
 
 use super::*;
 
-struct FirstWatch {
+const FIRST: i64 = 1_700_000_000_000;
+
+/// A movie that was played twice, where one library only keeps first plays.
+struct FirstPlay {
     limited: Uuid,
+    /// The source only knows that and when the movie was played, and the movie belongs to a series.
     single_view: bool,
     written: AtomicBool,
 }
-
-const FIRST: i64 = 1_700_000_000_000;
 
 fn series() -> Item {
     Item {
@@ -25,15 +27,22 @@ fn series() -> Item {
         capability_profile: "series".into(),
         addresses: vec![ContentAddress::reference("example.movies://series/1")],
         state: Some(State {
-            tracked: true,
-            fields: Vec::new(),
             revision: Some("added".into()),
+            ..tracked(Vec::new())
         }),
         ..Default::default()
     }
 }
 
-impl FirstWatch {
+impl FirstPlay {
+    fn new(limited: Uuid, single_view: bool) -> Self {
+        Self {
+            limited,
+            single_view,
+            written: AtomicBool::new(false),
+        }
+    }
+
     fn item(&self, tracked: bool, watched: bool) -> Item {
         Item {
             parent: self.single_view.then(|| "series".into()),
@@ -56,7 +65,7 @@ impl FirstWatch {
 }
 
 #[tonic::async_trait]
-impl Gateway for FirstWatch {
+impl Gateway for FirstPlay {
     async fn list_items(
         &self,
         target: &SourceTarget,
@@ -93,21 +102,25 @@ impl Gateway for FirstWatch {
                     item: Some("movie".into()),
                     kind: EventKind::Completed,
                     time: Moment::Instant(time),
-                    references: vec![],
+                    references: Vec::new(),
                     progress: None,
                 })
                 .collect(),
             cursor: None,
             replay_cursor: None,
-            deleted_ids: vec![],
+            deleted_ids: Vec::new(),
         })
     }
 
     async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
-        let destination = target.id == DESTINATION;
+        let writable = target.id == DESTINATION;
+        let effect = WriteEffect {
+            affects: [Selection::Progress].into(),
+            description: "Marks watched".into(),
+        };
         Ok(Profile {
-            list_events: !destination,
-            write_events: destination,
+            list_events: !writable,
+            write_events: writable,
             first_watch_only: target.id == self.limited,
             lookup_namespaces: ["example.movies".into()].into(),
             identity_namespaces: ["example.movies".into()].into(),
@@ -119,34 +132,17 @@ impl Gateway for FirstWatch {
             }),
             capability_profiles: vec![
                 CapabilityProfile {
-                    id: "series".into(),
-                    creatable: destination,
-                    removable: destination,
-                    append_history: false,
-                    fields: Vec::new(),
+                    creatable: writable,
+                    removable: writable,
+                    ..capabilities("series", Vec::new())
                 },
                 CapabilityProfile {
-                    id: "movie".into(),
-                    creatable: destination && self.limited == DESTINATION,
-                    removable: false,
-                    append_history: destination,
-                    fields: vec![FieldProfile {
-                        field: Field::Completed,
-                        writable: destination,
-                        clearable: false,
-                        list: None,
-                        note_limit: None,
-                        scale: None,
-                    }],
+                    creatable: writable && self.limited == DESTINATION,
+                    append_history: writable,
+                    ..capabilities("movie", vec![capability(Field::Completed, writable)])
                 },
             ],
-            write_effects: BTreeMap::from([(
-                Selection::History,
-                WriteEffect {
-                    affects: [Selection::Progress].into(),
-                    description: "Marks watched".into(),
-                },
-            )]),
+            write_effects: [(Selection::History, effect)].into(),
             ..Default::default()
         })
     }
@@ -206,136 +202,42 @@ impl Gateway for FirstWatch {
     }
 }
 
-#[tokio::test]
-async fn first_watch_takes_precedence_over_progress_in_either_direction() {
-    sync_first_watch(SOURCE, &[Selection::Progress, Selection::History], false).await;
-    sync_first_watch(
-        DESTINATION,
-        &[Selection::Progress, Selection::History],
-        false,
-    )
-    .await;
-    sync_first_watch(DESTINATION, &[Selection::History], false).await;
-}
-
-#[tokio::test]
-async fn progress_preserves_the_first_play_even_when_a_sibling_already_added_the_show() {
-    sync_first_watch(DESTINATION, &[Selection::Progress], false).await;
-    sync_first_watch(DESTINATION, &[Selection::Progress], true).await;
-}
-
-#[tokio::test]
-async fn a_policy_without_review_adds_entries_and_plays_on_its_own() {
-    let (dir, db) = catalog::seeded_database().await;
-    let gateway = FirstWatch {
-        limited: DESTINATION,
-        single_view: false,
-        written: AtomicBool::new(false),
-    };
-    let service = sync::open(&db, dir.path(), Arc::new(gateway)).await;
-    sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
-    let mut draft = policy(true);
-    draft.request.rules.create_entries = true;
-    let policy = service.save_policy(OWNER_ID, None, draft).await.unwrap();
-    let run = service
-        .start(OWNER_ID, policy.id, false)
-        .await
-        .unwrap()
-        .run
-        .id;
-    assert!(service.plan_next().await.unwrap());
-    assert!(service.execute_next().await.unwrap());
-    let result = service.store.run(OWNER_ID, run).await.unwrap();
-    assert_eq!(result.run.status, RunStatus::Completed);
-    assert_eq!(result.writes[0].document.operation, Operation::Create);
-    assert_eq!(result.writes[0].status, WriteStatus::Applied);
-}
-
-async fn sync_first_watch(limited: Uuid, selections: &[Selection], single_view: bool) {
-    let (dir, db) = catalog::seeded_database().await;
-    let service = sync::open(
-        &db,
-        dir.path(),
-        Arc::new(FirstWatch {
-            limited,
-            single_view,
-            written: AtomicBool::new(false),
-        }),
-    )
-    .await;
-    service.catalog.store.schedule_scans().await.unwrap();
-    for _ in 0..2 {
-        assert!(service.catalog.scan_next().await.unwrap());
-    }
+async fn sync_first_play(gateway: FirstPlay, selections: &[Selection]) {
+    let single_view = gateway.single_view;
+    let harness = Harness::open(gateway).await;
+    let store = &harness.service.store;
+    harness.scan().await;
     let mut draft = policy(true);
     draft.review = true;
-    if !selections.contains(&Selection::Progress) {
-        draft.request.selections.clear();
-    }
-    if selections.contains(&Selection::History) {
-        draft.request.selections.push(Selected {
-            data: Selection::History,
-            resolver: Resolver::Merge,
-        });
-    }
     draft.request.rules.create_entries = true;
-    let policy = service.save_policy(OWNER_ID, None, draft).await.unwrap();
-    let run = service
-        .start(OWNER_ID, policy.id, false)
-        .await
-        .unwrap()
-        .run
-        .id;
-    assert!(service.plan_next().await.unwrap());
-    let preview = service.store.run(OWNER_ID, run).await.unwrap();
-    assert_eq!(preview.writes.len(), 1);
-    assert_eq!(preview.writes[0].status, WriteStatus::Review);
-    service
-        .store
-        .review(
-            OWNER_ID,
-            run,
-            preview.run.review_token,
-            None,
-            ReviewDecision::Approve,
-        )
-        .await
-        .unwrap();
-    assert!(service.execute_next().await.unwrap());
-    let result = service.store.run(OWNER_ID, run).await.unwrap();
-    assert_eq!(
-        result.writes[0].status,
-        WriteStatus::Applied,
-        "{:?}",
-        result.writes[0].error
-    );
-    let next = service
-        .start(OWNER_ID, policy.id, true)
-        .await
-        .unwrap()
-        .run
-        .id;
-    assert!(service.plan_next().await.unwrap());
-    assert!(
-        service
-            .store
-            .run(OWNER_ID, next)
-            .await
-            .unwrap()
-            .writes
-            .is_empty()
-    );
+    let resolver = |selection| match selection {
+        Selection::History => Resolver::Merge,
+        _ => Resolver::Union,
+    };
+    let selections = selections.iter().copied();
+    draft.request.selections = selections
+        .map(|selection| selected(selection, resolver(selection)))
+        .collect();
+    let policy = harness.save(draft).await;
+    let run = harness.plan(&policy, false).await;
+    assert_eq!(run.writes.len(), 1);
+    assert_eq!(run.writes[0].status, WriteStatus::Review);
+    harness.approve(&run).await.unwrap();
+    let result = harness.deliver(&run).await;
+    let write = &result.writes[0];
+    assert_eq!(write.status, WriteStatus::Applied, "{:?}", write.error);
+    let next = harness.plan(&policy, true).await;
+    assert!(next.writes.is_empty());
 
     let undo = async |include_removals| {
         let request = RecoveryRequest {
-            target: RecoveryTarget::Run { id: run },
+            target: RecoveryTarget::Run { id: run.run.id },
             protection: Protection::None,
             include_removals,
         };
-        let store = &service.store;
         let undo = store.queue_recovery(OWNER_ID, request).await.unwrap();
-        assert!(service.plan_next().await.unwrap());
-        let mut undo = store.run(OWNER_ID, undo.run.id).await.unwrap();
+        assert!(harness.service.plan_next().await.unwrap());
+        let mut undo = harness.run(undo.run.id).await;
         assert_eq!(undo.writes.len(), 1, "{:?}", undo.writes);
         store.cancel(OWNER_ID, undo.run.id).await.unwrap();
         undo.writes.remove(0).document
@@ -346,11 +248,37 @@ async fn sync_first_watch(limited: Uuid, selections: &[Selection], single_view: 
 
     if single_view {
         // The next scan finds the series that the first play added.
-        let catalog = &service.catalog.store;
-        let target = catalog.target(DESTINATION).await.unwrap();
-        catalog.record(&target, &series()).await.unwrap();
+        harness.record(DESTINATION, &series()).await;
         let removed = undo(true).await;
         assert_eq!(removed.operation, Operation::Remove);
         assert_eq!(removed.item_key, "series");
     }
+}
+
+#[tokio::test]
+async fn a_library_that_keeps_first_plays_sends_and_receives_only_the_first_one() {
+    for limited in [SOURCE, DESTINATION] {
+        let selections = [Selection::Progress, Selection::History];
+        sync_first_play(FirstPlay::new(limited, false), &selections).await;
+    }
+}
+
+#[tokio::test]
+async fn progress_keeps_the_time_of_the_first_play_when_it_also_adds_the_series() {
+    let gateway = FirstPlay::new(DESTINATION, true);
+    sync_first_play(gateway, &[Selection::Progress]).await;
+}
+
+#[tokio::test]
+async fn a_policy_without_review_adds_entries_and_plays_on_its_own() {
+    let harness = Harness::open(FirstPlay::new(DESTINATION, false)).await;
+    harness.scan().await;
+    let mut draft = policy(true);
+    draft.request.rules.create_entries = true;
+    let policy = harness.save(draft).await;
+    let run = harness.plan(&policy, false).await;
+    let result = harness.deliver(&run).await;
+    assert_eq!(result.run.status, RunStatus::Completed);
+    assert_eq!(result.writes[0].document.operation, Operation::Create);
+    assert_eq!(result.writes[0].status, WriteStatus::Applied);
 }

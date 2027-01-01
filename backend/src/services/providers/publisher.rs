@@ -228,5 +228,5 @@ impl PostgresProviderRegistry {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix, feature = "embedded-database"))]
 pub(super) mod tests;

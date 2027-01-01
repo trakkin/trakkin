@@ -1,61 +1,43 @@
-#[cfg(unix)]
-use std::os::unix::fs::symlink;
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    time::Duration,
+};
 
 use sqlx::postgres::PgPoolOptions;
 
 use crate::services::providers::*;
 
 #[tokio::test]
-async fn lifecycle_lock_serializes_registry_instances() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let pool = PgPoolOptions::new()
-        .connect_lazy("postgresql://localhost/trakkin")
-        .expect("lazy database pool");
-    let first_registry = PostgresProviderRegistry::new(
-        pool.clone(),
-        directory.path(),
-        directory.path().join("runtime-one"),
-    );
-    let second_registry =
-        PostgresProviderRegistry::new(pool, directory.path(), directory.path().join("runtime-two"));
-    let first_lock = first_registry
-        .acquire_lifecycle_lock()
-        .await
-        .expect("first lifecycle lock");
-    let second_lock = tokio::spawn(async move {
-        second_registry
-            .acquire_lifecycle_lock()
-            .await
-            .expect("second lifecycle lock")
+async fn only_one_registry_changes_installations_at_a_time() {
+    let directory = tempfile::tempdir().unwrap();
+    let pool = PgPoolOptions::new().connect_lazy("postgresql://localhost/trakkin");
+    let pool = pool.unwrap();
+    let [first, second] = ["one", "two"].map(|runtime| {
+        let runtime = directory.path().join(runtime);
+        PostgresProviderRegistry::new(pool.clone(), directory.path(), runtime)
     });
-    tokio::task::yield_now().await;
-    assert!(!second_lock.is_finished());
-
-    drop(first_lock);
-    tokio::time::timeout(std::time::Duration::from_secs(1), second_lock)
-        .await
-        .expect("second lock is released")
-        .expect("second lock task succeeds");
+    let lock = first.acquire_lifecycle_lock().await.unwrap();
+    let waiting = second.acquire_lifecycle_lock();
+    tokio::pin!(waiting);
+    let blocked = tokio::time::timeout(Duration::from_millis(20), &mut waiting).await;
+    assert!(blocked.is_err());
+    drop(lock);
+    waiting.await.unwrap();
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn artifact_verification_rejects_symlinks() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let artifact = directory.path().join("artifact");
-    let outside = directory.path().join("outside");
-    tokio::fs::create_dir(&artifact)
-        .await
-        .expect("artifact directory");
-    tokio::fs::write(&outside, b"provider")
-        .await
-        .expect("outside provider");
-    symlink(&outside, artifact.join(PROVIDER_EXECUTABLE)).expect("symlinked provider");
+async fn a_linked_executable_is_not_a_valid_artifact() {
+    let directory = tempfile::tempdir().unwrap();
     let digest = format!("sha256:{}", hex::encode(Sha256::digest(b"provider")));
-
-    assert!(
-        !artifact_matches(&artifact, &digest)
-            .await
-            .expect("artifact inspection")
-    );
+    let executable = directory.path().join(PROVIDER_EXECUTABLE);
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    fs::write(&outside, b"provider").unwrap();
+    symlink(&outside, &executable).unwrap();
+    let matches = || artifact_matches(directory.path(), &digest);
+    assert!(!matches().await.unwrap());
+    fs::remove_file(&executable).unwrap();
+    fs::copy(&outside, &executable).unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(matches().await.unwrap());
 }

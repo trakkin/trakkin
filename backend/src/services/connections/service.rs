@@ -287,7 +287,7 @@ impl ConnectionService {
 
 #[cfg(all(test, feature = "embedded-database"))]
 mod tests {
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
 
     use time::OffsetDateTime;
 
@@ -295,72 +295,39 @@ mod tests {
     use crate::{
         models::auth::OWNER_ID,
         services::providers::{PostgresProviderRegistry, ProbedProviderRegistry},
-        storage::{connections::ConnectionMasterKey, database::DatabaseRuntime},
+        storage::connections::ConnectionMasterKey,
+        testing::{TestDatabase, connections},
     };
 
     #[tokio::test]
     async fn reconfiguration_waits_for_admitted_connection_reads() {
-        let directory = crate::testing::prepared_directory().await;
-        let database = DatabaseRuntime::start(directory.path()).await.unwrap();
-        let pool = database.pool();
-        let user_id = OWNER_ID;
+        let database = TestDatabase::create().await;
+        let pool = &database.pool;
         let connection = Uuid::new_v4();
-        let at = OffsetDateTime::now_utc();
-        let repository =
-            PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32]));
-        repository
-            .store_connection(CreateConnection {
-                user_id,
-                connection_id: connection,
-                provider_id: "fixture".into(),
-                display_name: "Fixture".into(),
-                settings: vec![],
-                secrets: vec![],
-                created_at: at,
-            })
-            .await
-            .unwrap();
-        sqlx::query("UPDATE connections SET status = 'ready' WHERE id = $1\n")
-            .bind(connection)
-            .execute(&pool)
-            .await
-            .unwrap();
+        connections::seed(pool, OWNER_ID, connection, "fixture", "ready").await;
         let sessions = ProcessSessionRegistry::for_scope(pool.clone());
-        let providers = ProbedProviderRegistry::new(PostgresProviderRegistry::new(
-            pool,
-            directory.path().join("providers"),
-            directory.path().join("runtime"),
-        ));
-        let service =
-            ConnectionService::new(repository.clone(), sessions.clone(), Arc::new(providers));
+        let directory = database.path();
+        let providers = PostgresProviderRegistry::new(pool.clone(), directory, directory);
+        let service = ConnectionService::new(
+            PostgresConnectionRepository::new(pool.clone(), ConnectionMasterKey::new([7; 32])),
+            sessions.clone(),
+            Arc::new(ProbedProviderRegistry::new(providers)),
+        );
         let work = sessions.read(connection).await.unwrap();
-        let reconfigure = service.reconfigure_connection(
-            user_id,
-            ReconfigureConnection {
-                connection_id: connection,
-                settings: vec![],
-                secret_patches: vec![],
-                reconfigured_at: at,
-            },
-        );
+        let command = ReconfigureConnection {
+            connection_id: connection,
+            settings: Vec::new(),
+            secret_patches: Vec::new(),
+            reconfigured_at: OffsetDateTime::now_utc(),
+        };
+        let reconfigure = service.reconfigure_connection(OWNER_ID, command);
         tokio::pin!(reconfigure);
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(50), &mut reconfigure)
-                .await
-                .is_err()
-        );
-        assert_eq!(
-            repository
-                .get_connection_summary(connection)
-                .await
-                .unwrap()
-                .unwrap()
-                .status,
-            ConnectionStatus::Ready
-        );
+        let waited = tokio::time::timeout(Duration::from_millis(50), &mut reconfigure).await;
+        assert!(waited.is_err());
+        let current = service.connections.get_connection_summary(connection).await;
+        assert_eq!(current.unwrap().unwrap().status, ConnectionStatus::Ready);
         assert!(sessions.read(Uuid::new_v4()).await.is_ok());
         drop(work);
         assert_eq!(reconfigure.await.unwrap().status, ConnectionStatus::Pending);
-        database.shutdown().await.unwrap();
     }
 }

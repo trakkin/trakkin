@@ -162,10 +162,22 @@ impl GitServer {
         revision
     }
 
+    /// Moves the branch back to an earlier commit.
+    pub async fn rewind(&self, commit: &str) {
+        let output = Command::from(git_command())
+            .arg("--git-dir")
+            .arg(&self.source)
+            .args(["update-ref", "refs/heads/main", commit])
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+    }
+
     pub async fn wait_for_fetch(&self) {
         tokio::time::timeout(Duration::from_secs(10), self.service.requested.notified())
             .await
-            .expect("Git HTTP request starts");
+            .unwrap();
     }
 }
 

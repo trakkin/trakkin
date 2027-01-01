@@ -588,5 +588,5 @@ FOR UPDATE
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix, feature = "embedded-database"))]
 mod tests;

@@ -1,8 +1,8 @@
 use super::*;
-use crate::support::database::prepared_directory;
 
 const SERIES: &str = "first://series/1";
 
+/// Finds episodes of a series and a few videos through two kinds of identifiers.
 #[derive(Default)]
 struct Library {
     requests: Mutex<Vec<Vec<String>>>,
@@ -22,12 +22,7 @@ fn entry(key: &str, address: ContentAddress, played: bool) -> Item {
         addresses: vec![address],
         state: Some(State {
             tracked: played,
-            fields: vec![FieldValue {
-                field: Field::Completed,
-                value: Some(ItemValue::Flag(played)),
-                changed_at: None,
-            }],
-            ..Default::default()
+            ..tracked(vec![value(Field::Completed, ItemValue::Flag(played))])
         }),
         ..Default::default()
     }
@@ -73,31 +68,18 @@ impl Gateway for Library {
     }
 
     async fn describe(&self, target: &SourceTarget) -> Result<Profile, Error> {
-        let destination = target.id == DESTINATION;
+        let writable = target.id == DESTINATION;
+        let remote = BTreeSet::from(["first".into(), "other".into()]);
         Ok(Profile {
-            identity_namespaces: if destination {
-                ["first".into(), "other".into()].into()
+            identity_namespaces: if writable {
+                remote.clone()
             } else {
                 ["local".into()].into()
             },
-            lookup_namespaces: if destination {
-                ["first".into(), "other".into()].into()
-            } else {
-                Default::default()
-            },
+            lookup_namespaces: if writable { remote } else { BTreeSet::new() },
             capability_profiles: vec![CapabilityProfile {
-                id: "video".into(),
-                creatable: destination,
-                removable: false,
-                append_history: false,
-                fields: vec![FieldProfile {
-                    field: Field::Completed,
-                    writable: destination,
-                    clearable: false,
-                    list: None,
-                    note_limit: None,
-                    scale: None,
-                }],
+                creatable: writable,
+                ..capabilities("video", vec![capability(Field::Completed, writable)])
             }],
             maximum_writes: 1,
             ..Default::default()
@@ -148,26 +130,16 @@ impl Gateway for Library {
 }
 
 #[tokio::test]
-async fn fallback_retries_only_missing_or_unsupported_positions() {
-    let dir = prepared_directory().await;
-    let db = mappings::isolated_database(dir.path()).await;
-    catalog::seed(&db.pool()).await;
-    let gateway = Arc::new(Library::default());
-    let service = sync::open(&db, dir.path(), gateway.clone()).await;
-    sync::scan(&service.catalog, [SOURCE, DESTINATION]).await;
+async fn other_identifiers_are_only_tried_for_what_the_first_ones_did_not_find() {
+    let harness = Harness::open(Library::default()).await;
+    harness.scan().await;
     let mut draft = policy(true);
     draft.request.rules.create_entries = true;
-    let policy = service.save_policy(OWNER_ID, None, draft).await.unwrap();
+    let policy = harness.save(draft).await;
+    // Nothing is remembered from the first run.
     for _ in 0..2 {
-        let run = service
-            .start(OWNER_ID, policy.id, true)
-            .await
-            .unwrap()
-            .run
-            .id;
-        assert!(service.plan_next().await.unwrap());
-        let plan = service.store.run(OWNER_ID, run).await.unwrap();
-        let requests = std::mem::take(&mut *gateway.requests.lock().unwrap());
+        let run = harness.plan(&policy, true).await;
+        let requests = std::mem::take(&mut *harness.gateway.requests.lock().unwrap());
         assert_eq!(
             requests,
             [
@@ -176,20 +148,14 @@ async fn fallback_retries_only_missing_or_unsupported_positions() {
                 vec!["other://2", "other://4", "other://6"],
             ]
         );
-        let writes = plan
-            .writes
-            .iter()
-            .map(|row| {
-                let write = &row.document;
-                let proof = write.contributors.first().unwrap();
-                (
-                    write.item_key.as_str(),
-                    proof.matched_via.as_deref().unwrap(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
+        let matches = run.writes.iter().map(|write| {
+            let write = &write.document;
+            let source = write.contributors.first().unwrap();
+            let reference = source.matched_via.as_deref().unwrap();
+            (write.item_key.as_str(), reference)
+        });
         assert_eq!(
-            writes,
+            matches.collect::<BTreeMap<_, _>>(),
             BTreeMap::from([
                 ("one", "first://series/1 :: episode(episode=1)"),
                 ("other://2", "other://2"),
@@ -199,22 +165,11 @@ async fn fallback_retries_only_missing_or_unsupported_positions() {
                 ("first://9", "first://9"),
             ])
         );
-        let groups = service
-            .store
-            .findings(OWNER_ID, Some(run), None)
-            .await
-            .unwrap()
-            .groups;
-        assert!(
-            groups
-                .iter()
-                .any(|g| g.kind == FindingKind::IdentifierConflict)
-        );
-        assert!(
-            groups
-                .iter()
-                .any(|g| g.kind == FindingKind::LookupFailed && g.count == 2)
-        );
+        let store = &harness.service.store;
+        let findings = store.findings(OWNER_ID, Some(run.run.id), None).await;
+        let groups = findings.unwrap().groups;
+        let found = |kind| groups.iter().find(|group| group.kind == kind);
+        assert!(found(FindingKind::IdentifierConflict).is_some());
+        assert_eq!(found(FindingKind::LookupFailed).unwrap().count, 2);
     }
-    db.shutdown().await.unwrap();
 }

@@ -461,16 +461,14 @@ ORDER BY source_id, item_key, occurred_at, event_key
 mod tests {
     use super::*;
     use crate::{
-        models::mappings::SaveMapping,
-        storage::{database::DatabaseRuntime, mappings::MappingStore},
+        models::mappings::SaveMapping, storage::mappings::MappingStore, testing::TestDatabase,
     };
 
     #[tokio::test]
     async fn scoped_replay_follows_mapping_chains_aliases_and_denials() {
-        let directory = crate::testing::prepared_directory().await;
-        let db = DatabaseRuntime::start(directory.path()).await.unwrap();
-        let pool = db.pool();
-        let mappings = MappingStore::open(pool.clone(), directory.path())
+        let database = TestDatabase::create().await;
+        let pool = &database.pool;
+        let mappings = MappingStore::open(pool.clone(), database.path())
             .await
             .unwrap();
         mappings
@@ -482,15 +480,22 @@ mod tests {
             .await
             .unwrap();
         let mut tx = pool.begin().await.unwrap();
-        sqlx::raw_sql(
-        "CREATE TEMP TABLE catalog_items (source_id uuid, address_roots text[], removed_at timestamptz) ON COMMIT DROP",
-    ).execute(&mut *tx).await.unwrap();
+        sqlx::query(
+            r#"
+CREATE TEMP TABLE catalog_items (
+    source_id UUID, address_roots TEXT[], removed_at TIMESTAMPTZ
+) ON COMMIT DROP
+"#,
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
         let source = Uuid::new_v4();
         sqlx::query(
             r#"
 INSERT INTO catalog_items (source_id, address_roots, removed_at) VALUES
 ($1, ARRAY['b://2', 'c://3'], NULL),
-($1, ARRAY['c://3', 'gone://5'], now()),
+($1, ARRAY['c://3', 'gone://5'], current_timestamp),
 ($2, ARRAY['a://1', 'foreign://6'], NULL),
 ($1, ARRAY['unrelated://7'], NULL)
 "#,
@@ -513,6 +518,5 @@ INSERT INTO catalog_items (source_id, address_roots, removed_at) VALUES
                 .is_none()
         );
         tx.rollback().await.unwrap();
-        db.shutdown().await.unwrap();
     }
 }

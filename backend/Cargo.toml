@@ -10,6 +10,11 @@ license = "Apache-2.0"
 publish = false
 autotests = false
 
+[[bin]]
+name = "trakkin"
+path = "src/bin/trakkin.rs"
+test = false
+
 [[example]]
 name = "demo"
 path = "demo/main.rs"

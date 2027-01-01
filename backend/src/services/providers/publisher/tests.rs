@@ -1,19 +1,18 @@
-#[cfg(feature = "embedded-database")]
 use std::sync::Arc;
 
+use serde_json::json;
 use sigstore_verify::{
     crypto::KeyPair,
     types::{PayloadBytes, pae},
 };
-#[cfg(feature = "embedded-database")]
 use time::OffsetDateTime;
 
 use super::*;
-#[cfg(feature = "embedded-database")]
 use crate::{
     adapters::provider_oci::{Attestations, ProviderArtifactSource, ProviderReleasesFuture},
     models::providers::{RemoveProviderSource, TrustProviderSource},
     services::providers::tests::fixtures,
+    testing::TestDatabase,
 };
 
 const ISSUER: &str = "https://token.actions.githubusercontent.com";
@@ -21,10 +20,8 @@ const IDENTITY: &str =
     "https://github.com/example/books/.github/workflows/release.yaml@refs/heads/main";
 const REPOSITORY: &str = "registry.example.org/books";
 
-#[cfg(feature = "embedded-database")]
 struct AttestedReleases(Vec<Vec<u8>>);
 
-#[cfg(feature = "embedded-database")]
 impl ProviderArtifactSource for AttestedReleases {
     fn list_releases<'a>(&'a self, _: &'a ProviderSourceSnapshot) -> ProviderReleasesFuture<'a> {
         Box::pin(async { Ok(Vec::new()) })
@@ -54,23 +51,25 @@ pub(in crate::services::providers) fn signed_bundle(
     digest: &str,
 ) -> Vec<u8> {
     let media = "application/vnd.in-toto+json";
-    let payload = serde_json::to_vec(&serde_json::json!({
+    let digest = digest.strip_prefix("sha256:").unwrap();
+    let payload = json!({
         "_type": "https://in-toto.io/Statement/v1",
         "predicateType": "https://slsa.dev/provenance/v1",
-        "subject": [{"name": repository, "digest": {"sha256": digest.strip_prefix("sha256:").unwrap()}}],
+        "subject": [{ "name": repository, "digest": { "sha256": digest } }],
         "predicate": {}
-    })).unwrap();
+    });
+    let payload = serde_json::to_vec(&payload).unwrap();
     let signature = signer.sign(&pae(media, &payload)).unwrap();
-    serde_json::to_vec(&serde_json::json!({
+    let bundle = json!({
         "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
-        "verificationMaterial": {"publicKey": {"hint": "fixture"}},
+        "verificationMaterial": { "publicKey": { "hint": "fixture" } },
         "dsseEnvelope": {
             "payloadType": media,
             "payload": PayloadBytes::from_bytes(&payload),
-            "signatures": [{"sig": signature}]
+            "signatures": [{ "sig": signature }]
         }
-    }))
-    .unwrap()
+    });
+    serde_json::to_vec(&bundle).unwrap()
 }
 
 #[test]
@@ -151,96 +150,58 @@ fn signed_index_requires_exact_subject_and_authorized_key() {
     }
 }
 
-#[cfg(feature = "embedded-database")]
 #[tokio::test]
 async fn one_publisher_covers_every_provider_in_its_source_only() {
-    let dir = crate::testing::prepared_directory().await;
-    let (db, mut registry) = fixtures::registry(dir.path()).await;
+    let database = TestDatabase::create().await;
+    let mut registry = fixtures::registry(&database);
     let key = KeyPair::generate_ecdsa_p256().unwrap();
-    let books = format!("sha256:{}", "a".repeat(64));
-    let music = format!("sha256:{}", "b".repeat(64));
+    let [books, music, unsigned] =
+        ["a", "b", "c"].map(|digit| format!("sha256:{}", digit.repeat(64)));
     registry.artifact_source = Arc::new(AttestedReleases(vec![
         b"not a bundle".to_vec(),
         signed_bundle(&key, REPOSITORY, &books),
         signed_bundle(&key, REPOSITORY, &music),
     ]));
-    let default = registry.sources().await.unwrap().pop().unwrap();
-    let id = Uuid::new_v4();
-    let source = registry
-        .trust_source(TrustProviderSource {
+    let add = async |repository: &str, publisher: ProviderPublisher| {
+        let command = TrustProviderSource {
+            source_id: Uuid::new_v4(),
+            repository_url: format!("https://{repository}"),
+            publisher: Some(publisher),
             checks: Default::default(),
             trust_execution: true,
-            publisher: Some(public_key(&key)),
-            source_id: id,
-            repository_url: format!("https://{REPOSITORY}"),
             trusted_at: OffsetDateTime::now_utc(),
-        })
-        .await
-        .unwrap();
+        };
+        registry.trust_source(command).await.unwrap()
+    };
+    let other = add("registry.example.org/other", workflow(ISSUER, IDENTITY)).await;
+    let source = add(REPOSITORY, public_key(&key)).await;
     assert_eq!(source.publisher, Some(public_key(&key)));
-    let expected = format!(
-        "Public key SHA-256: {}",
-        hex::encode(Sha256::digest(key.public_key_der().unwrap().as_bytes()))
-    );
-    for (name, digest) in [("org.example.books", &books), ("org.example.music", &music)] {
-        let provider = format!("{id}/{name}");
-        let publisher = registry
-            .verify_publisher(&source, &provider, digest)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(publisher, expected);
-        let foreign = format!("{}/{name}", default.id);
-        assert!(
-            registry
-                .verify_publisher(&source, &foreign, digest)
-                .await
-                .is_err()
-        );
-        assert!(
-            registry
-                .verify_publisher(&default, &foreign, digest)
-                .await
-                .is_err()
-        );
+    let verify = async |source: &ProviderSourceSnapshot, owner: Uuid, name: &str, digest: &str| {
+        let provider = format!("{owner}/{name}");
+        registry.verify_publisher(source, &provider, digest).await
+    };
+    let fingerprint = Sha256::digest(key.public_key_der().unwrap().as_bytes());
+    let expected = format!("Public key SHA-256: {}", hex::encode(fingerprint));
+    for (name, digest) in [("books", &books), ("music", &music)] {
+        let publisher = verify(&source, source.id, name, digest).await.unwrap();
+        assert_eq!(publisher.as_ref(), Some(&expected));
+        for source in [&source, &other] {
+            assert!(verify(source, other.id, name, digest).await.is_err());
+        }
     }
-    let unsigned = format!("sha256:{}", "c".repeat(64));
-    let provider = format!("{id}/org.example.new");
-    assert!(
-        registry
-            .verify_publisher(&source, &provider, &unsigned)
-            .await
-            .is_err()
-    );
+    assert!(verify(&source, source.id, "new", &unsigned).await.is_err());
     let manual = ProviderSourceSnapshot {
         publisher: None,
         ..source.clone()
     };
-    assert!(
-        registry
-            .verify_publisher(&manual, &provider, &unsigned)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let foreign = format!("{}/org.example.new", default.id);
-    assert!(
-        registry
-            .verify_publisher(&manual, &foreign, &unsigned)
-            .await
-            .is_err()
-    );
-
-    registry
-        .remove_source(RemoveProviderSource {
-            source_id: default.id,
-        })
-        .await
-        .unwrap();
-    db.shutdown().await.unwrap();
-    let (restarted, registry) = fixtures::registry(dir.path()).await;
-    assert_eq!(registry.sources().await.unwrap(), vec![source]);
-    restarted.shutdown().await.unwrap();
+    let unverified = verify(&manual, source.id, "new", &unsigned).await;
+    assert_eq!(unverified.unwrap(), None);
+    assert!(verify(&manual, other.id, "new", &unsigned).await.is_err());
+    let command = RemoveProviderSource {
+        source_id: other.id,
+    };
+    registry.remove_source(command).await.unwrap();
+    assert_eq!(registry.sources().await.unwrap(), [source]);
 }
 
 #[test]

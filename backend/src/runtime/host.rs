@@ -473,5 +473,5 @@ impl RunningHost {
     }
 }
 
-#[cfg(all(test, feature = "embedded-database"))]
+#[cfg(all(test, unix, feature = "embedded-database"))]
 mod tests;

@@ -19,12 +19,19 @@ use crate::{
 #[path = "../tests/support/builders.rs"]
 mod builders;
 #[cfg(feature = "embedded-database")]
+#[path = "../tests/support/connections.rs"]
+pub(crate) mod connections;
+#[cfg(feature = "embedded-database")]
 #[path = "../tests/support/database.rs"]
 mod database;
+#[cfg(feature = "embedded-database")]
+#[expect(dead_code, reason = "The unit tests don't install programs.")]
+#[path = "../tests/support/providers.rs"]
+pub(crate) mod providers;
 
 pub(crate) use builders::*;
 #[cfg(feature = "embedded-database")]
-pub(crate) use database::prepared_directory;
+pub(crate) use database::{TestDatabase, prepared_directory};
 
 #[derive(Clone, Default)]
 pub(crate) struct CapturedLogs(Arc<Mutex<Vec<u8>>>);
@@ -78,46 +85,30 @@ pub(crate) fn capture_logs(level: &str) -> (Dispatch, CapturedLogs) {
     (dispatch, logs)
 }
 
+/// Stores a token for a new connection and returns both IDs.
 #[cfg(feature = "embedded-database")]
 pub(crate) async fn add_credential(pool: &PgPool, key: [u8; 32], token: &[u8]) -> (Uuid, Uuid) {
-    let connection = Uuid::new_v4();
-    let secret = Uuid::new_v4();
+    let (connection, secret) = (Uuid::new_v4(), Uuid::new_v4());
+    connections::seed(pool, OWNER_ID, connection, "fixture", "ready").await;
+    let key = ConnectionMasterKey::new(key);
+    let (nonce, ciphertext) = encrypt_secret(&key, connection, "token", token).unwrap();
     sqlx::query(
-        "INSERT INTO connections (
-    id, user_id, provider_id, display_name, status, created_at, updated_at
-) VALUES (
-    $1, $2, 'fixture', 'Fixture', 'ready',
-    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        r#"
+WITH secret AS (
+    INSERT INTO encrypted_secrets (
+        id, nonce, ciphertext, encryption_version, created_at, updated_at
+    ) VALUES ($2, $3, $4, 1, current_timestamp, current_timestamp)
 )
-",
+
+INSERT INTO connection_secret_bindings (
+    connection_id, setting_key, secret_id, updated_at
+) VALUES ($1, 'token', $2, current_timestamp)
+"#,
     )
     .bind(connection)
-    .bind(OWNER_ID)
-    .execute(pool)
-    .await
-    .unwrap();
-    let (nonce, ciphertext) =
-        encrypt_secret(&ConnectionMasterKey::new(key), connection, "token", token).unwrap();
-    sqlx::query(
-        "INSERT INTO encrypted_secrets (
-    id, nonce, ciphertext, encryption_version, created_at, updated_at
-) VALUES ($1, $2, $3, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-",
-    )
     .bind(secret)
     .bind(nonce)
     .bind(ciphertext)
-    .execute(pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO connection_secret_bindings (
-    connection_id, setting_key, secret_id, updated_at
-) VALUES ($1, 'token', $2, CURRENT_TIMESTAMP)
-",
-    )
-    .bind(connection)
-    .bind(secret)
     .execute(pool)
     .await
     .unwrap();

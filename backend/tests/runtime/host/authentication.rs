@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, fs, path::Path};
 
 use chrono::Utc;
 use openidconnect::{
@@ -6,8 +6,10 @@ use openidconnect::{
     StandardClaims, SubjectIdentifier,
     core::{CoreEdDsaPrivateSigningKey, CoreIdToken, CoreIdTokenClaims, CoreJwsSigningAlgorithm},
 };
-use reqwest::{Client, Response};
+use reqwest::{Client, Method, RequestBuilder, Response, redirect::Policy};
 use serde_json::{Value, json};
+use tokio::process::{Child, Command};
+use trakkin::models::auth::OWNER_ID;
 use url::Url;
 use uuid::Uuid;
 use wiremock::{
@@ -15,109 +17,166 @@ use wiremock::{
     matchers::{body_string_contains, method, path},
 };
 
-use super::{
-    available_address, cookie, host_command, isolated, json_response, request, setup_host,
-    status_code, stop_host, unconfigured_host, wait_until_listening,
+use super::{ADMIN_PASSWORD, TestHost, cookie, json_response, run, status_code, stop};
+use crate::support::{
+    connections,
+    database::{TestDatabase, prepared_directory},
 };
-use crate::support::database::prepared_directory;
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_setup_code_is_console_only_and_exactly_one_administrator_can_claim_it() {
-    let directory = prepared_directory().await;
-    let address = available_address();
-    let (host, old) = unconfigured_host(directory.path(), &address).await;
-    stop_host(host).await;
-    let (host, code) = unconfigured_host(directory.path(), &address).await;
-    let client = Client::new();
-    let base = format!("http://{address}/api/v1/auth");
-    let session = || client.get(format!("{base}/session"));
-    let initial = json_response(session()).await;
-    assert_eq!(
-        initial,
-        json!({
-            "user": null,
-            "password": false,
-            "oidc": false,
-            "setupRequired": true,
-            "authenticationDisabled": false,
-            "canDisableAuthentication": true
-        })
-    );
-    let verify = |value: &str| {
-        client
-            .post(format!("{base}/setup/verify"))
-            .json(&json!({"code": value}))
-    };
-    assert_eq!(status_code(verify(&old)).await, 403);
-    assert_eq!(
-        status_code(verify(&code).header("origin", "https://other.example")).await,
-        403
-    );
-    assert_eq!(status_code(verify(&code)).await, 204);
-    let create = |value: &str, username: &str, password: &str| {
-        client.post(format!("{base}/setup/password")).json(
-            &json!({"code": value, "credentials": {"username": username, "password": password}}),
+const SIGNING_KEY: &str = "-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIIEkXracVjSIJ60pNc/1U5FsBpZbJD1WywP7/D03EAcf
+-----END PRIVATE KEY-----
+";
+
+/// An OpenID Connect provider that confirms the identity each test asks for.
+struct Issuer {
+    server: MockServer,
+    key: CoreEdDsaPrivateSigningKey,
+    browser: Client,
+}
+
+impl Issuer {
+    async fn start() -> Self {
+        let server = MockServer::start().await;
+        let key = CoreEdDsaPrivateSigningKey::from_ed25519_pem(SIGNING_KEY, None).unwrap();
+        let issuer = server.uri();
+        let metadata = json!({
+            "issuer": issuer,
+            "authorization_endpoint": format!("{issuer}/authorize"),
+            "token_endpoint": format!("{issuer}/token"),
+            "jwks_uri": format!("{issuer}/keys"),
+            "response_types_supported": ["code"],
+            "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["EdDSA"]
+        });
+        let keys = json!({ "keys": [key.as_verification_key()] });
+        for (route, body) in [
+            ("/.well-known/openid-configuration", metadata),
+            ("/keys", keys),
+        ] {
+            Mock::given(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        let browser = Client::builder().redirect(Policy::none());
+        Self {
+            server,
+            key,
+            browser: browser.build().unwrap(),
+        }
+    }
+
+    fn client(&self) -> Value {
+        json!({ "issuer": self.server.uri(), "clientId": "client", "clientSecret": "secret" })
+    }
+
+    /// Follows a sign-in from its start to where it sends the browser. `code` must be new for each
+    /// sign-in. An invalid one is named after what is wrong with it.
+    async fn sign_in(
+        &self,
+        base: &str,
+        start: RequestBuilder,
+        (code, subject): (&str, &str),
+        session: Option<&str>,
+    ) -> (String, Response) {
+        let start = start.send().await.unwrap();
+        assert_eq!(start.status(), 200);
+        let prefix = Url::parse(base).unwrap().path().to_owned();
+        let prefix = prefix.strip_suffix("/api/v1/auth").unwrap();
+        let scope = if prefix.is_empty() { "/" } else { prefix };
+        let scope = format!("; Path={scope}; HttpOnly;");
+        let header = start.headers()["set-cookie"].to_str().unwrap();
+        assert!(header.contains(&scope));
+        let binding = cookie(&start);
+        let url = start.json::<Value>().await.unwrap();
+        let url = Url::parse(url["url"].as_str().unwrap()).unwrap();
+        let parameters = url.query_pairs().into_owned().collect::<HashMap<_, _>>();
+        assert_eq!(parameters["code_challenge_method"], "S256");
+        assert_eq!(parameters["redirect_uri"], format!("{base}/oidc/callback"));
+
+        let pick = |wrong, other: &str, expected: &str| {
+            if code == wrong { other } else { expected }.to_owned()
+        };
+        let now = Utc::now();
+        let claims = CoreIdTokenClaims::new(
+            IssuerUrl::new(self.server.uri()).unwrap(),
+            vec![Audience::new(pick("wrong-audience", "other", "client"))],
+            now + chrono::Duration::minutes(1),
+            now,
+            StandardClaims::new(SubjectIdentifier::new(subject.into()))
+                .set_preferred_username(Some(EndUserUsername::new("admin".into()))),
+            EmptyAdditionalClaims {},
         )
-    };
-    assert_eq!(
-        status_code(create("", "admin", "wrong password")).await,
-        403
-    );
-    assert_eq!(status_code(create(&code, "admin", "123456é")).await, 400);
-    let (one, two) = tokio::join!(
-        create(&code, "one", "1234567é").send(),
-        create(&code, "two", "87654321").send()
-    );
-    let responses = [one.unwrap(), two.unwrap()];
-    let mut winners = responses.iter().filter(|r| r.status() == 204);
-    let winner = winners.next().unwrap();
-    assert!(winners.next().is_none());
-    assert!(
-        winner.headers()["set-cookie"]
-            .to_str()
-            .unwrap()
-            .contains("Secure")
-    );
-    let current = json_response(session().header("cookie", cookie(winner))).await;
-    assert_eq!(current["user"]["admin"], true);
-    assert_eq!(current["setupRequired"], false);
-    assert_eq!(
-        status_code(
-            client
-                .post(format!("{base}/setup/without-authentication"))
-                .json(&json!({"code": code}))
-        )
-        .await,
-        403
-    );
-    assert_eq!(status_code(verify(&code)).await, 403);
-    assert_eq!(
-        status_code(create(&code, "other", "third password")).await,
-        403
-    );
-    stop_host(host).await;
-    let restarted = host_command(directory.path(), &address)
+        .set_nonce(Some(Nonce::new(pick(
+            "wrong-nonce",
+            "different",
+            &parameters["nonce"],
+        ))));
+        let algorithm = CoreJwsSigningAlgorithm::EdDsa;
+        let token = CoreIdToken::new(claims, &self.key, algorithm, None, None).unwrap();
+        let token = json!({
+            "access_token": "access",
+            "token_type": "Bearer",
+            "id_token": token.to_string()
+        });
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .and(body_string_contains("code_verifier="))
+            .and(body_string_contains(format!("code={code}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(token))
+            .expect(u64::from(code != "wrong-state"))
+            .mount(&self.server)
+            .await;
+        let state = pick("wrong-state", "invalid", &parameters["state"]);
+        let callback = async |cookies: &str| {
+            let url = format!("{base}/oidc/callback?state={state}&code={code}");
+            let response = self.browser.get(url).header("cookie", cookies).send();
+            let response = response.await.unwrap();
+            let location = response.headers()["location"].to_str().unwrap();
+            let location = location.strip_prefix(prefix).unwrap().to_owned();
+            (location, response)
+        };
+        // Only the browser that started the sign-in can finish it, and only once.
+        assert_eq!(callback("").await.0, "/activity?signin=failed");
+        let cookies = match session {
+            Some(session) => format!("{session}; {binding}"),
+            None => binding.clone(),
+        };
+        let finished = callback(&cookies).await;
+        for header in finished.1.headers().get_all("set-cookie") {
+            assert!(header.to_str().unwrap().contains(&scope));
+        }
+        assert_eq!(callback(&binding).await.0, "/activity?signin=failed");
+        finished
+    }
+}
+
+/// Starts a host without an administrator and returns the setup code from its console.
+async fn start_unclaimed(host: &TestHost, command: &mut Command, data: &Path) -> (Child, String) {
+    let console = tempfile::NamedTempFile::new().unwrap();
+    command
         .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
-        .spawn()
-        .unwrap();
-    wait_until_listening(&address).await;
-    assert_eq!(json_response(session()).await["setupRequired"], false);
-    stop_host(restarted).await;
+        .env_remove("TRAKKIN_APP_INITIAL_ADMIN_USERNAME")
+        .env_remove("TRAKKIN_APP_PUBLIC_URL")
+        .stderr(console.reopen().unwrap());
+    let child = host.start(command).await;
+    let output = fs::read_to_string(console.path()).unwrap();
+    let mut lines = output.lines();
+    let code = lines.find_map(|line| line.strip_prefix("Trakkin setup code: "));
+    let code = code.unwrap().to_owned();
+    let logs = fs::read_to_string(data.join("logs/trakkin.jsonl")).unwrap();
+    assert!(!logs.contains(&code));
+    (child, code)
 }
 
 async fn assert_shared(client: &Client, api: &str) {
-    let response = client
-        .get(format!("{api}/auth/session"))
-        .send()
-        .await
-        .unwrap();
+    let response = client.get(format!("{api}/auth/session")).send().await;
+    let response = response.unwrap();
     assert!(!response.headers().contains_key("set-cookie"));
     let session = response.json::<Value>().await.unwrap();
     assert_eq!(session["authenticationDisabled"], true);
-    assert_eq!(
-        session["user"]["id"],
-        trakkin::models::auth::OWNER_ID.to_string()
-    );
+    assert_eq!(session["user"]["id"], OWNER_ID.to_string());
     assert_eq!(session["user"]["admin"], true);
     for field in [
         "password",
@@ -131,14 +190,11 @@ async fn assert_shared(client: &Client, api: &str) {
     let paths = &contract["paths"];
     assert!(paths["/api/v1/auth/session"].is_object());
     assert!(paths.get("/api/v1/auth/login").is_none());
-    assert!(
-        paths["/api/v1/connections"]["get"]
-            .get("security")
-            .is_none()
-    );
+    let connections = &paths["/api/v1/connections"]["get"];
+    assert!(connections.get("security").is_none());
     for path in ["connections", "activity", "provider-sources", "logs"] {
-        let response = client.get(format!("{api}/{path}")).send().await.unwrap();
-        assert_eq!(response.status(), 200, "{path}");
+        let request = client.get(format!("{api}/{path}"));
+        assert_eq!(status_code(request).await, 200, "{path}");
     }
     for path in [
         "auth/login",
@@ -148,204 +204,224 @@ async fn assert_shared(client: &Client, api: &str) {
         "users",
         "settings/sign-in/password",
     ] {
-        let response = client.post(format!("{api}/{path}")).send().await.unwrap();
-        assert_eq!(response.status(), 403, "{path}");
+        let request = client.post(format!("{api}/{path}"));
+        assert_eq!(status_code(request).await, 403, "{path}");
     }
     let check = || {
         client
             .post(format!("{api}/mappings/check"))
-            .json(&json!({"text": "fixture://book <=> sample://one"}))
+            .json(&json!({ "text": "fixture://book <=> sample://one" }))
     };
     assert_eq!(status_code(check()).await, 200);
-    assert_eq!(
-        status_code(check().header("origin", "https://other.example")).await,
-        403
-    );
+    let foreign = check().header("origin", "https://other.example");
+    assert_eq!(status_code(foreign).await, 403);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn guided_shared_access_requires_the_console_code_and_survives_restart() {
-    let directory = prepared_directory().await;
-    let address = available_address();
+async fn only_one_person_can_claim_a_new_instance_with_the_latest_setup_code() {
+    let database = TestDatabase::create().await;
+    let host = TestHost::new();
+    let start = async || {
+        let mut command = host.command_on(&database);
+        start_unclaimed(&host, &mut command, database.path()).await
+    };
+    let (child, old) = start().await;
+    stop(child).await;
+    let (child, code) = start().await;
     let client = Client::new();
-    let api = format!("http://{address}/api/v1");
+    let base = host.url("/api/v1/auth");
+    let session = || client.get(format!("{base}/session"));
+    let initial = json_response(session()).await;
+    assert_eq!(
+        initial,
+        json!({
+            "user": null,
+            "password": false,
+            "oidc": false,
+            "setupRequired": true,
+            "authenticationDisabled": false,
+            "canDisableAuthentication": true
+        })
+    );
+    let post = |path: &str, body: Value| client.post(format!("{base}/setup/{path}")).json(&body);
+    let verify = |code: &str| post("verify", json!({ "code": code }));
+    let create = |code: &str, username: &str, password: &str| {
+        let credentials = json!({ "username": username, "password": password });
+        post(
+            "password",
+            json!({ "code": code, "credentials": credentials }),
+        )
+    };
+    let foreign = verify(&code).header("origin", "https://other.example");
+    for (request, status) in [
+        (verify(&old), 403),
+        (foreign, 403),
+        (verify(&code), 204),
+        (create("", "admin", "wrong password"), 403),
+        (create(&code, "admin", "123456é"), 400),
+    ] {
+        assert_eq!(status_code(request).await, status);
+    }
+    let (one, two) = tokio::join!(
+        create(&code, "one", "1234567é").send(),
+        create(&code, "two", "87654321").send()
+    );
+    let responses = [one.unwrap(), two.unwrap()];
+    let mut winners = responses.iter().filter(|response| response.status() == 204);
+    let winner = winners.next().unwrap();
+    assert!(winners.next().is_none());
+    let header = winner.headers()["set-cookie"].to_str().unwrap();
+    assert!(header.contains("Secure"));
+    let current = json_response(session().header("cookie", cookie(winner))).await;
+    assert_eq!(current["user"]["admin"], true);
+    assert_eq!(current["setupRequired"], false);
+    for request in [
+        post("without-authentication", json!({ "code": code })),
+        verify(&code),
+        create(&code, "other", "third password"),
+    ] {
+        assert_eq!(status_code(request).await, 403);
+    }
+    stop(child).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_in_can_be_turned_off_with_the_setup_code_until_the_environment_requires_it() {
+    let database = TestDatabase::create().await;
+    let host = TestHost::new();
+    let client = Client::new();
+    let api = host.url("/api/v1");
     let disable = |code: &str| {
         client
             .post(format!("{api}/auth/setup/without-authentication"))
-            .json(&json!({"code": code}))
+            .json(&json!({ "code": code }))
     };
-    let (host, code) = unconfigured_host(directory.path(), &address).await;
-    assert_eq!(status_code(disable("wrong")).await, 403);
-    assert_eq!(
-        status_code(disable(&code).header("origin", "https://other.example")).await,
-        403
-    );
-    assert_eq!(status_code(disable(&code)).await, 204);
-    assert_eq!(status_code(disable(&code)).await, 403);
+    let mut command = host.command_on(&database);
+    let (child, code) = start_unclaimed(&host, &mut command, database.path()).await;
+    let foreign = disable(&code).header("origin", "https://other.example");
+    for (request, status) in [
+        (disable("wrong"), 403),
+        (foreign, 403),
+        (disable(&code), 204),
+        (disable(&code), 403),
+    ] {
+        assert_eq!(status_code(request).await, status);
+    }
     assert_shared(&client, &api).await;
-    stop_host(host).await;
+    stop(child).await;
 
-    let host = host_command(directory.path(), &address)
-        .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
-        .spawn()
-        .unwrap();
-    wait_until_listening(&address).await;
+    let mut command = host.command_on(&database);
+    command.env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD");
+    let child = host.start(&mut command).await;
     assert_shared(&client, &api).await;
-    stop_host(host).await;
+    stop(child).await;
 
-    let (host, code) = setup_host(directory.path(), &address, true, None).await;
+    let mut command = host.command_on(&database);
+    command.env("TRAKKIN_APP_AUTH_ENABLED", "true");
+    let (child, code) = start_unclaimed(&host, &mut command, database.path()).await;
     let status = json_response(client.get(format!("{api}/auth/session"))).await;
     assert_eq!(status["setupRequired"], true);
     assert_eq!(status["canDisableAuthentication"], false);
     assert_eq!(status_code(disable(&code)).await, 403);
-    assert_eq!(
-        status_code(client.get(format!("{api}/connections"))).await,
-        401
-    );
-    let created = client
+    let connections = client.get(format!("{api}/connections"));
+    assert_eq!(status_code(connections).await, 401);
+    let credentials = json!({ "username": "admin", "password": "testpass" });
+    let create = client
         .post(format!("{api}/auth/setup/password"))
-        .json(&json!({"code": code, "credentials": {"username": "admin", "password": "testpass"}}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(created.status(), 204);
-    stop_host(host).await;
+        .json(&json!({ "code": code, "credentials": credentials }));
+    assert_eq!(status_code(create).await, 204);
+    stop(child).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_environment_override_bypasses_login_without_replacing_existing_credentials() {
-    let directory = prepared_directory().await;
-    let address = available_address();
+async fn turning_sign_in_off_in_the_environment_keeps_passwords_but_ends_sessions() {
+    let database = TestDatabase::create().await;
+    let host = TestHost::new();
     let client = Client::new();
-    let api = format!("http://{address}/api/v1");
-    let host = host_command(directory.path(), &address).spawn().unwrap();
-    wait_until_listening(&address).await;
-    let session = address.admin().await;
-    stop_host(host).await;
-    let host = host_command(directory.path(), &address)
+    let child = host.start(&mut host.command_on(&database)).await;
+    let session = host.admin().await;
+    stop(child).await;
+    let mut command = host.command_on(&database);
+    command
         .env("TRAKKIN_APP_AUTH_ENABLED", "false")
-        .env("TRAKKIN_APP_OIDC_ISSUER", "https://unused.example")
-        .spawn()
-        .unwrap();
-    wait_until_listening(&address).await;
-    assert_shared(&client, &api).await;
-    stop_host(host).await;
-    let host = host_command(directory.path(), &address)
-        .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
-        .spawn()
-        .unwrap();
-    wait_until_listening(&address).await;
-    assert_eq!(
-        status_code(
-            client
-                .get(format!("{api}/connections"))
-                .header("cookie", session)
-        )
-        .await,
-        401
-    );
+        .env("TRAKKIN_APP_OIDC_ISSUER", "https://unused.example");
+    let child = host.start(&mut command).await;
+    assert_shared(&client, &host.url("/api/v1")).await;
+    stop(child).await;
+    let mut command = host.command_on(&database);
+    command.env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD");
+    let child = host.start(&mut command).await;
+    let connections = client.get(host.url("/api/v1/connections"));
+    let connections = connections.header("cookie", session);
+    assert_eq!(status_code(connections).await, 401);
     let login = client
-        .post(format!("{api}/auth/login"))
-        .json(&json!({"username": "admin", "password": super::ADMIN_PASSWORD}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(login.status(), 204);
-    stop_host(host).await;
+        .post(host.url("/api/v1/auth/login"))
+        .json(&json!({ "username": "admin", "password": ADMIN_PASSWORD }));
+    assert_eq!(status_code(login).await, 204);
+    stop(child).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sessions_isolate_accounts_and_cannot_override_ownership() {
-    let directory = prepared_directory().await;
-    isolated::start(directory.path())
-        .await
-        .unwrap()
-        .shutdown()
-        .await
-        .unwrap();
-    let address = available_address();
-    let child = host_command(directory.path(), &address).spawn().unwrap();
-    wait_until_listening(&address).await;
-    let credentials = json!({"username": "Reader", "password": "test-only reader"});
-    let create = || request(&address, "POST", "/api/v1/users", Some(credentials.clone()));
-    let injected =
-        json!({"username": "Reader", "password": "test-only reader", "userId": Uuid::new_v4()});
-    assert_eq!(
-        request(&address, "POST", "/api/v1/users", Some(injected))
-            .await
-            .0,
-        400
-    );
-    assert_eq!(create().await.0, 204);
-    assert_eq!(create().await.0, 400);
-    stop_host(child).await;
-
-    let database = isolated::start(directory.path()).await.unwrap();
-    let pool = database.pool();
-    let reader_id: Uuid = sqlx::query_scalar(
-        "SELECT user_id FROM login_identities
-WHERE provider = 'password' AND subject = 'reader'",
+async fn users_only_reach_their_own_data_and_leave_nothing_behind() {
+    let database = TestDatabase::create().await;
+    let pool = &database.pool;
+    let host = TestHost::new();
+    let child = host.start(&mut host.command_on(&database)).await;
+    let credentials = json!({ "username": "Reader", "password": "test-only reader" });
+    let mut injected = credentials.clone();
+    injected["userId"] = json!(Uuid::new_v4());
+    for (body, status) in [(&injected, 400), (&credentials, 204), (&credentials, 400)] {
+        let created = host.request(Method::POST, "/api/v1/users", Some(body.clone()));
+        assert_eq!(created.await.0, status);
+    }
+    let (reader_id, hash) = sqlx::query_as::<_, (Uuid, String)>(
+        r#"
+SELECT user_id, password_hash FROM login_identities
+WHERE provider = 'password' AND subject = 'reader'
+"#,
     )
-    .fetch_one(&pool)
+    .fetch_one(pool)
     .await
     .unwrap();
-    assert_ne!(reader_id, trakkin::models::auth::OWNER_ID);
-    let hash: String =
-        sqlx::query_scalar("SELECT password_hash FROM login_identities WHERE subject = 'reader'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    assert_ne!(reader_id, OWNER_ID);
     assert!(hash.starts_with("$argon2id$"));
     let connection = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO connections (
-    id, user_id, provider_id, display_name, status, created_at, updated_at
-)
-VALUES ($1, $2, 'fixture', 'Private books', 'disabled', now(), now())",
-    )
-    .bind(connection)
-    .bind(reader_id)
-    .execute(&pool)
-    .await
-    .unwrap();
+    connections::seed(pool, reader_id, connection, "fixture", "disabled").await;
     let secret = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO encrypted_secrets (id, nonce, ciphertext, created_at, updated_at)
-VALUES ($1, $2, $3, now(), now())",
-    )
-    .bind(secret)
-    .bind([0u8; 24].as_slice())
-    .bind([1u8; 32].as_slice())
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO connection_secret_bindings (
+        r#"
+WITH secret AS (
+    INSERT INTO encrypted_secrets (
+        id, nonce, ciphertext, created_at, updated_at
+    ) VALUES ($1, $2, $3, current_timestamp, current_timestamp)
+)
+
+INSERT INTO connection_secret_bindings (
     connection_id, setting_key, secret_id, updated_at
-)
-VALUES ($1, 'key', $2, now())",
+) VALUES ($4, 'key', $1, current_timestamp)
+"#,
     )
-    .bind(connection)
     .bind(secret)
-    .execute(&pool)
+    .bind([0_u8; 24].as_slice())
+    .bind([1_u8; 32].as_slice())
+    .bind(connection)
+    .execute(pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO notifications (
-    id, user_id, kind, severity, title, message
-)
+        r#"
+INSERT INTO notifications (id, user_id, kind, severity, title, message)
 VALUES ('private', $1, 'test', 'info', 'Books', 'Book notice'),
-('global', NULL, 'test', 'info', 'Admin', 'Admin notice')",
+('global', NULL, 'test', 'info', 'Admin', 'Admin notice')
+"#,
     )
     .bind(reader_id)
-    .execute(&pool)
+    .execute(pool)
     .await
     .unwrap();
-    database.shutdown().await.unwrap();
-    let child = host_command(directory.path(), &address).spawn().unwrap();
-    wait_until_listening(&address).await;
+
     let client = Client::new();
-    let api = format!("http://{address}/api/v1");
+    let api = host.url("/api/v1");
     for path in [
         "connections",
         "notifications",
@@ -356,67 +432,31 @@ VALUES ('private', $1, 'test', 'info', 'Books', 'Book notice'),
         "settings/instance",
         "sync/runs",
     ] {
-        let res = client
-            .get(format!("{api}/{path}"))
-            .header("x-trakkin-user", reader_id.to_string())
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(res.status(), 401, "{path}");
+        let request = client.get(format!("{api}/{path}"));
+        let request = request.header("x-trakkin-user", reader_id.to_string());
+        assert_eq!(status_code(request).await, 401, "{path}");
     }
-    let admin_list = client
-        .get(format!("{api}/connections"))
-        .header("cookie", address.admin().await)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(admin_list.json::<Value>().await.unwrap(), json!([]));
-    assert_eq!(
-        request(
-            &address,
-            "GET",
-            &format!("/api/v1/connections/{connection}/callback-endpoint"),
-            None
-        )
-        .await
-        .0,
-        400
-    );
+    assert_eq!(host.get("/api/v1/connections").await, json!([]));
+    let callback = format!("/api/v1/connections/{connection}/callback-endpoint");
+    assert_eq!(host.request(Method::GET, &callback, None).await.0, 400);
     let login = || client.post(format!("{api}/auth/login"));
-    assert_eq!(
-        status_code(
-            login()
-                .header("origin", "https://other.example")
-                .json(&credentials)
-        )
-        .await,
-        403
-    );
-    assert_eq!(
-        status_code(login().json(&json!({"username": "Reader", "password": "wrong"}))).await,
-        401
-    );
+    let foreign = login().header("origin", "https://other.example");
+    assert_eq!(status_code(foreign.json(&credentials)).await, 403);
+    let wrong = json!({ "username": "Reader", "password": "wrong" });
+    assert_eq!(status_code(login().json(&wrong)).await, 401);
     let signed_in = login().json(&credentials).send().await.unwrap();
     assert_eq!(signed_in.status(), 204);
     let reader = cookie(&signed_in);
-    let get = |path: &str| {
-        client
-            .get(format!("{api}/{path}"))
-            .header("cookie", &reader)
+    let request = |method, path: &str| {
+        let request = client.request(method, format!("{api}/{path}"));
+        request.header("cookie", &reader)
     };
-    let post = |path: &str| {
-        client
-            .post(format!("{api}/{path}"))
-            .header("cookie", &reader)
-    };
-    assert_eq!(
-        json_response(get("connections")).await[0]["displayName"],
-        "Private books"
-    );
-    assert_eq!(
-        status_code(get("connections").header("x-trakkin-user", Uuid::new_v4().to_string())).await,
-        401
-    );
+    let get = |path: &str| request(Method::GET, path);
+    let post = |path: &str| request(Method::POST, path);
+    let own = json_response(get("connections")).await;
+    assert_eq!(own[0]["id"], connection.to_string());
+    let spoofed = get("connections").header("x-trakkin-user", Uuid::new_v4().to_string());
+    assert_eq!(status_code(spoofed).await, 401);
     for path in [
         "settings/instance",
         "settings/sign-in",
@@ -424,512 +464,272 @@ VALUES ('private', $1, 'test', 'info', 'Books', 'Book notice'),
         "logs/download",
         "provider-sources",
     ] {
-        assert_eq!(status_code(get(path)).await, 403);
+        assert_eq!(status_code(get(path)).await, 403, "{path}");
     }
-    assert_eq!(
-        status_code(
-            client
-                .put(format!("{api}/settings/instance"))
-                .header("cookie", &reader)
-                .json(&json!({"publicUrl":null}))
-        )
-        .await,
-        403
-    );
+    let settings = request(Method::PUT, "settings/instance");
+    let settings = settings.json(&json!({ "publicUrl": null }));
+    assert_eq!(status_code(settings).await, 403);
     for path in ["users", "mappings", "providers", "provider-sources"] {
-        assert_eq!(status_code(post(path).json(&credentials)).await, 403);
+        let request = post(path).json(&credentials);
+        assert_eq!(status_code(request).await, 403, "{path}");
     }
-    assert_eq!(
-        status_code(post("notifications/read").json(&json!(["private", "global"]))).await,
-        204
-    );
-    assert_eq!(
-        status_code(post("notifications/private").json("read")).await,
-        204
-    );
-    assert_eq!(
-        status_code(post("notifications/global").json("dismiss")).await,
-        400
-    );
-    let notices = get("notifications")
-        .send()
-        .await
-        .unwrap()
-        .json::<Vec<Value>>()
-        .await
-        .unwrap();
-    assert_eq!(notices.len(), 1);
-    assert!(notices[0]["readAt"].is_number());
+    for (path, body, status) in [
+        ("read", json!(["private", "global"]), 204),
+        ("private", json!("read"), 204),
+        ("global", json!("dismiss"), 400),
+    ] {
+        let request = post(&format!("notifications/{path}")).json(&body);
+        assert_eq!(status_code(request).await, status, "{path}");
+    }
+    let notifications = json_response(get("notifications")).await;
+    assert_eq!(notifications.as_array().unwrap().len(), 1);
+    assert!(notifications[0]["readAt"].is_number());
     assert_eq!(status_code(post("notifications/clear")).await, 204);
-    let admin_notices = request(&address, "GET", "/api/v1/notifications", None)
-        .await
-        .1;
-    assert!(
-        admin_notices
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|n| n["id"] == "global" && n["readAt"].is_null())
-    );
+    let global = host.get("/api/v1/notifications").await;
+    assert!(super::find(&global, "id", "global")["readAt"].is_null());
     assert_eq!(status_code(post("auth/logout")).await, 204);
     assert_eq!(status_code(get("connections")).await, 401);
-    assert_eq!(
-        request(
-            &address,
-            "DELETE",
-            &format!("/api/v1/users/{reader_id}"),
-            None
-        )
-        .await
-        .0,
-        204
-    );
-    stop_host(child).await;
 
-    let database = isolated::start(directory.path()).await.unwrap();
-    let removed: bool = sqlx::query_scalar(
-        "
+    let user = format!("/api/v1/users/{reader_id}");
+    assert_eq!(host.request(Method::DELETE, &user, None).await.0, 204);
+    let kept = sqlx::query_scalar::<_, bool>(
+        r#"
 SELECT
-    NOT EXISTS (SELECT 1 FROM connections WHERE id = $1)
-    AND NOT EXISTS (SELECT 1 FROM encrypted_secrets WHERE id = $2)",
+    EXISTS (SELECT 1 FROM connections WHERE id = $1)
+    OR EXISTS (SELECT 1 FROM encrypted_secrets WHERE id = $2)
+"#,
     )
     .bind(connection)
     .bind(secret)
-    .fetch_one(&database.pool())
+    .fetch_one(pool)
     .await
     .unwrap();
-    assert!(removed);
-    sqlx::query("UPDATE login_sessions SET expires_at = now() - INTERVAL '1 hour'")
-        .execute(&database.pool())
+    assert!(!kept);
+    sqlx::query("UPDATE login_sessions SET expires_at = current_timestamp - INTERVAL '1 hour'")
+        .execute(pool)
         .await
         .unwrap();
-    database.shutdown().await.unwrap();
-    let child = host_command(directory.path(), &address).spawn().unwrap();
-    wait_until_listening(&address).await;
-    assert_eq!(
-        request(&address, "GET", "/api/v1/connections", None)
-            .await
-            .0,
-        401
-    );
-    stop_host(child).await;
+    let expired = host.request(Method::GET, "/api/v1/connections", None).await;
+    assert_eq!(expired.0, 401);
+    stop(child).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn oidc_requires_a_browser_bound_single_use_flow_and_verified_identity() {
-    oidc_flow(false).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn guided_oidc_setup_waits_for_a_verified_owner_and_survives_key_rotation() {
-    oidc_flow(true).await;
-}
-
-async fn authorize(
-    server: &MockServer,
-    key: &CoreEdDsaPrivateSigningKey,
-    client: &Client,
-    base: &str,
-    start: Response,
-    case: &str,
-    session: Option<&str>,
-) -> Response {
-    let subject = match case {
-        "new-member" => "unregistered",
-        case if case.ends_with("owner") => "owner",
-        _ => "subject",
-    };
-    assert_eq!(start.status(), 200);
-    let target = Url::parse(base).unwrap();
-    let prefix = target.path().strip_suffix("/api/v1/auth").unwrap();
-    let scope = if prefix.is_empty() { "/" } else { prefix };
-    let cookie_path = format!("; Path={scope}; HttpOnly;");
-    assert!(
-        start.headers()["set-cookie"]
-            .to_str()
-            .unwrap()
-            .contains(&cookie_path)
-    );
-    let binding = cookie(&start);
-    let url = start.json::<Value>().await.unwrap();
-    let url = Url::parse(url["url"].as_str().unwrap()).unwrap();
-    let params: HashMap<_, _> = url.query_pairs().into_owned().collect();
-    assert_eq!(params["code_challenge_method"], "S256");
-    assert_eq!(params["redirect_uri"], format!("{base}/oidc/callback"));
-    let now = Utc::now();
-    let claims = CoreIdTokenClaims::new(
-        IssuerUrl::new(server.uri()).unwrap(),
-        vec![Audience::new(
-            if case == "wrong-audience" {
-                "other"
-            } else {
-                "client"
-            }
-            .into(),
-        )],
-        now + chrono::Duration::minutes(1),
-        now,
-        StandardClaims::new(SubjectIdentifier::new(subject.into()))
-            .set_preferred_username(Some(EndUserUsername::new("admin".into()))),
-        EmptyAdditionalClaims {},
-    )
-    .set_nonce(Some(Nonce::new(if case == "wrong-nonce" {
-        "different".into()
-    } else {
-        params["nonce"].clone()
-    })));
-    let id = CoreIdToken::new(claims, key, CoreJwsSigningAlgorithm::EdDsa, None, None).unwrap();
-    Mock::given(method("POST"))
-        .and(path("/token"))
-        .and(body_string_contains("code_verifier="))
-        .and(body_string_contains(format!("code={case}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            json!({"access_token": "access", "token_type": "Bearer", "id_token": id.to_string()}),
-        ))
-        .expect(if case == "wrong-state" { 0 } else { 1 })
-        .mount(server)
-        .await;
-    let state = if case == "wrong-state" {
-        "invalid"
-    } else {
-        &params["state"]
-    };
-    let callback = || client.get(format!("{base}/oidc/callback?state={state}&code={case}"));
-    let denied = format!("{prefix}/activity?signin=failed");
-    assert_eq!(
-        callback().send().await.unwrap().headers()["location"],
-        denied
-    );
-
-    let cookies = match session {
-        Some(session) => format!("{session}; {binding}"),
-        None => binding.clone(),
-    };
-    let response = callback().header("cookie", cookies).send().await.unwrap();
-    for header in response.headers().get_all("set-cookie") {
-        assert!(header.to_str().unwrap().contains(&cookie_path));
-    }
-    assert_eq!(
-        callback()
-            .header("cookie", binding)
-            .send()
-            .await
-            .unwrap()
-            .headers()["location"],
-        denied
-    );
-    response
-}
-
-async fn oidc_flow(guided: bool) {
-    let key = CoreEdDsaPrivateSigningKey::from_ed25519_pem(
-        concat!(
-            "-----BEGIN PRIVATE KEY-----\n",
-            "MC4CAQAwBQYDK2VwBCIEIIEkXracVjSIJ60pNc/1U5FsBpZbJD1WywP7/D03EAcf\n",
-            "-----END PRIVATE KEY-----\n",
-        ),
-        None,
-    )
-    .unwrap();
-    let server = MockServer::start().await;
-    let issuer = server.uri();
-    let metadata = json!({
-        "issuer": issuer,
-        "authorization_endpoint": format!("{issuer}/authorize"),
-        "token_endpoint": format!("{issuer}/token"),
-        "jwks_uri": format!("{issuer}/keys"),
-        "response_types_supported": ["code"],
-        "subject_types_supported": ["public"],
-        "id_token_signing_alg_values_supported": ["EdDSA"]
-    });
-    Mock::given(path("/.well-known/openid-configuration"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(metadata))
-        .mount(&server)
-        .await;
-    Mock::given(path("/keys"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({"keys": [key.as_verification_key()]})),
-        )
-        .mount(&server)
-        .await;
-    let directory = prepared_directory().await;
-    let address = available_address();
-    let mut prefix = if guided { "" } else { "/team/media" };
-    let (mut child, code) = if guided {
-        unconfigured_host(directory.path(), &address).await
-    } else {
-        let database = isolated::start(directory.path()).await.unwrap();
-        sqlx::query("UPDATE instance_settings SET public_url = $1 WHERE singleton")
-            .bind(format!("http://{address}{prefix}"))
-            .execute(&database.pool())
-            .await
-            .unwrap();
-        database.shutdown().await.unwrap();
-        let host = host_command(directory.path(), &address)
-            .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
-            .env_remove("TRAKKIN_APP_PUBLIC_URL")
-            .env("TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT", "owner")
-            .env("TRAKKIN_APP_OIDC_ISSUER", &issuer)
-            .env("TRAKKIN_APP_OIDC_CLIENT_ID", "client")
-            .env("TRAKKIN_APP_OIDC_CLIENT_SECRET", "secret")
-            .spawn()
-            .unwrap();
-        wait_until_listening(&address).await;
-        (host, String::new())
-    };
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
+async fn sign_in_through_a_provider_needs_a_verified_identity_and_a_usable_method_remains() {
+    let issuer = Issuer::start().await;
+    let database = TestDatabase::create().await;
+    let host = TestHost::new();
+    let site = host.url("/team/media");
+    sqlx::query("UPDATE instance_settings SET public_url = $1 WHERE singleton")
+        .bind(&site)
+        .execute(&database.pool)
+        .await
         .unwrap();
-    let mut first = None;
-    let mut owner = String::new();
-    let mut member = String::new();
-    for case in [
-        "wrong-state",
-        "wrong-nonce",
-        "wrong-audience",
-        "initial-owner",
-        "success",
-        "returning",
-        "owner",
+    let mut command = host.command_on(&database);
+    command
+        .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
+        .env_remove("TRAKKIN_APP_PUBLIC_URL")
+        .env("TRAKKIN_APP_INITIAL_ADMIN_OIDC_SUBJECT", "owner")
+        .env("TRAKKIN_APP_OIDC_ISSUER", issuer.server.uri())
+        .env("TRAKKIN_APP_OIDC_CLIENT_ID", "client")
+        .env("TRAKKIN_APP_OIDC_CLIENT_SECRET", "secret");
+    let child = host.start(&mut command).await;
+    let client = Client::new();
+    let base = format!("{site}/api/v1/auth");
+    let sign_in = |code, subject| {
+        let start = client.post(format!("{base}/oidc"));
+        issuer.sign_in(&base, start, (code, subject), None)
+    };
+    for code in ["wrong-state", "wrong-nonce", "wrong-audience"] {
+        let (location, _) = sign_in(code, "owner").await;
+        assert_eq!(location, "/activity?signin=failed", "{code}");
+    }
+    let mut users = Vec::new();
+    let mut sessions = Vec::new();
+    for (code, subject) in [
+        ("first", "owner"),
+        ("second", "subject"),
+        ("third", "subject"),
+        ("fourth", "owner"),
     ] {
-        let base = format!("http://{address}{prefix}/api/v1/auth");
-        let setup = guided && owner.is_empty();
-        let start = if setup {
-            let status = json_response(client.get(format!("{base}/session"))).await;
-            assert_eq!(status["setupRequired"], true);
-            assert_eq!(status["oidc"], false);
-            assert_eq!(status_code(client.post(format!("{base}/oidc"))).await, 400);
-            client
-                .post(format!("{base}/setup/oidc"))
-                .header("origin", format!("http://{address}"))
-                .json(&json!({
-                    "code": code,
-                    "client": { "issuer": issuer, "clientId": "client", "clientSecret": "secret" }
-                }))
-        } else {
-            client.post(format!("{base}/oidc"))
-        };
-        let start = start.send().await.unwrap();
-        let is_owner = case.ends_with("owner");
-        let response = authorize(&server, &key, &client, &base, start, case, None).await;
-        if case.starts_with("wrong") {
-            assert_eq!(
-                response.headers()["location"],
-                format!("{prefix}/activity?signin=failed")
-            );
-            continue;
-        }
-        assert_eq!(response.headers()["location"], format!("{prefix}/"));
-        let session = json_response(
-            client
-                .get(format!("{base}/session"))
-                .header("cookie", cookie(&response)),
-        )
-        .await;
+        let (location, response) = sign_in(code, subject).await;
+        assert_eq!(location, "/");
+        let session = client.get(format!("{base}/session"));
+        let session = json_response(session.header("cookie", cookie(&response))).await;
         assert_eq!(session["user"]["name"], "admin");
+        assert_eq!(session["user"]["admin"], subject == "owner");
         assert_eq!(session["password"], false);
-        assert_eq!(session["user"]["admin"], is_owner);
-        if is_owner {
-            owner = cookie(&response);
-            if setup {
-                stop_host(child).await;
-                let rotated = host_command(directory.path(), &address)
-                    .arg("rotate-master-key")
-                    .status()
-                    .await
-                    .unwrap();
-                assert!(rotated.success());
-                prefix = "/moved/instance";
-                child = host_command(directory.path(), &address)
-                    .env(
-                        "TRAKKIN_APP_PUBLIC_URL",
-                        format!("http://{address}{prefix}"),
-                    )
-                    .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD")
-                    .spawn()
-                    .unwrap();
-                wait_until_listening(&address).await;
-            }
-            assert_ne!(first.as_ref(), Some(&session["user"]));
-            continue;
-        }
-        member = cookie(&response);
-        assert_eq!(
-            first.get_or_insert(session["user"].clone()),
-            &session["user"]
-        );
+        users.push(session["user"].clone());
+        sessions.push(cookie(&response));
     }
-    let base = format!("http://{address}{prefix}/api/v1/auth");
-    let settings = format!("http://{address}{prefix}/api/v1/settings/sign-in");
-    let methods = json_response(client.get(&settings).header("cookie", &owner)).await;
+    assert_eq!((&users[0], &users[1]), (&users[3], &users[2]));
+    assert_ne!(users[0], users[1]);
+    let (member, owner) = (&sessions[2], &sessions[3]);
+
+    let settings = format!("{site}/api/v1/settings");
+    let request = |method, path: &str| {
+        let request = client.request(method, format!("{settings}/{path}"));
+        request.header("cookie", owner)
+    };
     assert_eq!(
-        methods,
-        json!({"hasPassword": false, "issuer": issuer, "managed": !guided, "ownerLinked": true,
-               "clientId":"client","hasSecret":true})
+        json_response(request(Method::GET, "sign-in")).await,
+        json!({
+            "hasPassword": false,
+            "issuer": issuer.server.uri(),
+            "managed": true,
+            "ownerLinked": true,
+            "clientId": "client",
+            "hasSecret": true
+        })
     );
-    if !guided {
-        let instance = format!("http://{address}{prefix}/api/v1/settings/instance");
-        let current = json_response(client.get(&instance).header("cookie", &owner)).await;
-        assert_eq!(current["publicUrlRequired"], true);
-        assert_eq!(current["publicUrlManaged"], false);
-        assert_eq!(
-            status_code(
-                client
-                    .put(instance)
-                    .header("cookie", &owner)
-                    .json(&json!({"publicUrl":null}))
-            )
-            .await,
-            400
-        );
+    let instance = json_response(request(Method::GET, "instance")).await;
+    assert_eq!(instance["publicUrlRequired"], true);
+    assert_eq!(instance["publicUrlManaged"], false);
+    let update = |body| request(Method::PUT, "instance").json(&body);
+    let without_url = update(json!({ "publicUrl": null }));
+    assert_eq!(status_code(without_url).await, 400);
+    let disconnect = || status_code(request(Method::DELETE, "sign-in/oidc"));
+    assert_eq!(disconnect().await, 400);
+    let credentials = json!({ "username": "admin", "password": "my backup password" });
+    for status in [204, 400] {
+        let add = request(Method::POST, "sign-in/password").json(&credentials);
+        assert_eq!(status_code(add).await, status);
     }
-    let disconnect = || {
-        client
-            .delete(format!("{settings}/oidc"))
-            .header("cookie", &owner)
+    let allow_passwords = |allowed: bool| {
+        update(json!({ "options": [
+            { "variable": "TRAKKIN_APP_PASSWORD_ENABLED", "value": allowed.to_string() },
+            { "variable": "TRAKKIN_APP_OIDC_ALLOW_REGISTRATION", "value": "false" }
+        ] }))
     };
-    assert_eq!(status_code(disconnect()).await, 400);
-    let add = || {
-        client
-            .post(format!("{settings}/password"))
-            .header("cookie", &owner)
-            .json(&json!({"username": "admin", "password": "my backup password"}))
-    };
-    assert_eq!(status_code(add()).await, 204);
-    assert_eq!(status_code(add()).await, 400);
-    let policy = |password: bool| {
-        client.put(format!("http://{address}{prefix}/api/v1/settings/instance")).header("cookie", &owner).json(&json!({
-            "options": [{"variable":"TRAKKIN_APP_PASSWORD_ENABLED","value":password.to_string()},
-            {"variable":"TRAKKIN_APP_OIDC_ALLOW_REGISTRATION","value":"false"}]
-        }))
-    };
-    assert_eq!(status_code(policy(false)).await, 200);
-    assert_eq!(status_code(disconnect()).await, 400);
-    assert_eq!(
-        status_code(
-            client
-                .post(format!("{base}/login"))
-                .json(&json!({"username": "admin", "password": "my backup password"}))
-        )
-        .await,
-        401
-    );
-    for (case, redirect) in [
-        ("new-member", "/activity?signin=failed"),
-        ("existing-member", "/"),
+    assert_eq!(status_code(allow_passwords(false)).await, 200);
+    assert_eq!(disconnect().await, 400);
+    let login = client.post(format!("{base}/login")).json(&credentials);
+    assert_eq!(status_code(login).await, 401);
+    for (code, subject, redirect) in [
+        ("new", "unregistered", "/activity?signin=failed"),
+        ("existing", "subject", "/"),
     ] {
-        let start = client.post(format!("{base}/oidc")).send().await.unwrap();
-        let response = authorize(&server, &key, &client, &base, start, case, None).await;
-        assert_eq!(
-            response.headers()["location"],
-            format!("{prefix}{redirect}")
-        );
+        assert_eq!(sign_in(code, subject).await.0, redirect);
     }
-    assert_eq!(status_code(policy(true)).await, 200);
-    assert_eq!(
-        status_code(disconnect()).await,
-        if guided { 204 } else { 400 }
-    );
-    let current = json_response(
-        client
-            .get(format!("{base}/session"))
-            .header("cookie", &member),
-    )
-    .await;
-    assert_eq!(current["oidc"], !guided);
-    assert_eq!(current["user"].is_null(), guided);
-    assert_eq!(current["password"], true);
-    if guided {
-        assert_eq!(
-            status_code(client.get(&settings).header("cookie", &owner)).await,
-            401
-        );
-        let local = client
-            .post(format!("{base}/login"))
-            .json(&json!({"username": "admin", "password": "my backup password"}))
-            .send()
-            .await
-            .unwrap();
-        let admin = cookie(&local);
-        let connect = || {
-            client
-                .post(format!("{settings}/oidc"))
-                .header("cookie", &admin)
-                .header("origin", format!("http://{address}"))
-                .json(&json!({"issuer": issuer, "clientId": "client", "clientSecret": "secret"}))
-        };
-        let unbound = authorize(
-            &server,
-            &key,
-            &client,
-            &base,
-            connect().send().await.unwrap(),
-            "missing-session-owner",
+    // The environment provides the client, so it can't be disconnected here.
+    assert_eq!(status_code(allow_passwords(true)).await, 200);
+    assert_eq!(disconnect().await, 400);
+    let session = client.get(format!("{base}/session"));
+    let session = json_response(session.header("cookie", member)).await;
+    assert!(session["user"].is_object());
+    assert_eq!(session["oidc"], true);
+    assert_eq!(session["password"], true);
+    stop(child).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_provider_can_be_set_up_replaced_and_connected_again_by_the_administrator() {
+    let issuer = Issuer::start().await;
+    let directory = prepared_directory().await;
+    let host = TestHost::new();
+    let client = Client::new();
+    let origin = host.url("");
+    let base = host.url("/api/v1/auth");
+    let mut command = host.command(directory.path());
+    let (child, code) = start_unclaimed(&host, &mut command, directory.path()).await;
+    let status = json_response(client.get(format!("{base}/session"))).await;
+    assert_eq!(status["setupRequired"], true);
+    assert_eq!(status["oidc"], false);
+    assert_eq!(status_code(client.post(format!("{base}/oidc"))).await, 400);
+    let setup = client
+        .post(format!("{base}/setup/oidc"))
+        .header("origin", &origin)
+        .json(&json!({ "code": code, "client": issuer.client() }));
+    let claimed = issuer.sign_in(&base, setup, ("setup", "owner"), None).await;
+    assert_eq!(claimed.0, "/");
+    stop(child).await;
+
+    let (output, error) = run(host.command(directory.path()).arg("rotate-master-key")).await;
+    assert!(output.status.success(), "{error}");
+    let site = host.url("/moved/instance");
+    let mut command = host.command(directory.path());
+    command
+        .env("TRAKKIN_APP_PUBLIC_URL", &site)
+        .env_remove("TRAKKIN_APP_INITIAL_ADMIN_PASSWORD");
+    let child = host.start(&mut command).await;
+    let base = format!("{site}/api/v1/auth");
+    let settings = format!("{site}/api/v1/settings/sign-in");
+    let sign_in = || client.post(format!("{base}/oidc"));
+    let moved = issuer.sign_in(&base, sign_in(), ("moved", "owner"), None);
+    let owner = cookie(&moved.await.1);
+    let member = issuer.sign_in(&base, sign_in(), ("member", "subject"), None);
+    let member = cookie(&member.await.1);
+    let get_settings = |session: &str| client.get(&settings).header("cookie", session);
+    let methods = json_response(get_settings(&owner)).await;
+    assert_eq!(methods["managed"], false);
+    assert_eq!(methods["ownerLinked"], true);
+    let disconnect = || {
+        let request = client.delete(format!("{settings}/oidc"));
+        status_code(request.header("cookie", &owner))
+    };
+    assert_eq!(disconnect().await, 400);
+    let credentials = json!({ "username": "admin", "password": "my backup password" });
+    let add = client.post(format!("{settings}/password"));
+    let add = add.header("cookie", &owner).json(&credentials);
+    assert_eq!(status_code(add).await, 204);
+    assert_eq!(disconnect().await, 204);
+    let session = client.get(format!("{base}/session"));
+    let session = json_response(session.header("cookie", &member)).await;
+    assert!(session["user"].is_null());
+    assert_eq!(session["oidc"], false);
+    assert_eq!(session["password"], true);
+    assert_eq!(status_code(get_settings(&owner)).await, 401);
+
+    let login = client.post(format!("{base}/login")).json(&credentials);
+    let admin = cookie(&login.send().await.unwrap());
+    let mut without_secret = issuer.client();
+    without_secret
+        .as_object_mut()
+        .unwrap()
+        .remove("clientSecret");
+    for (code, subject, input, session, location) in [
+        (
+            "unbound",
+            "owner",
+            issuer.client(),
             None,
-        )
-        .await;
-        assert_eq!(
-            unbound.headers()["location"],
-            format!("{prefix}/activity?signin=failed")
-        );
-        let linked = authorize(
-            &server,
-            &key,
-            &client,
-            &base,
-            connect().send().await.unwrap(),
-            "connected-owner",
+            "/activity?signin=failed",
+        ),
+        (
+            "connected",
+            "owner",
+            issuer.client(),
             Some(&admin),
-        )
-        .await;
-        assert_eq!(
-            linked.headers()["location"],
-            format!("{prefix}/admin/configuration")
-        );
-        let update = || {
-            client
-                .post(format!("{settings}/oidc"))
-                .header("cookie", &admin)
-                .header("origin", format!("http://{address}"))
-                .json(&json!({"issuer":issuer,"clientId":"client"}))
-        };
-        let failed = authorize(
-            &server,
-            &key,
-            &client,
-            &base,
-            update().send().await.unwrap(),
-            "duplicate-subject",
+            "/admin/configuration",
+        ),
+        (
+            "replaced",
+            "subject",
+            without_secret.clone(),
             Some(&admin),
-        )
-        .await;
-        assert_eq!(
-            failed.headers()["location"],
-            format!("{prefix}/admin/configuration?signin=failed")
-        );
-        let updated = authorize(
-            &server,
-            &key,
-            &client,
-            &base,
-            update().send().await.unwrap(),
-            "updated-owner",
+            "/admin/configuration?signin=failed",
+        ),
+        (
+            "updated",
+            "owner",
+            without_secret,
             Some(&admin),
-        )
-        .await;
-        assert_eq!(
-            updated.headers()["location"],
-            format!("{prefix}/admin/configuration")
-        );
-        let methods = json_response(client.get(&settings).header("cookie", &admin)).await;
-        assert_eq!(methods["hasSecret"], true);
-        let start = client.post(format!("{base}/oidc")).send().await.unwrap();
-        let login = authorize(&server, &key, &client, &base, start, "linked-owner", None).await;
-        assert_eq!(
-            status_code(client.get(&settings).header("cookie", cookie(&login))).await,
-            200
-        );
+            "/admin/configuration",
+        ),
+    ] {
+        let start = client
+            .post(format!("{settings}/oidc"))
+            .header("cookie", &admin)
+            .header("origin", &origin)
+            .json(&input);
+        let session = session.map(String::as_str);
+        let finished = issuer.sign_in(&base, start, (code, subject), session);
+        assert_eq!(finished.await.0, location, "{code}");
     }
-    stop_host(child).await;
+    let methods = json_response(get_settings(&admin)).await;
+    assert_eq!(methods["hasSecret"], true);
+    let linked = issuer.sign_in(&base, sign_in(), ("linked", "owner"), None);
+    let linked = cookie(&linked.await.1);
+    assert_eq!(status_code(get_settings(&linked)).await, 200);
+    stop(child).await;
 }

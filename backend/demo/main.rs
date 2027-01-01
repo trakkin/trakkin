@@ -1,6 +1,3 @@
-#[path = "../tests/support/isolated.rs"]
-mod isolated;
-
 use std::{fs, fs::TryLockError, net::Ipv4Addr, path::Path, sync::Arc};
 
 use anyhow::{Context, Result, ensure};
@@ -16,7 +13,7 @@ use tokio::{
 use trakkin::{
     runtime::host::Host,
     services::auth::{AuthConfig, AuthPolicy, InitialAdmin},
-    storage::connections::ConnectionMasterKey,
+    storage::{connections::ConnectionMasterKey, database::DatabaseRuntime},
 };
 use trakkin_fixtures::{
     Options, SECOND_PART, SERVICES, Scenario, Service, Size, corpus,
@@ -198,8 +195,7 @@ async fn main() -> Result<()> {
         }),
         ..Default::default()
     };
-    let host =
-        Host::from_database(isolated::start(&data).await?, OffsetDateTime::now_utc()).await?;
+    let host = Host::from_database(open_database(&data).await?, OffsetDateTime::now_utc()).await?;
     let instance = host
         .instance(PublicUrl::default(), Some(address), &auth)
         .await?;
@@ -252,6 +248,21 @@ async fn main() -> Result<()> {
     result?;
     cleared?;
     Ok(())
+}
+
+/// Opens the demo's database, which starts without the official sources.
+async fn open_database(path: &Path) -> Result<DatabaseRuntime> {
+    let isolated = path.join("isolated");
+    let database = DatabaseRuntime::start(path).await?;
+    if !isolated.try_exists()? {
+        sqlx::raw_sql(
+            "DELETE FROM provider_sources; DELETE FROM mapping_sources WHERE kind = 'git'",
+        )
+        .execute(&database.pool())
+        .await?;
+        fs::write(isolated, [])?;
+    }
+    Ok(database)
 }
 
 #[tokio::test]

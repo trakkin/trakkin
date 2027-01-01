@@ -258,58 +258,45 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::{models::auth::OWNER_ID, storage::database::DatabaseRuntime};
+    use crate::{models::auth::OWNER_ID, testing::TestDatabase};
 
     #[tokio::test]
-    async fn health_notices_follow_published_operation_outcomes() {
-        let directory = crate::testing::prepared_directory().await;
-        let database = DatabaseRuntime::start(directory.path()).await.unwrap();
-        let pool = database.pool();
-        let definition = Uuid::new_v4();
-        let run = Uuid::new_v4();
+    async fn a_failed_run_is_reported_until_it_completes() {
+        let database = TestDatabase::create().await;
+        let pool = &database.pool;
+        let (policy, run) = (Uuid::new_v4(), Uuid::new_v4());
         sqlx::query(
-            "INSERT INTO sync_policies (
-             id, user_id, enabled, name, review, request
-         )
-         VALUES ($1, $2, TRUE, 'Fixture policy', TRUE, '{}')",
+            r#"
+WITH policy AS (
+    INSERT INTO sync_policies (id, user_id, enabled, name, review, request)
+    VALUES ($1, $2, TRUE, 'Fixture policy', TRUE, '{}')
+)
+
+INSERT INTO sync_runs (id, user_id, policy_id, name, status, rules)
+VALUES ($3, $2, $1, 'Fixture policy', 'failed', '{}')
+"#,
         )
-        .bind(definition)
+        .bind(policy)
         .bind(OWNER_ID)
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO sync_runs (
-             id, user_id, policy_id, name, status, rules
-         )
-         VALUES ($1, $2, $3, 'Fixture policy', 'failed', '{}')",
-        )
         .bind(run)
-        .bind(OWNER_ID)
-        .bind(definition)
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
-        let notice = format!("synchronization:{definition}");
-        let visible =
-            || {
-                sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM notifications WHERE id = $1 AND resolved_at IS NULL)
-",
-        ).bind(&notice).fetch_one(&pool)
-            };
-        refresh(&pool).await.unwrap();
-        assert!(visible().await.unwrap());
-        sqlx::query(
-            "UPDATE sync_runs SET status = 'completed' WHERE id = $1
-",
-        )
-        .bind(run)
-        .execute(&pool)
-        .await
-        .unwrap();
-        refresh(&pool).await.unwrap();
-        assert!(!visible().await.unwrap());
-        database.shutdown().await.unwrap();
+        for (status, reported) in [("failed", true), ("completed", false)] {
+            sqlx::query("UPDATE sync_runs SET status = $1")
+                .bind(status)
+                .execute(pool)
+                .await
+                .unwrap();
+            refresh(pool).await.unwrap();
+            let visible = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM notifications WHERE id = $1 AND resolved_at IS NULL)",
+            )
+            .bind(format!("synchronization:{policy}"))
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            assert_eq!(visible, reported, "{status}");
+        }
     }
 }

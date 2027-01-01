@@ -1,27 +1,27 @@
 use std::{path::Path, sync::Arc};
 
+use sqlx::PgPool;
 use trakkin::{
     adapters::provider::library::Gateway,
     models::auth::OWNER_ID,
     services::{catalog::CatalogService, sync::SyncService},
-    storage::{
-        catalog::CatalogStore, database::DatabaseRuntime, mappings::MappingStore, sync::SyncStore,
-    },
+    storage::{catalog::CatalogStore, mappings::MappingStore, sync::SyncStore},
 };
 use uuid::Uuid;
 
-pub async fn open(db: &DatabaseRuntime, root: &Path, gateway: Arc<dyn Gateway>) -> SyncService {
+pub async fn open(pool: &PgPool, directory: &Path, gateway: Arc<dyn Gateway>) -> SyncService {
     let catalog = CatalogService {
-        store: CatalogStore::new(db.pool()),
+        store: CatalogStore::new(pool.clone()),
         gateway,
     };
-    let mappings = MappingStore::open(db.pool(), root).await.unwrap();
-    SyncService::new(catalog, Arc::new(mappings), SyncStore::new(db.pool()))
+    let mappings = MappingStore::open(pool.clone(), &directory.join("mappings")).await;
+    let store = SyncStore::new(pool.clone());
+    SyncService::new(catalog, Arc::new(mappings.unwrap()), store)
 }
 
-pub async fn scan(catalog: &CatalogService, sources: impl IntoIterator<Item = Uuid>) {
-    for source in sources {
-        catalog.store.queue(OWNER_ID, source).await.unwrap();
+pub async fn scan(catalog: &CatalogService, libraries: impl IntoIterator<Item = Uuid>) {
+    for library in libraries {
+        catalog.store.queue(OWNER_ID, library).await.unwrap();
         assert!(catalog.scan_next().await.unwrap());
     }
 }

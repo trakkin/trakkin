@@ -1,7 +1,9 @@
+#[expect(dead_code, reason = "This program only needs some of the helpers.")]
 #[path = "../../support/database.rs"]
 mod database;
-#[path = "../../support/launch.rs"]
-mod launch;
+#[expect(dead_code, reason = "This program only needs some of the helpers.")]
+#[path = "../../support/providers.rs"]
+mod providers;
 
 use std::time::Duration;
 
@@ -34,14 +36,13 @@ use trakkin::{
     },
     storage::{
         connections::{ConnectionMasterKey, PostgresConnectionRepository},
-        database::DatabaseRuntime,
         discovery::ConnectionDiscoveryStore,
     },
 };
 use trakkin_provider_sdk::control::model::{ConfigurationValue, ScalarValue};
 use uuid::Uuid;
 
-use super::{FIXTURE_EXECUTABLE, PROVIDER};
+use super::PROVIDER;
 
 #[derive(Clone)]
 pub(super) struct FixtureResolver(pub(super) ProviderLaunchTarget);
@@ -58,10 +59,10 @@ impl ProviderLaunchResolver for FixtureResolver {
 }
 
 pub(super) async fn exercise_authentication_admission() {
-    let directory = database::prepared_directory().await;
-    let database = DatabaseRuntime::start(directory.path()).await.unwrap();
-    let pool = database.pool();
-    let target = launch::seed_provider(&pool, directory.path(), PROVIDER, FIXTURE_EXECUTABLE).await;
+    let database = database::TestDatabase::create().await;
+    let (pool, directory) = (&database.pool, database.path());
+    let program = std::env::current_exe().unwrap();
+    let target = providers::seed_executable(pool, directory, PROVIDER, program).await;
     let user_id = OWNER_ID;
     let connection = Uuid::new_v4();
     let repository =
@@ -149,7 +150,7 @@ pub(super) async fn exercise_authentication_admission() {
         result = coordinator.cancel_connection_authentication(user_id, cancel.clone()) => {
             panic!("authentication must wait for provider admission: {result:?}");
         }
-        _ = wait_for_table_lock(&pool, "providers") => {}
+        _ = wait_for_table_lock(pool, "providers") => {}
     }
     assert_eq!(
         sessions.len(),
@@ -193,8 +194,7 @@ pub(super) async fn exercise_authentication_admission() {
         .await
         .unwrap()
         .authentication_id;
-    let dispatched =
-        UnixListener::bind(directory.path().join("authentication-dispatched")).unwrap();
+    let dispatched = UnixListener::bind(directory.join("authentication-dispatched")).unwrap();
     tokio::select! {
         result = coordinator.continue_connection_authentication(user_id, continue_auth(interrupted, "interrupt")) => {
             panic!("provider withholds the dispatched authentication reply: {result:?}");
@@ -242,7 +242,7 @@ FROM installation WHERE providers.provider_id = installation.provider_id
 ",
     )
     .bind(target.artifact_id)
-    .execute(&pool)
+    .execute(pool)
     .await
     .unwrap();
     assert_eq!(
@@ -257,7 +257,7 @@ FROM installation WHERE providers.provider_id = installation.provider_id
     sqlx::query("UPDATE providers SET artifact_id = $1 WHERE provider_id = $2")
         .bind(target.artifact_id)
         .bind(&target.provider_id)
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
 
@@ -308,14 +308,14 @@ FROM installation WHERE providers.provider_id = installation.provider_id
         continue_auth(authentication.authentication_id, "complete"),
     );
     let (result, ()) = tokio::join!(continuing, async {
-        let pid = wait_for_table_lock(&pool, "connection_secret_bindings").await;
+        let pid = wait_for_table_lock(pool, "connection_secret_bindings").await;
         assert_eq!(
             repository.list_connections().await.unwrap()[0].status,
             ConnectionStatus::Ready,
         );
         let cancelled: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1)")
             .bind(pid)
-            .fetch_one(&pool)
+            .fetch_one(pool)
             .await
             .unwrap();
         assert!(cancelled);
@@ -362,10 +362,8 @@ FROM installation WHERE providers.provider_id = installation.provider_id
         .await
         .unwrap();
     let failed_retirements = [
-        directory
-            .path()
-            .join(format!("fail-retirement-discovery-{}", recovered.id)),
-        directory.path().join(format!(
+        directory.join(format!("fail-retirement-discovery-{}", recovered.id)),
+        directory.join(format!(
             "fail-retirement-{}",
             authentication.authentication_id
         )),
@@ -382,7 +380,7 @@ FROM installation WHERE providers.provider_id = installation.provider_id
     for failure in failed_retirements {
         tokio::time::timeout(Duration::from_secs(1), failure.accept())
             .await
-            .expect("fixture did not fail retirement")
+            .unwrap()
             .unwrap();
     }
     assert!(sessions.is_empty());
@@ -410,13 +408,13 @@ FROM installation WHERE providers.provider_id = installation.provider_id
         "UPDATE sources SET included = TRUE WHERE connection_id = $1 RETURNING id",
     )
     .bind(connection)
-    .fetch_one(&pool)
+    .fetch_one(pool)
     .await
     .unwrap();
     let revision = || {
         sqlx::query_scalar::<_, i64>("SELECT execution_revision FROM connections WHERE id = $1")
             .bind(connection)
-            .fetch_one(&pool)
+            .fetch_one(pool)
     };
     let mut library = SourceTarget {
         id: source,
@@ -432,7 +430,7 @@ FROM installation WHERE providers.provider_id = installation.provider_id
         revision: revision().await.unwrap(),
     };
     let gateway = ProcessGateway::new(sessions.clone());
-    let barrier = UnixListener::bind(directory.path().join("refresh-race")).unwrap();
+    let barrier = UnixListener::bind(directory.join("refresh-race")).unwrap();
     coordinator
         .start_connection_authentication(
             user_id,
@@ -492,7 +490,7 @@ FROM installation WHERE providers.provider_id = installation.provider_id
         .await
         .unwrap();
     sessions.retire_all().await.unwrap();
-    revoke_during_preflight(&pool, &target, repository).await;
+    revoke_during_preflight(pool, &target, repository).await;
     let saved = restarted
         .load_connection(connection)
         .await
@@ -500,7 +498,6 @@ FROM installation WHERE providers.provider_id = installation.provider_id
         .unwrap();
     assert_eq!(saved.secret_revision, 4);
     assert_eq!(saved.secrets[0].value, b"candidate");
-    database.shutdown().await.unwrap();
 }
 
 async fn revoke_during_preflight(
@@ -535,7 +532,7 @@ async fn revoke_during_preflight(
         "sha256:{}",
         hex::encode(Sha256::digest(std::fs::read(file).unwrap()))
     );
-    let version = env!("CARGO_PKG_VERSION");
+    let version = providers::VERSION;
     let (source, platform): (Uuid, String) = sqlx::query_as(
         r#"
 SELECT p.source_id, i.platform
@@ -553,7 +550,7 @@ WITH installation AS (
     INSERT INTO provider_installations (
         artifact_id, provider_id, version, platform, index_digest,
         binary_digest, metadata, automatic, installed_at
-    ) VALUES ($1, $2, $3, $4, $5, $5, $6, FALSE, CURRENT_TIMESTAMP)
+    ) VALUES ($1, $2, $3, $4, $5, $5, $6, FALSE, current_timestamp)
 )
 
 UPDATE providers SET previous_artifact_id = $1 WHERE provider_id = $2
@@ -600,7 +597,7 @@ UPDATE providers SET previous_artifact_id = $1 WHERE provider_id = $2
                 assert_eq!(received, expected);
                 if received == step {
                     sqlx::query(
-                        "UPDATE provider_sources SET revoked_at = CURRENT_TIMESTAMP WHERE id = $1",
+                        "UPDATE provider_sources SET revoked_at = current_timestamp WHERE id = $1",
                     )
                     .bind(source)
                     .execute(pool)
