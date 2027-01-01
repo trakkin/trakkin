@@ -5,13 +5,11 @@ use thiserror::Error;
 
 #[cfg(feature = "embedded-database")]
 use crate::storage::database::{DATABASE_NAME, Engine, initialize_schema};
-use crate::{
-    services::providers::RESTORE_REFRESH_REQUIRED,
-    storage::{
-        auth::remove_unreadable_oidc,
-        connections::{ConnectionError, ConnectionMasterKey, remove_unreadable_secrets},
-        database::DatabaseError,
-    },
+use crate::storage::{
+    auth::remove_unreadable_oidc,
+    connections::{ConnectionError, ConnectionMasterKey, remove_unreadable_secrets},
+    database::DatabaseError,
+    providers::RESTORE_REFRESH_REQUIRED,
 };
 
 #[derive(Debug, Error)]

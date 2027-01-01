@@ -7,14 +7,12 @@ use trakkin::{
         ConnectionChecks, ConnectionStatus, CreateConnection, LibrarySelection, PublishConnection,
         ReconfigureConnection, SaveAuthentication,
     },
-    services::{
-        connections::ConnectionService,
-        providers::{ProviderService, ProviderStore},
-    },
+    services::{connections::ConnectionService, providers::ProviderService},
     storage::{
         catalog::CatalogStore,
         connections::{ConnectionError, ConnectionMasterKey, ConnectionStore},
         discovery::DiscoveryStore,
+        providers::ProviderStore,
     },
 };
 use trakkin_provider_sdk::{

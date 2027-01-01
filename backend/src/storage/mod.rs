@@ -9,6 +9,7 @@ pub mod images;
 pub mod mappings;
 pub mod notifications;
 pub mod operations;
+pub mod providers;
 pub mod sync;
 
 fn escape_like(text: &str) -> String {

@@ -24,8 +24,10 @@ use crate::{
         },
         providers::ProviderLaunchResolver,
     },
-    services::providers::ProviderStore,
-    storage::connections::{ConnectionError, ConnectionStore},
+    storage::{
+        connections::{ConnectionError, ConnectionStore},
+        providers::ProviderStore,
+    },
 };
 
 #[derive(Clone)]

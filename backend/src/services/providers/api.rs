@@ -1,24 +1,24 @@
-use super::*;
-
-impl ProviderLaunchResolver for ProviderStore {
-    fn resolve_provider(&self, provider_id: &str) -> ProviderFuture<'_, ProviderLaunchTarget> {
-        let provider_id = provider_id.to_owned();
-        Box::pin(async move { self.resolve(&provider_id).await })
-    }
-}
+use super::{ProviderService, support::provider_launch_application_error};
+use crate::models::providers::{
+    ChangeProviderRelease, ChangeProviderSourceChecks, ChangeProviderSourceTrust,
+    ChangeProviderUpdatePolicy, InspectProviderRelease, InstallProvider, Provider,
+    ProviderApiFuture, ProviderInstallation, ProviderRegistryApi, ProviderReleaseInspection,
+    ProviderSource, RefreshProviderSource, RemoveProvider, RemoveProviderSource,
+    TrustProviderSource,
+};
 
 impl ProviderRegistryApi for ProviderService {
     fn provider_history(
         &self,
         provider_id: String,
     ) -> ProviderApiFuture<'_, Vec<ProviderInstallation>> {
-        Box::pin(async move { self.history(&provider_id).await })
+        Box::pin(async move { self.store.history(&provider_id).await })
     }
 
     fn ensure_provider_installed(&self, provider_id: &str) -> ProviderApiFuture<'_, ()> {
         let provider_id = provider_id.to_owned();
         Box::pin(async move {
-            self.registry
+            self.store
                 .resolve(&provider_id)
                 .await
                 .map(|_| ())
@@ -27,7 +27,7 @@ impl ProviderRegistryApi for ProviderService {
     }
 
     fn list_provider_sources(&self) -> ProviderApiFuture<'_, Vec<ProviderSource>> {
-        Box::pin(self.registry.sources())
+        Box::pin(self.store.sources())
     }
 
     fn trust_provider_source(
@@ -36,7 +36,7 @@ impl ProviderRegistryApi for ProviderService {
     ) -> ProviderApiFuture<'_, ProviderSource> {
         Box::pin(async move {
             let source_id = command.source_id;
-            let result = self.registry.trust_source(command).await;
+            let result = self.trust_source(command).await;
             match &result {
                 Ok(source) => tracing::info!(
                     provider.source.id = %source_id,
@@ -59,14 +59,14 @@ impl ProviderRegistryApi for ProviderService {
         &self,
         command: ChangeProviderSourceTrust,
     ) -> ProviderApiFuture<'_, ProviderSource> {
-        Box::pin(self.registry.change_source_trust(command))
+        Box::pin(self.store.change_source_trust(command))
     }
 
     fn change_provider_source_checks(
         &self,
         command: ChangeProviderSourceChecks,
     ) -> ProviderApiFuture<'_, ProviderSource> {
-        Box::pin(self.registry.change_source_checks(command))
+        Box::pin(self.store.change_source_checks(command))
     }
 
     fn refresh_provider_source(
@@ -95,7 +95,7 @@ impl ProviderRegistryApi for ProviderService {
     fn remove_provider_source(&self, command: RemoveProviderSource) -> ProviderApiFuture<'_, ()> {
         Box::pin(async move {
             let source_id = command.source_id;
-            let result = self.registry.remove_source(command).await;
+            let result = self.store.delete_source(command).await;
             match &result {
                 Ok(()) => tracing::info!(
                     provider.source.id = %source_id,
@@ -119,7 +119,7 @@ impl ProviderRegistryApi for ProviderService {
     }
 
     fn list_providers(&self) -> ProviderApiFuture<'_, Vec<Provider>> {
-        Box::pin(self.registry.providers(None))
+        Box::pin(self.store.providers(None))
     }
 
     fn install_provider(&self, command: InstallProvider) -> ProviderApiFuture<'_, Provider> {
@@ -202,7 +202,7 @@ impl ProviderRegistryApi for ProviderService {
     fn remove_provider(&self, command: RemoveProvider) -> ProviderApiFuture<'_, ()> {
         Box::pin(async move {
             let provider_id = command.provider_id.clone();
-            let result = self.registry.remove_provider(command).await;
+            let result = self.store.delete(command).await;
             match &result {
                 Ok(()) => tracing::info!(provider.id = %provider_id, "provider removed"),
                 Err(error) => tracing::warn!(

@@ -17,7 +17,10 @@ use super::{
 use crate::{
     adapters::provider_oci::ArtifactMetadata,
     error::ApplicationError,
-    models::providers::{ProviderIdentity, ProviderLaunchError, ProviderLaunchTarget},
+    models::providers::{
+        ProviderFuture, ProviderIdentity, ProviderLaunchError, ProviderLaunchResolver,
+        ProviderLaunchTarget,
+    },
 };
 
 const RELEASE_DAMAGED: &str =
@@ -60,7 +63,8 @@ impl ProviderStore {
             .map_err(internal_error)?;
 
         let rows = sqlx::query_as::<_, StoredArtifactRow>(
-            "SELECT
+            r#"
+SELECT
     installation.artifact_id,
     installation.provider_id,
     installation.platform,
@@ -71,11 +75,10 @@ JOIN providers provider ON provider.provider_id = installation.provider_id
 WHERE
     installation.artifact_id
     IN (provider.artifact_id, provider.previous_artifact_id)
-",
+"#,
         )
         .fetch_all(&self.pool)
-        .await
-        .map_err(internal_error)?;
+        .await?;
         let mut usable = HashSet::new();
         let mut damaged_providers = Vec::new();
         for row in rows {
@@ -90,18 +93,18 @@ WHERE
             }
         }
         sqlx::query(
-            "UPDATE providers SET
-    last_update_error = CASE WHEN provider_id = ANY($1) THEN $2 END
+            r#"
+UPDATE providers SET
+    last_update_error = CASE WHEN provider_id = any($1) THEN $2 END
 WHERE
-    (provider_id = ANY($1) AND last_update_error IS DISTINCT FROM $2)
-    OR (provider_id <> ALL($1) AND last_update_error = $2)
-",
+    (provider_id = any($1) AND last_update_error IS DISTINCT FROM $2)
+    OR (provider_id <> all($1) AND last_update_error = $2)
+"#,
         )
         .bind(&damaged_providers)
         .bind(RELEASE_DAMAGED)
         .execute(&self.pool)
-        .await
-        .map_err(internal_error)?;
+        .await?;
 
         let artifacts = self.persistent_root.join("artifacts");
         ensure_plain_directory(&artifacts)
@@ -125,7 +128,7 @@ WHERE
         Ok(())
     }
 
-    pub(super) async fn resolve(
+    pub(crate) async fn resolve(
         &self,
         provider_id: &str,
     ) -> Result<ProviderLaunchTarget, ProviderLaunchError> {
@@ -134,7 +137,8 @@ WHERE
             .await
             .map_err(|error| ProviderLaunchError::Registry(error.to_string()))?;
         let row = sqlx::query_as::<_, LaunchArtifactRow>(
-            "SELECT
+            r#"
+SELECT
     installation.artifact_id,
     installation.version,
     installation.platform,
@@ -147,7 +151,7 @@ JOIN
     ON installation.artifact_id = provider.artifact_id
 JOIN provider_sources source ON source.id = provider.source_id
 WHERE provider.provider_id = $1
-",
+"#,
         )
         .bind(provider_id)
         .fetch_optional(&self.pool)
@@ -157,7 +161,7 @@ WHERE provider.provider_id = $1
         if !row.trusted {
             return Err(invalid_artifact(
                 provider_id,
-                "provider source execution trust is not active",
+                "This source does not have permission to run providers.",
             ));
         }
         self.validate_artifact_metadata(provider_id, &row.version, row.metadata)
@@ -171,9 +175,8 @@ WHERE provider.provider_id = $1
         let working_directory = self
             .materialize(row.artifact_id, &row.binary_digest, provider_id)
             .await?;
-        let identity = ProviderIdentity::parse(provider_id).map_err(|_| {
-            invalid_artifact(provider_id, "provider identity is not source-qualified")
-        })?;
+        let identity = ProviderIdentity::parse(provider_id)
+            .map_err(|_| invalid_artifact(provider_id, "The provider ID is missing its source."))?;
         Ok(ProviderLaunchTarget {
             provider_id: provider_id.to_owned(),
             published_id: identity.published_id,
@@ -227,7 +230,7 @@ WHERE provider.provider_id = $1
             let _ = tokio::fs::remove_dir_all(&staging).await;
             return Err(invalid_artifact(
                 provider_id,
-                "materialized provider binary failed verification",
+                "The provider executable failed verification.",
             ));
         }
         tokio::fs::rename(&staging, &destination).await?;
@@ -274,9 +277,16 @@ WHERE provider.provider_id = $1
         }
     }
 
-    pub(super) fn artifact_directory(&self, artifact_id: Uuid) -> PathBuf {
+    pub(crate) fn artifact_directory(&self, artifact_id: Uuid) -> PathBuf {
         self.persistent_root
             .join("artifacts")
             .join(artifact_id.to_string())
+    }
+}
+
+impl ProviderLaunchResolver for ProviderStore {
+    fn resolve_provider(&self, provider_id: &str) -> ProviderFuture<'_, ProviderLaunchTarget> {
+        let provider_id = provider_id.to_owned();
+        Box::pin(async move { self.resolve(&provider_id).await })
     }
 }

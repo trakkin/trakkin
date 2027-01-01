@@ -6,6 +6,7 @@ use sigstore_verify::{
     types::{PayloadBytes, pae},
 };
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use super::*;
 use crate::{
@@ -100,9 +101,9 @@ fn rotation_requires_a_bounded_set_of_distinct_exact_identities() {
         issuer: ISSUER.into(),
         identities,
     };
-    let current = official(OFFICIAL_SOURCE).unwrap();
+    let current = ProviderPublisher::official(ProviderPublisher::OFFICIAL_SOURCE).unwrap();
     validate(&current).unwrap();
-    assert!(official(Uuid::nil()).is_none());
+    assert!(ProviderPublisher::official(Uuid::nil()).is_none());
     validate(&keyless(vec![IDENTITY.into(), format!("{IDENTITY}-next")])).unwrap();
     for invalid in [
         vec![],
@@ -162,6 +163,7 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
         signed_bundle(&key, REPOSITORY, &books),
         signed_bundle(&key, REPOSITORY, &music),
     ]));
+    let service = ProviderService::new(registry.clone());
     let add = async |repository: &str, publisher: ProviderPublisher| {
         let command = TrustProviderSource {
             source_id: Uuid::new_v4(),
@@ -171,14 +173,14 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
             trust_execution: true,
             trusted_at: OffsetDateTime::now_utc(),
         };
-        registry.trust_source(command).await.unwrap()
+        service.trust_source(command).await.unwrap()
     };
     let other = add("registry.example.org/other", workflow(ISSUER, IDENTITY)).await;
     let source = add(REPOSITORY, public_key(&key)).await;
     assert_eq!(source.publisher, Some(public_key(&key)));
     let verify = async |source: &ProviderSource, owner: Uuid, name: &str, digest: &str| {
         let provider = format!("{owner}/{name}");
-        registry.verify_publisher(source, &provider, digest).await
+        service.verify_publisher(source, &provider, digest).await
     };
     let fingerprint = Sha256::digest(key.public_key_der().unwrap().as_bytes());
     let expected = format!("Public key SHA-256: {}", hex::encode(fingerprint));
@@ -200,7 +202,7 @@ async fn one_publisher_covers_every_provider_in_its_source_only() {
     let command = RemoveProviderSource {
         source_id: other.id,
     };
-    registry.remove_source(command).await.unwrap();
+    registry.delete_source(command).await.unwrap();
     assert_eq!(registry.sources().await.unwrap(), [source]);
 }
 

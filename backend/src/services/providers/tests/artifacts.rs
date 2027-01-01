@@ -6,7 +6,7 @@ use std::{
 
 use sqlx::postgres::PgPoolOptions;
 
-use crate::services::providers::*;
+use super::*;
 
 #[tokio::test]
 async fn only_one_registry_changes_installations_at_a_time() {

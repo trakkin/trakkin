@@ -1,7 +1,21 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-use super::*;
+use std::path::Path;
+
+use semver::Version;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use sqlx::FromRow;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use uuid::Uuid;
+
+use super::{PROVIDER_EXECUTABLE, PreparedArtifact, ProviderStore, internal_error};
+use crate::{
+    adapters::{oci::valid_digest, provider_oci::PulledProviderArtifact},
+    error::{ApplicationError, ApplicationErrorCode},
+    models::providers::{ChangeProviderRelease, ProviderIdentity, ProviderSource},
+};
 
 #[derive(FromRow)]
 struct PreviousArtifactRow {
@@ -14,7 +28,7 @@ struct PreviousArtifactRow {
 }
 
 impl ProviderStore {
-    pub(super) async fn pull_artifact(
+    pub(crate) async fn pull_artifact(
         &self,
         source: &ProviderSource,
         provider_id: &str,
@@ -24,7 +38,7 @@ impl ProviderStore {
         ProviderIdentity::parse_for_source(provider_id, source.id).map_err(|_| {
             ApplicationError::new(
                 ApplicationErrorCode::ProviderConflict,
-                "provider identity does not match the approved source",
+                "The provider ID doesn't match the approved source.",
             )
         })?;
         let artifact = self
@@ -37,7 +51,7 @@ impl ProviderStore {
         {
             return Err(ApplicationError::new(
                 ApplicationErrorCode::InvalidProviderData,
-                "candidate bytes do not match the approved digest",
+                "The downloaded provider doesn't match the approved digest.",
             ));
         }
         self.validate_artifact_metadata(
@@ -50,24 +64,24 @@ impl ProviderStore {
     }
 
     /// Stages the previous release from disk, so going back to it works without its registry.
-    pub(super) async fn prepare_previous(
+    pub(crate) async fn prepare_previous(
         &self,
         command: &ChangeProviderRelease,
         previous_artifact_id: Option<Uuid>,
     ) -> Result<Option<PreparedArtifact>, ApplicationError> {
         let Some(previous) = sqlx::query_as::<_, PreviousArtifactRow>(
-            "SELECT
+            r#"
+SELECT
     artifact_id, platform, index_digest, binary_digest, metadata, publisher
 FROM provider_installations
 WHERE artifact_id = $1 AND version = $2 AND index_digest = $3
-",
+"#,
         )
         .bind(previous_artifact_id)
         .bind(&command.version)
         .bind(&command.index_digest)
         .fetch_optional(&self.pool)
-        .await
-        .map_err(internal_error)?
+        .await?
         else {
             return Ok(None);
         };
@@ -110,7 +124,7 @@ WHERE artifact_id = $1 AND version = $2 AND index_digest = $3
         }))
     }
 
-    pub(super) async fn stage_artifact(
+    pub(crate) async fn stage_artifact(
         &self,
         artifact_id: Uuid,
         binary: &[u8],
@@ -134,7 +148,7 @@ WHERE artifact_id = $1 AND version = $2 AND index_digest = $3
         {
             return Err(ApplicationError::new(
                 ApplicationErrorCode::ProviderConflict,
-                "provider artifact ID already exists",
+                "A release with this artifact ID already exists.",
             ));
         }
         tokio::fs::create_dir(&staging)
@@ -159,7 +173,7 @@ WHERE artifact_id = $1 AND version = $2 AND index_digest = $3
         Ok(())
     }
 
-    pub(super) async fn artifact_usable(
+    pub(crate) async fn artifact_usable(
         &self,
         artifact_id: Uuid,
         platform: &str,
@@ -169,7 +183,7 @@ WHERE artifact_id = $1 AND version = $2 AND index_digest = $3
             && artifact_matches(&self.artifact_directory(artifact_id), binary_digest).await?)
     }
 
-    pub(super) async fn remove_artifact(&self, artifact_id: Uuid) {
+    pub(crate) async fn remove_artifact(&self, artifact_id: Uuid) {
         for path in [
             self.artifact_directory(artifact_id),
             self.runtime_root.join(artifact_id.to_string()),
@@ -181,7 +195,7 @@ WHERE artifact_id = $1 AND version = $2 AND index_digest = $3
     }
 }
 
-pub(super) async fn artifact_matches(
+pub(crate) async fn artifact_matches(
     directory: &Path,
     digest: &str,
 ) -> Result<bool, std::io::Error> {

@@ -1,8 +1,9 @@
 use std::sync::atomic::Ordering;
 
 use super::fixtures::{Harness, VERSIONS};
+use super::*;
 use crate::{
-    models::providers::RemoveProviderSource, runtime::dump, services::providers::*,
+    models::providers::RemoveProviderSource, runtime::dump,
     storage::connections::ConnectionMasterKey,
 };
 
@@ -65,7 +66,10 @@ async fn any_release_can_become_active_while_two_copies_stay_on_disk() {
     };
     harness.management.remove_provider(remove).await.unwrap();
     assert_eq!(harness.copies(), 0);
-    let removed = harness.management.history(&harness.provider_id).await;
+    let removed = harness
+        .management
+        .provider_history(harness.provider_id.clone())
+        .await;
     assert_eq!(
         removed.unwrap_err().code,
         ApplicationErrorCode::ProviderNotFound
@@ -85,7 +89,7 @@ async fn rejected_releases_leave_the_installed_one_active() {
     assert!(mislabelled.is_err());
     harness.set_policy(ProviderUpdatePolicy::Pinned).await;
     let pinned = harness.change("1.2.0", &newer).await.unwrap_err();
-    assert!(pinned.message.contains("Unpin"));
+    assert_eq!(pinned.code, ApplicationErrorCode::ProviderConflict);
     assert_eq!(harness.copies(), 1);
     assert_eq!(harness.versions().await, ["1.1.0"]);
     let current = harness

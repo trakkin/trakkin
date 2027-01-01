@@ -1,10 +1,8 @@
 use std::{fs, os::unix::fs::PermissionsExt};
 
 use super::fixtures;
-use crate::{
-    services::providers::*,
-    testing::{TestDatabase, providers},
-};
+use super::*;
+use crate::testing::{TestDatabase, providers};
 
 #[tokio::test]
 async fn reconciliation_keeps_selected_releases_and_blocks_missing_or_damaged_ones() {

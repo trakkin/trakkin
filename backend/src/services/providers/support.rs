@@ -1,4 +1,17 @@
-use super::*;
+use std::collections::BTreeMap;
+
+use semver::Version;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+use super::publisher;
+use crate::{
+    adapters::{oci::valid_digest, provider_oci::InspectedProviderArtifact},
+    error::{ApplicationError, ApplicationErrorCode},
+    models::providers::{
+        AvailableProvider, ProviderLaunchError, ProviderMaintainer, ProviderReleaseCompatibility,
+        ProviderReleaseInspection, TrustProviderSource,
+    },
+};
 
 pub(super) fn latest_release(
     available_providers: &[AvailableProvider],
@@ -22,10 +35,10 @@ pub(super) fn validate_source(command: &TrustProviderSource) -> Result<(), Appli
     {
         return Err(ApplicationError::field(
             ApplicationErrorCode::InvalidField,
-            "provider source is invalid",
+            "The provider source is invalid.",
             "repositoryUrl",
             "invalid_provider_repository_url",
-            "an OCI repository URL is required (HTTPS, or HTTP on loopback)",
+            "Enter an HTTPS repository URL. HTTP is allowed on loopback.",
         ));
     }
     if let Some(publisher) = &command.publisher {
@@ -40,10 +53,10 @@ pub(super) fn validate_index_digest(value: &str) -> Result<(), ApplicationError>
     }
     Err(ApplicationError::field(
         ApplicationErrorCode::InvalidField,
-        "provider request is invalid",
+        "The provider request is invalid.",
         "indexDigest",
         "invalid_provider_index_digest",
-        "provider index digest must be a lowercase SHA-256 digest",
+        "Use a lowercase SHA-256 digest for the provider index.",
     ))
 }
 
@@ -105,7 +118,7 @@ pub(super) fn inspection_snapshot(
     })
 }
 
-pub(super) fn valid_annotation(
+fn valid_annotation(
     annotations: &BTreeMap<String, String>,
     key: &str,
 ) -> Result<Option<String>, ApplicationError> {
@@ -118,10 +131,10 @@ pub(super) fn valid_annotation(
     Ok(Some(value.clone()))
 }
 
-pub(super) fn invalid_provider_annotation(error: impl std::fmt::Display) -> ApplicationError {
+fn invalid_provider_annotation(error: impl std::fmt::Display) -> ApplicationError {
     ApplicationError::new(
         ApplicationErrorCode::InvalidProviderData,
-        format!("provider OCI annotations are invalid: {error}"),
+        format!("The provider metadata is invalid. {error}"),
     )
 }
 
@@ -129,19 +142,19 @@ pub(super) fn parse_provider_version(value: &str) -> Result<Version, Application
     let version = Version::parse(value).map_err(|error| {
         ApplicationError::field(
             ApplicationErrorCode::InvalidField,
-            "provider request is invalid",
+            "The provider request is invalid.",
             "version",
             "invalid_provider_version",
-            format!("provider version must be valid SemVer: {error}"),
+            format!("Enter a valid semantic version. {error}"),
         )
     })?;
     if !version.build.is_empty() {
         return Err(ApplicationError::field(
             ApplicationErrorCode::InvalidField,
-            "provider request is invalid",
+            "The provider request is invalid.",
             "version",
             "invalid_provider_version",
-            "provider version must not contain build metadata",
+            "The provider version must not contain build metadata.",
         ));
     }
     Ok(version)
@@ -153,52 +166,24 @@ pub(super) fn ensure_supported_platform(platform: &str) -> Result<(), Applicatio
     } else {
         Err(ApplicationError::new(
             ApplicationErrorCode::InvalidRequest,
-            "provider installation is unsupported on this host platform",
+            "Provider installation isn't supported on this host.",
         ))
     }
 }
 
-pub(super) fn host_platform() -> String {
-    let architecture = match std::env::consts::ARCH {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        other => other,
-    };
-    format!("{}/{architecture}", std::env::consts::OS)
-}
-
-pub(super) fn has_database_code(error: &sqlx::Error, code: &str) -> bool {
-    error
-        .as_database_error()
-        .and_then(sqlx::error::DatabaseError::code)
-        .is_some_and(|candidate| candidate == code)
-}
-
-pub(super) fn provider_source_not_found() -> ApplicationError {
-    ApplicationError::new(
-        ApplicationErrorCode::ProviderNotFound,
-        "provider source was not found",
-    )
-}
-
-pub(super) fn provider_not_found() -> ApplicationError {
-    ApplicationError::new(
-        ApplicationErrorCode::ProviderNotFound,
-        "provider is not installed",
-    )
-}
-
 pub(super) fn provider_launch_application_error(error: ProviderLaunchError) -> ApplicationError {
-    let code = match error {
-        ProviderLaunchError::NotInstalled(_) => ApplicationErrorCode::ProviderNotFound,
-        ProviderLaunchError::InvalidInstallation { .. } => {
-            ApplicationErrorCode::InvalidProviderData
+    match error {
+        ProviderLaunchError::NotInstalled(_) => ApplicationError::new(
+            ApplicationErrorCode::ProviderNotFound,
+            "This provider is not installed.",
+        ),
+        ProviderLaunchError::InvalidInstallation { reason, .. } => {
+            ApplicationError::new(ApplicationErrorCode::InvalidProviderData, reason)
         }
-        ProviderLaunchError::Registry(_) | ProviderLaunchError::Storage(_) => {
-            ApplicationErrorCode::Internal
+        error @ (ProviderLaunchError::Registry(_) | ProviderLaunchError::Storage(_)) => {
+            crate::storage::providers::internal_error(error)
         }
-    };
-    ApplicationError::new(code, error.to_string())
+    }
 }
 
 pub(super) fn provider_update_error_message(error: &ApplicationError) -> String {
@@ -206,20 +191,4 @@ pub(super) fn provider_update_error_message(error: &ApplicationError) -> String 
         || error.message.clone(),
         |problem| format!("{}: {}", error.message, problem.message),
     )
-}
-
-pub(super) fn invalid_artifact(
-    provider_id: &str,
-    reason: impl Into<String>,
-) -> ProviderLaunchError {
-    ProviderLaunchError::InvalidInstallation {
-        provider_id: provider_id.to_owned(),
-        reason: reason.into(),
-    }
-}
-
-#[track_caller]
-pub(super) fn internal_error<E: std::fmt::Display>(_error: E) -> ApplicationError {
-    tracing::error!(error.kind = std::any::type_name::<E>(), location = %std::panic::Location::caller(), "provider registry operation failed");
-    ApplicationError::internal("provider registry failed")
 }

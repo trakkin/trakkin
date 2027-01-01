@@ -10,8 +10,7 @@ use crate::{
         providers::ProviderLaunchResolver,
     },
     runtime::diagnostics::with_request_id,
-    services::providers::ProviderStore,
-    storage::{connections::ConnectionError, discovery::DiscoveryStore},
+    storage::{connections::ConnectionError, discovery::DiscoveryStore, providers::ProviderStore},
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);

@@ -470,7 +470,8 @@ async fn revoke_during_preflight(
     use sha2::{Digest, Sha256};
     use trakkin::{
         models::providers::{ChangeProviderRelease, ProviderRegistryApi},
-        services::providers::{ProviderService, ProviderStore},
+        services::providers::ProviderService,
+        storage::providers::ProviderStore,
     };
     let root = &target.working_directory;
     let artifacts = root.join("artifacts");

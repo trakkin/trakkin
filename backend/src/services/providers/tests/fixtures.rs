@@ -16,14 +16,12 @@ use trakkin_provider_sdk::{
     read_launch_request, serve_provider,
 };
 
+use super::*;
 use crate::{
     adapters::provider_oci::{
         Attestations, ProviderArtifactFuture, ProviderInspectionFuture, ProviderReleasesFuture,
     },
-    services::providers::{
-        publisher::tests::{public_key, signed_bundle},
-        *,
-    },
+    services::providers::publisher::tests::{public_key, signed_bundle},
     testing::{TestDatabase, providers},
 };
 
@@ -92,7 +90,6 @@ impl Releases {
         let mut metadata = providers::metadata(KEY);
         metadata["version"] = version.into();
         metadata["protocol"] = protocol.into();
-        // The release is a script that runs this test program as the provider.
         let program = std::env::current_exe().unwrap();
         let module = module_path!().split_once("::").unwrap().1;
         let binary = format!(
@@ -302,7 +299,11 @@ VALUES ($1, $2, $3, current_timestamp)
     }
 
     pub(super) async fn versions(&self) -> Vec<String> {
-        let history = self.management.history(&self.provider_id).await.unwrap();
+        let history = self
+            .management
+            .provider_history(self.provider_id.clone())
+            .await
+            .unwrap();
         history.into_iter().map(|item| item.version).collect()
     }
 
@@ -312,7 +313,7 @@ VALUES ($1, $2, $3, current_timestamp)
     }
 }
 
-/// Not a test: the scripts of `Releases::publish` start it to serve the provider.
+/// Fixture releases use the test harness to run the provider in a separate process.
 #[tokio::test]
 async fn provider_program() {
     let Ok(version) = std::env::var(VERSION) else {

@@ -8,18 +8,14 @@ use sigstore_verify::{
     trust_root::{SIGSTORE_PRODUCTION_TRUSTED_ROOT, TrustedRoot},
     types::{Bundle, DerPublicKey, Sha256Hash, SignatureContent},
 };
-use uuid::Uuid;
 
-use super::{ProviderStore, support::internal_error};
+use super::ProviderService;
 use crate::{
     adapters::oci::parse_repository_url,
     error::{ApplicationError, ApplicationErrorCode},
     models::providers::{ProviderIdentity, ProviderPublisher, ProviderSource},
+    storage::providers::internal_error,
 };
-
-const OFFICIAL_SOURCE: Uuid = uuid::uuid!("714f3570-8870-4c39-a621-27fb1307b610");
-const OFFICIAL_IDENTITY: &str =
-    "https://github.com/trakkin/trakkin-providers/.github/workflows/publish.yaml@refs/heads/main";
 
 enum Signer {
     Keyless(Vec<(String, VerificationPolicy)>),
@@ -44,37 +40,6 @@ struct Subject {
 #[derive(Deserialize)]
 struct SubjectDigest {
     sha256: String,
-}
-
-pub(super) fn official(id: Uuid) -> Option<ProviderPublisher> {
-    (id == OFFICIAL_SOURCE).then(|| ProviderPublisher::Keyless {
-        issuer: "https://token.actions.githubusercontent.com".into(),
-        identities: vec![OFFICIAL_IDENTITY.into()],
-    })
-}
-
-fn invalid_publisher(path: &str, message: &str) -> ApplicationError {
-    ApplicationError::field(
-        ApplicationErrorCode::InvalidField,
-        "Invalid source publisher",
-        path,
-        "invalid_publisher",
-        message,
-    )
-}
-
-fn exact_https_uri(value: &str) -> bool {
-    value.len() <= 2048
-        && value.starts_with("https://")
-        && !value.contains(['*', '?', '#', '{', '}', '\\'])
-        && !value.contains(|c: char| c.is_whitespace() || c.is_control())
-        && url::Url::parse(value).is_ok_and(|url| {
-            url.host_str().is_some() && url.username().is_empty() && url.password().is_none()
-        })
-}
-
-pub(super) fn validate(publisher: &ProviderPublisher) -> Result<(), ApplicationError> {
-    Signer::parse(publisher).map(drop)
 }
 
 impl Signer {
@@ -166,6 +131,65 @@ impl Signer {
     }
 }
 
+impl ProviderService {
+    pub(super) async fn verify_publisher(
+        &self,
+        source: &ProviderSource,
+        provider_id: &str,
+        digest: &str,
+    ) -> Result<Option<String>, ApplicationError> {
+        ProviderIdentity::parse_for_source(provider_id, source.id).map_err(|_| unverified())?;
+        let Some(publisher) = &source.publisher else {
+            return Ok(None);
+        };
+        let signer = Signer::parse(publisher)?;
+        let repository = parse_repository_url(&source.repository_url).map_err(internal_error)?;
+        let bundles = tokio::time::timeout(
+            Duration::from_secs(15),
+            self.store
+                .artifact_source
+                .attestations(&source.repository_url, digest),
+        )
+        .await
+        .map_err(|_| attestations_unavailable())?
+        .map_err(|_| attestations_unavailable())?;
+        let digest = digest.to_owned();
+        tokio::task::spawn_blocking(move || {
+            bundles
+                .iter()
+                .find_map(|bytes| signer.verify(&repository.reference, &digest, bytes))
+        })
+        .await
+        .map_err(internal_error)?
+        .ok_or_else(unverified)
+        .map(Some)
+    }
+}
+
+fn invalid_publisher(path: &str, message: &str) -> ApplicationError {
+    ApplicationError::field(
+        ApplicationErrorCode::InvalidField,
+        "The source publisher is invalid.",
+        path,
+        "invalid_publisher",
+        message,
+    )
+}
+
+fn exact_https_uri(value: &str) -> bool {
+    value.len() <= 2048
+        && value.starts_with("https://")
+        && !value.contains(['*', '?', '#', '{', '}', '\\'])
+        && !value.contains(|c: char| c.is_whitespace() || c.is_control())
+        && url::Url::parse(value).is_ok_and(|url| {
+            url.host_str().is_some() && url.username().is_empty() && url.password().is_none()
+        })
+}
+
+pub(super) fn validate(publisher: &ProviderPublisher) -> Result<(), ApplicationError> {
+    Signer::parse(publisher).map(drop)
+}
+
 fn verify_keyless(
     policy: &VerificationPolicy,
     artifact: Sha256Hash,
@@ -192,40 +216,6 @@ fn attestations_unavailable() -> ApplicationError {
         ApplicationErrorCode::ProviderUnavailable,
         "Could not retrieve release attestations. Retry verification before installing this release.",
     )
-}
-
-impl ProviderStore {
-    pub(super) async fn verify_publisher(
-        &self,
-        source: &ProviderSource,
-        provider_id: &str,
-        digest: &str,
-    ) -> Result<Option<String>, ApplicationError> {
-        ProviderIdentity::parse_for_source(provider_id, source.id).map_err(|_| unverified())?;
-        let Some(publisher) = &source.publisher else {
-            return Ok(None);
-        };
-        let signer = Signer::parse(publisher)?;
-        let repository = parse_repository_url(&source.repository_url).map_err(internal_error)?;
-        let bundles = tokio::time::timeout(
-            Duration::from_secs(15),
-            self.artifact_source
-                .attestations(&source.repository_url, digest),
-        )
-        .await
-        .map_err(|_| attestations_unavailable())?
-        .map_err(|_| attestations_unavailable())?;
-        let digest = digest.to_owned();
-        tokio::task::spawn_blocking(move || {
-            bundles
-                .iter()
-                .find_map(|bytes| signer.verify(&repository.reference, &digest, bytes))
-        })
-        .await
-        .map_err(internal_error)?
-        .ok_or_else(unverified)
-        .map(Some)
-    }
 }
 
 #[cfg(all(test, unix, feature = "embedded-database"))]

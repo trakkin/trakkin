@@ -234,8 +234,7 @@ mod tests {
     use super::*;
     use crate::{
         models::{auth::ADMIN_ID, connections::ConnectionStatus},
-        services::providers::ProviderStore,
-        storage::connections::ConnectionMasterKey,
+        storage::{connections::ConnectionMasterKey, providers::ProviderStore},
         testing::{TestDatabase, connections},
     };
 

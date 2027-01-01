@@ -1,7 +1,7 @@
 use super::fixtures;
+use super::*;
 use crate::{
     models::providers::ChangeProviderUpdatePolicy,
-    services::providers::*,
     testing::{TestDatabase, providers},
 };
 

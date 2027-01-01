@@ -315,6 +315,19 @@ pub enum ProviderLaunchError {
     Storage(#[from] std::io::Error),
 }
 
+impl ProviderPublisher {
+    pub(crate) const OFFICIAL_SOURCE: Uuid = uuid::uuid!("714f3570-8870-4c39-a621-27fb1307b610");
+
+    const OFFICIAL_IDENTITY: &str = "https://github.com/trakkin/trakkin-providers/.github/workflows/publish.yaml@refs/heads/main";
+
+    pub(crate) fn official(id: Uuid) -> Option<Self> {
+        (id == Self::OFFICIAL_SOURCE).then(|| Self::Keyless {
+            issuer: "https://token.actions.githubusercontent.com".into(),
+            identities: vec![Self::OFFICIAL_IDENTITY.into()],
+        })
+    }
+}
+
 impl ProviderIdentity {
     pub fn qualified(&self) -> String {
         format!("{}/{}", self.source_id, self.published_id)

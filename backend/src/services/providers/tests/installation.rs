@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::fixtures::{self, KEY};
+use super::*;
 use crate::{
     adapters::provider_oci::{ProviderArtifactFuture, ProviderReleasesFuture},
-    services::providers::*,
     testing::{TestDatabase, providers},
 };
 

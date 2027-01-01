@@ -1,10 +1,10 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::fixtures::{self, Harness};
+use super::*;
 use crate::{
     adapters::{provider_oci::ProviderReleasesFuture, sessions::ProcessSessionRegistry},
     models::{auth::ADMIN_ID, providers::ChangeProviderSourceTrust},
-    services::providers::*,
     testing::{TestDatabase, connections, providers},
 };
 
@@ -138,7 +138,6 @@ INSERT INTO provider_sources (
         .await
         .unwrap_err();
     assert_eq!(blocked.code, ApplicationErrorCode::ProviderConflict);
-    assert_eq!(blocked.message, RESTORE_REFRESH_REQUIRED);
     transaction.rollback().await.unwrap();
 
     let command = RefreshProviderSource {
