@@ -45,6 +45,8 @@ export function instanceSettings(overrides: Partial<InstanceSettings> = {}): Ins
     bindAddress: "127.0.0.1:8725",
     bindAddressManaged: true,
     defaultBindAddress: "127.0.0.1:8725",
+    activePublicUrl: null,
+    publicUrl: null,
     publicUrlManaged: false,
     publicUrlRequired: false,
     authManaged: false,
