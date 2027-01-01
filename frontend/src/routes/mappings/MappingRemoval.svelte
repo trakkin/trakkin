@@ -1,6 +1,6 @@
 <script lang="ts">
 import { AlertDialog } from "@trakkin/svelte";
-import { onDestroy } from "svelte";
+import { onDestroy, untrack } from "svelte";
 import { ApiRequestError, getErrorMessage } from "#/lib/api/client.ts";
 import {
   deleteMapping,
@@ -16,7 +16,8 @@ type Props = {
   revert: boolean;
   fingerprint: string;
   onremoved: (state: MappingState) => void;
-  onreload: () => Promise<unknown>;
+  /** Loads the current mappings and returns their fingerprint. */
+  onreload: () => Promise<string | undefined>;
   onrestorefocus: (event: Event) => void;
 };
 
@@ -25,9 +26,12 @@ let { open = $bindable(), claim, revert, fingerprint, onremoved, onreload, onres
 const lifetime = new AbortController();
 let busy = $state(false);
 let error = $state("");
+let expectedFingerprint = "";
 
 $effect(() => {
-  if (open) error = "";
+  if (!open) return;
+  error = "";
+  expectedFingerprint = untrack(() => fingerprint);
 });
 
 onDestroy(() => lifetime.abort());
@@ -38,11 +42,12 @@ async function remove() {
   error = "";
   try {
     const change = revert ? revertMapping : deleteMapping;
-    onremoved(await change(claim.claimId, { expectedFingerprint: fingerprint }, { signal: lifetime.signal }));
+    onremoved(await change(claim.claimId, { expectedFingerprint }, { signal: lifetime.signal }));
     open = false;
   } catch (cause) {
     error = getErrorMessage(cause, revert ? "Couldn't revert this mapping." : "Couldn't delete this mapping.");
-    if (cause instanceof ApiRequestError && cause.code === "mappings_changed") void onreload();
+    if (cause instanceof ApiRequestError && cause.code === "mappings_changed")
+      expectedFingerprint = (await onreload()) ?? expectedFingerprint;
   } finally {
     busy = false;
   }

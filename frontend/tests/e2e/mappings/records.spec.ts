@@ -274,7 +274,9 @@ test("a page from a changed catalog restarts the list", async ({ page }) => {
   await expect(next).toBeDisabled();
 });
 
-test("a deletion applies to the revision that was confirmed, not to a later one", async ({ page }) => {
+test("a deletion applies to the revision that was confirmed and can be confirmed again after a change", async ({
+  page,
+}) => {
   const refreshed = Promise.withResolvers<void>();
   const items = [claim("original", original, ["local"])];
   const writes: unknown[] = [];
@@ -287,7 +289,7 @@ test("a deletion applies to the revision that was confirmed, not to a later one"
     "GET /mappings": () => mappingPage(items, reads === 1 ? fingerprint : "fresh"),
     "DELETE /mappings/original": ({ body }) => {
       writes.push(body);
-      return conflict;
+      return writes.length === 1 ? conflict : state([], "deleted");
     },
   });
   await page.goto("/mappings");
@@ -298,8 +300,14 @@ test("a deletion applies to the revision that was confirmed, not to a later one"
   await mapping.getByRole("button", { name: "Delete mapping", exact: true }).click();
   refreshed.resolve();
   await expect(refresh).toBeEnabled();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Delete mapping", exact: true }).click();
-  await expect.poll(() => writes).toEqual([{ expectedFingerprint: fingerprint }]);
+  const confirmation = page.getByRole("alertdialog");
+  const confirm = confirmation.getByRole("button", { name: "Delete mapping", exact: true });
+  await confirm.click();
+  await expect(confirmation).toContainText("Mappings changed");
+  expect(writes).toEqual([{ expectedFingerprint: fingerprint }]);
+  await confirm.click();
+  await expect(confirmation).toHaveCount(0);
+  expect(writes).toEqual([{ expectedFingerprint: fingerprint }, { expectedFingerprint: "fresh" }]);
 });
 
 test("a local decision can be reverted to the shared record", async ({ page }) => {

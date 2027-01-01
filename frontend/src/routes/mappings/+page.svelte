@@ -58,7 +58,7 @@ let paging = $state(false);
 let pageError = $state("");
 let selected = $state.raw<MappingResult>();
 let busy = $state(false);
-let removal = $state.raw<{ claim: MappingResult; revert: boolean; fingerprint: string }>();
+let removal = $state.raw<{ claim: MappingResult; revert: boolean }>();
 let removeOpen = $state(false);
 const filters = $derived(mappingFilters(routePage.url.searchParams));
 const query = $derived({ ...filters, limit: pageLimit });
@@ -183,9 +183,9 @@ async function changeDecision(claim: MappingResult) {
 }
 
 function confirmRemoval(claim: MappingResult, revert: boolean) {
-  if (!mappingState || busy) return;
+  if (busy) return;
   focus.remember();
-  removal = { claim, revert, fingerprint: mappingState.fingerprint };
+  removal = { claim, revert };
   removeOpen = true;
 }
 </script>
@@ -362,7 +362,7 @@ function confirmRemoval(claim: MappingResult, revert: boolean) {
   bind:open={removeOpen}
   claim={removal?.claim}
   revert={!!removal?.revert}
-  fingerprint={removal?.fingerprint ?? ""}
+  fingerprint={mappingState?.fingerprint ?? ""}
   onremoved={changed}
   onreload={loadState}
   onrestorefocus={focus.restore}
