@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    SECOND_PART, Scenario,
+    Details, SECOND_PART, Scenario,
     Service::{self, AnimeTracker, BookTracker, GameTracker, MediaServer, TvTracker},
     Universe,
 };
@@ -40,6 +40,7 @@ pub struct Entry {
     pub id: u32,
     pub title: String,
     pub year: u32,
+    pub details: Option<Details>,
     pub color: u32,
     pub scale: u32,
     pub total: u32,
@@ -121,7 +122,7 @@ impl Universe {
             return 0;
         }
         match service {
-            MediaServer => 25,
+            MediaServer => self.server_length(),
             AnimeTracker => self.tracked() + u32::from(self.split()),
             _ => self.tracked(),
         }
@@ -145,14 +146,11 @@ impl Universe {
         if id == 0 || (!extra && id > maximum) {
             return None;
         }
-        let work = if extra || service == MediaServer {
-            1
-        } else {
-            id
-        };
-        let mut title = self.title(work);
+        let work = self.work(service, id);
+        let mut title = work.map_or_else(|| self.title(id), |work| work.title.clone());
+        let year = work.map_or_else(|| self.year(id), |work| work.year);
         let mut scale = 1;
-        let mut units = 24;
+        let units = work.map_or(24, |work| work.units);
         let mut status = "active";
         let mut passes = 0;
         let mut progress = match service {
@@ -170,28 +168,23 @@ impl Universe {
                     1
                 }
             }
-            MediaServer => u32::from(id > 1 && id <= 16),
+            MediaServer if work?.details.kind == "episode" => u32::from(id <= 16),
+            MediaServer => {
+                if id.is_multiple_of(3) {
+                    units
+                } else {
+                    0
+                }
+            }
             BookTracker | GameTracker => (self.random(id) % 20) as u32,
         };
         match service {
-            MediaServer if id > 1 => {
-                units = 1;
-                title = format!("Episode {} \u{b7} {}", id - 1, self.title(id + 7));
-            }
-            AnimeTracker if work == 1 && self.split() => {
-                units = 12;
-                title += if extra {
-                    " \u{b7} Part II"
-                } else {
-                    " \u{b7} Part I"
-                };
-            }
             TvTracker | AnimeTracker if id == 2 && self.includes(Scenario::Repeats) => {
                 passes = 1;
                 (status, progress) = if service == TvTracker {
                     ("repeating", 2)
                 } else {
-                    ("completed", 24)
+                    ("completed", units)
                 };
             }
             TvTracker | AnimeTracker if id == 3 && self.includes(Scenario::Fractional) => {
@@ -202,11 +195,14 @@ impl Universe {
                 };
             }
             BookTracker => {
-                title += " \u{b7} Illustrated edition";
+                if work.is_none() {
+                    title += " \u{b7} Illustrated edition";
+                }
                 scale = 4;
-                progress *= scale;
+                progress = progress.min(units - 1) * scale;
             }
             GameTracker => title += " \u{b7} Expedition",
+            TvTracker => progress = progress.min(units - 1),
             _ => {}
         }
         Some(Entry {
@@ -214,7 +210,8 @@ impl Universe {
             title,
             scale,
             total: units * scale,
-            year: self.year(work),
+            year,
+            details: work.map(|work| work.details.clone()),
             color: self.color(id),
             tracked: (extra || service == MediaServer || id <= self.tracked())
                 && !(service == AnimeTracker && id == 4 && self.includes(Scenario::Missing)),
@@ -232,7 +229,7 @@ impl Universe {
                 (TvTracker, 3) => "Watch the end credits.\nThere's a scene after the music stops.",
                 (AnimeTracker, 3) => "Revisit the opening scene.",
                 (TvTracker, 6) => "Recommended by Sam for movie night.",
-                (BookTracker, 1) => "Compare the maps at the front and back.",
+                (BookTracker, 1) => "Try the recipes in the first volume.",
                 (GameTracker, 1) => "Return to the lighthouse with the brass key.",
                 _ => "",
             }

@@ -5,21 +5,29 @@ import { expect, test, type Page } from "#tests/support/app.ts";
 import { catalogEntry, catalogPage, libraryPage, noArtwork } from "#tests/support/catalog.ts";
 import { connection, library, libraryId, profile, scan } from "#tests/support/connections.ts";
 import { destinationId, policy, runDetail } from "#tests/support/synchronization.ts";
+import catalog from "../../../crates/trakkin-fixtures/src/catalog.json" with { type: "json" };
 
 const output = "../.cache/docs-media";
 const now = Date.parse("2026-04-09T18:25:00Z");
+const shows = [...catalog.anime, ...catalog.video.filter((entry) => entry.kind === "series")];
 const series = [
-  "Harbor Lights",
-  "High Water",
-  "Solstice",
-  "A Quiet Orbit",
-  "Night Train",
-  "Paper Sky",
-  "Northstar",
-  "After the Rain",
-  "The Cartographers",
-  "Golden Orchard",
-];
+  "Delicious in Dungeon",
+  "Severance",
+  "Cowboy Bebop",
+  "Arcane",
+  "Vinland Saga",
+  "The Last of Us",
+  "Steins;Gate",
+  "Dark",
+  "The Case Study of Vanitas",
+  "Breaking Bad",
+].map((title) => {
+  const entry = shows.find((show) => show.title === title);
+  if (!entry) throw new Error("Missing demo series: " + title);
+  return entry;
+});
+const artwork = (index: number) => ({ ...noArtwork, portrait: "/covers/" + index });
+
 const connections = [
   connection({
     displayName: "Living room",
@@ -44,7 +52,7 @@ function episodes(value: number): FieldValue {
 
 const write: WriteDetail = {
   id: "progress",
-  artwork: noArtwork,
+  artwork: artwork(0),
   attempts: 0,
   position: [],
   sourcePosition: [],
@@ -58,11 +66,11 @@ const write: WriteDetail = {
     effects: [],
     fields: [episodes(8)],
     interpretation: "progress",
-    itemKey: "harbor",
+    itemKey: "0",
     operation: "update",
     origin: "policy",
     references: [],
-    title: series[0],
+    title: series[0].title,
   },
 };
 const preview = runDetail({
@@ -83,26 +91,22 @@ async function capture(page: Page, name: string) {
 test.beforeEach(async ({ page }) => {
   await mkdir(output, { recursive: true });
   await page.clock.setFixedTime(now);
+  await page.route("**/covers/*", async (route) => {
+    const index = Number(route.request().url().split("/").at(-1));
+    const response = await route.fetch({ url: series[index].image, maxRetries: 2 });
+    await route.fulfill({ response });
+  });
 });
 
 test("browse the source library", async ({ page }) => {
-  const entries = series.map((title, index) =>
-    catalogEntry(title, String(index), true, {
-      ...noArtwork,
-      portrait: "/covers/" + index,
-    }),
-  );
-  await page.route("**/covers/*", async (route) => {
-    const index = Number(route.request().url().split("/").at(-1));
-    await route.fulfill({ contentType: "image/svg+xml", body: poster(index) });
-  });
+  const entries = series.map(({ title }, index) => catalogEntry(title, String(index), true, artwork(index)));
   await mockApi(page, {
     "GET /connections": connections,
     "GET /libraries/*/items": catalogPage(entries),
     "GET /libraries/*/scans/latest": scan({ itemCount: entries.length }),
   });
   await page.goto(libraryPage);
-  await expect(page.getByText(series[0]).first()).toBeVisible();
+  await expect(page.getByText(series[0].title).first()).toBeVisible();
   await capture(page, "catalog");
 });
 
@@ -134,31 +138,8 @@ test("set the direction and preview episode progress", async ({ page }) => {
   await page.goto("/synchronization");
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: saved.draft.name });
-  await dialog.getByRole("button", { name: series[0] }).click();
+  await dialog.getByRole("button", { name: series[0].title }).click();
   await expect(dialog.getByRole("button", { name: "Approve all changes", exact: true })).toBeEnabled();
   await page.setViewportSize({ width: 980, height: 490 });
   await capture(page, "preview");
 });
-
-// Original covers keep the demo library independent of artwork services.
-function poster(index: number) {
-  const hue = (index * 143 + 202) % 360;
-  const sky = (hue + 65) % 360;
-  const layers = [0, 1, 2, 3].map((layer) => {
-    const y = 175 + layer * 34;
-    const ridge = Array.from({ length: 11 }, (_, i) =>
-      [i * 20, Math.round(y + Math.sin(i * 0.75 + index + layer * 2) * 26 + Math.sin(i * 2 + index) * 8)].join(","),
-    );
-    return `<polygon fill="hsl(${hue},46%,${41 - layer * 10}%)" points="0,300 ${ridge.join(" ")} 200,300"/>`;
-  });
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300">
-    <linearGradient id="sky" x2="0" y2="1">
-      <stop stop-color="hsl(${hue},60%,15%)"/>
-      <stop offset=".6" stop-color="hsl(${sky},85%,75%)"/>
-    </linearGradient>
-    <rect width="200" height="300" fill="url(#sky)"/>
-    <circle cx="${48 + ((index * 47) % 104)}" cy="${124 + ((index * 23) % 42)}" r="${25 + ((index * 17) % 36)}" fill="#fff0c6"/>
-    ${layers.join("")}
-    <text x="100" y="44" text-anchor="middle" font-family="sans-serif" font-size="13" letter-spacing="1" fill="white">${series[index].toUpperCase()}</text>
-  </svg>`;
-}

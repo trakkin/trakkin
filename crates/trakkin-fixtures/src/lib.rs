@@ -1,4 +1,5 @@
 pub mod art;
+mod catalog;
 #[cfg(feature = "corpus")]
 pub mod corpus;
 #[cfg(feature = "services")]
@@ -12,6 +13,7 @@ mod universe;
 #[cfg(feature = "services")]
 pub mod upstream;
 
+pub use catalog::Details;
 pub use openapi::assert_openapi;
 pub use scenarios::{Options, Scenario, Size, Universe};
 pub use universe::{Change, ChangeKind, Entry, Page, history};
@@ -87,7 +89,12 @@ impl Service {
     }
 
     pub fn reference(self, id: u32) -> String {
-        format!("{}://{}/{id}", self.id(), self.kind())
+        let kind = if self == Self::MediaServer && catalog::movie(id) {
+            "movie"
+        } else {
+            self.kind()
+        };
+        format!("{}://{kind}/{id}", self.id())
     }
 
     pub fn axis(self) -> &'static str {

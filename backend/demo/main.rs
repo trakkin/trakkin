@@ -1,6 +1,12 @@
-use std::{fs, fs::TryLockError, net::Ipv4Addr, path::Path, sync::Arc};
+use std::{fs, fs::TryLockError, net::Ipv4Addr, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, ensure};
+use axum::{
+    Router,
+    extract::{Path as Route, State},
+    http::{StatusCode, header},
+    routing::get,
+};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -16,12 +22,13 @@ use trakkin::{
     storage::{connections::ConnectionMasterKey, database::DatabaseRuntime},
 };
 use trakkin_fixtures::{
-    Options, SECOND_PART, SERVICES, Scenario, Service, Size, corpus,
+    Options, SECOND_PART, SERVICES, Scenario, Service, Size, Universe, corpus,
     git::GitService,
     registry::Registry,
     sandbox::{Sandbox, read, save},
     upstream::{Fault, Library},
 };
+use trakkin_provider_sdk::control::MAX_IMAGE_BYTES;
 use trakkin_web::PublicUrl;
 use uuid::Uuid;
 
@@ -184,6 +191,7 @@ async fn main() -> Result<()> {
     let services = library
         .router()
         .merge(registry.router())
+        .merge(artwork(world.clone())?)
         .merge(GitService::new(root.clone()).router("/corpus.git/{*path}"));
     let mut term = signal(SignalKind::terminate())?;
     let data = root.join("app");
@@ -248,6 +256,54 @@ async fn main() -> Result<()> {
     result?;
     cleared?;
     Ok(())
+}
+
+// The fixture providers only speak HTTP to the loopback services. Keep TLS and the
+// list of permitted artwork URLs on this side of the connection.
+fn artwork(world: Universe) -> Result<Router> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(4))
+        .build()?;
+    Ok(Router::new()
+        .route("/artwork/{service}/{id}", get(fetch_artwork))
+        .with_state((world, client)))
+}
+
+async fn fetch_artwork(
+    State((world, client)): State<(Universe, reqwest::Client)>,
+    Route((service, id)): Route<(Service, u32)>,
+) -> Result<impl axum::response::IntoResponse, StatusCode> {
+    let url = world.artwork(service, id).ok_or(StatusCode::NOT_FOUND)?;
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let kind = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .filter(|value| {
+            matches!(
+                value.as_bytes(),
+                b"image/jpeg" | b"image/png" | b"image/webp"
+            )
+        })
+        .cloned()
+        .ok_or(StatusCode::BAD_GATEWAY)?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?
+    {
+        if (bytes.len() + chunk.len()) as u64 > MAX_IMAGE_BYTES {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(([(header::CONTENT_TYPE, kind)], bytes))
 }
 
 /// Opens the demo's database, which starts without the official sources.

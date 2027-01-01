@@ -90,18 +90,25 @@ pub fn item(service: Service, entry: Entry) -> Item {
     let mut addresses = vec![ContentAddress::reference(&reference)];
     let mut alternates = Vec::new();
     let mut extents = Vec::new();
-    let episode = service == Service::MediaServer && id > 1;
+    let episode = entry
+        .details
+        .as_ref()
+        .is_some_and(|details| details.kind == "episode");
     if episode {
         addresses = vec![ContentAddress::selection(format!(
             "{} :: episode(episode={})",
             service.reference(1),
             id - 1
         ))];
-        fields.push(Observation::new(
-            field::Kind::Completed(()),
-            value::Kind::Flag(entry.progress > 0),
-        ));
-    } else if service != Service::MediaServer {
+    }
+    if service == Service::MediaServer {
+        if id != 1 {
+            fields.push(Observation::new(
+                field::Kind::Completed(()),
+                value::Kind::Flag(entry.progress == entry.total),
+            ));
+        }
+    } else {
         let axis = service.axis();
         addresses.push(ContentAddress::scaled_counter(
             &reference,
@@ -171,25 +178,22 @@ pub fn item(service: Service, entry: Entry) -> Item {
         }),
         artwork: Some(if episode {
             Artwork {
-                landscape: Some(format!("landscape/{}", entry.color)),
+                landscape: Some(format!("still/{id}")),
                 ..Default::default()
             }
         } else {
             Artwork {
-                portrait: Some(format!("portrait/{}", entry.color)),
+                portrait: Some(if entry.details.is_some() {
+                    format!("poster/{id}")
+                } else {
+                    format!("portrait/{}", entry.color)
+                }),
                 ..Default::default()
             }
         }),
         ..Default::default()
     };
-    for (name, label, value) in [
-        ("year", "Year", ScalarValue::Integer(entry.year.into())),
-        (
-            "type",
-            "Type",
-            ScalarValue::Text(if episode { "episode" } else { service.kind() }.into()),
-        ),
-    ] {
+    let mut add = |name: &str, label: &str, value: ScalarValue| {
         item.metadata.insert(
             name.into(),
             MetadataField {
@@ -197,6 +201,25 @@ pub fn item(service: Service, entry: Entry) -> Item {
                 values: vec![value.into()],
             },
         );
+    };
+    add("year", "Year", ScalarValue::Integer(entry.year.into()));
+    if let Some(details) = entry.details {
+        add("type", "Type", ScalarValue::Text(details.kind));
+        if let Some(title) = details.native {
+            add("native_title", "Original title", ScalarValue::Text(title));
+        }
+        if let Some(minutes) = details.minutes {
+            add(
+                "runtime",
+                "Runtime (minutes)",
+                ScalarValue::Integer(minutes.into()),
+            );
+        }
+        if let Some(volumes) = details.volumes {
+            add("volumes", "Volumes", ScalarValue::Integer(volumes.into()));
+        }
+    } else {
+        add("type", "Type", ScalarValue::Text(service.kind().into()));
     }
     item
 }

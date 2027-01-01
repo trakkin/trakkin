@@ -43,7 +43,7 @@ pub fn generate(root: &Path, world: &Universe, editorial: bool) -> Result<()> {
                 if id == 1 && world.split() {
                     writeln!(
                         file,
-                        "# The Last Meridian, split into two parts\n\
+                        "# One series split into two parts\n\
                          {tv} :: episode(episode=1..12) <=> {first} :: episode(episode=1..12)\n\n\
                          {tv} :: episode(episode=13..24) <=> {second} :: episode(episode=1..12)\n",
                         tv = TvTracker.reference(1),
@@ -88,7 +88,7 @@ pub fn correct(root: &Path) -> Result<()> {
         }
     }
     write_shard(&path, &text)?;
-    commit(root, "data(demo): change Lost in Transit mapping")
+    commit(root, "data(demo): correct the seventh mapping")
 }
 
 pub fn checkout(root: &Path) -> Result<Corpus> {
@@ -157,8 +157,9 @@ fn commit(root: &Path, message: &str) -> Result<()> {
 
 fn pair(id: u32, other: Service) -> String {
     let (left, right) = (TvTracker.reference(id), other.reference(id));
+    let episodes = crate::catalog::episodes(id);
     format!(
-        "{left} <=> {right}\n\n{left} :: episode(episode=1..24) <=> {right} :: episode(episode=1..24)\n\n"
+        "{left} <=> {right}\n\n{left} :: episode(episode=1..{episodes}) <=> {right} :: episode(episode=1..{episodes})\n\n"
     )
 }
 

@@ -76,6 +76,29 @@ impl Adapter {
             .map_err(unavailable)
     }
 
+    async fn artwork(&self, id: u32, limit: u64) -> Option<control::Image> {
+        let session = self.session.get()?;
+        let response = self
+            .http
+            .get(format!("{}/artwork/{}/{id}", session.base, SERVICE.slug()))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        let content_type = response
+            .headers()
+            .get("content-type")?
+            .to_str()
+            .ok()?
+            .to_owned();
+        let content = response.bytes().await.ok()?;
+        (content.len() as u64 <= limit).then(|| control::Image {
+            content: content.to_vec(),
+            content_type,
+        })
+    }
+
     async fn write_one(&self, write: &Write) -> Result<WriteResult> {
         let session = self.session.get().ok_or_else(Failure::unsupported)?;
         let change = catalog::change(SERVICE, write)?;
@@ -187,7 +210,7 @@ impl ControlProvider for Adapter {
                 display_name: match SERVICE {
                     Service::TvTracker => "Watchlist",
                     Service::AnimeTracker => "Anime List",
-                    Service::MediaServer => "TV Shows",
+                    Service::MediaServer => "Movies and TV",
                     Service::BookTracker => "Reading List",
                     Service::GameTracker => "Games",
                 }
@@ -209,10 +232,15 @@ impl ControlProvider for Adapter {
         let (shape, seed) = key.split_once('/').ok_or_else(Failure::unsupported)?;
         let seed = seed.parse().map_err(|_| Failure::unsupported())?;
         let (width, height) = match shape {
-            "portrait" => (120, 180),
-            "landscape" => (240, 135),
+            "poster" | "portrait" => (120, 180),
+            "still" => (240, 135),
             _ => return Err(Failure::unsupported()),
         };
+        if shape != "portrait"
+            && let Some(image) = self.artwork(seed, request.maximum_bytes).await
+        {
+            return Ok(image);
+        }
         Ok(control::Image {
             content: art::picture(seed, width, height).map_err(unavailable)?,
             content_type: "image/png".into(),
@@ -268,10 +296,18 @@ impl LibraryProvider for Adapter {
 
     async fn lookup(&self, library: Key, references: Vec<String>) -> Result<Matches> {
         self.check(&library)?;
-        let prefix = format!("{}://{}/", SERVICE.id(), SERVICE.kind());
         let ids = references
             .iter()
-            .map(|s| s.strip_prefix(&prefix).unwrap_or(""))
+            .map(|reference| {
+                reference
+                    .rsplit_once('/')
+                    .map(|(_, id)| id)
+                    .filter(|id| {
+                        id.parse()
+                            .is_ok_and(|id| SERVICE.reference(id) == *reference)
+                    })
+                    .unwrap_or("")
+            })
             .collect::<Vec<_>>();
         let rows: Vec<Option<Entry>> = self.post("read", ids).await?;
         Ok(Matches {
