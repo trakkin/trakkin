@@ -2,7 +2,17 @@
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
 import CheckCheck from "@lucide/svelte/icons/check-check";
 import GitCompare from "@lucide/svelte/icons/git-compare";
-import { Button, Chip, Dialog, Disclosure, EmptyState, LoadingState, Notice, Tabs } from "@trakkin/svelte";
+import {
+  Button,
+  Chip,
+  Dialog,
+  Disclosure,
+  EmptyState,
+  LoadingState,
+  MediaArtwork,
+  Notice,
+  Tabs,
+} from "@trakkin/svelte";
 import { countLabel, joined, sentenceLabel } from "@trakkin/svelte/format";
 import { refreshWhileVisible } from "@trakkin/svelte/polling";
 import { getAbortSignal, onDestroy } from "svelte";
@@ -20,6 +30,7 @@ import {
 import { latestRequest } from "#/lib/api/latest-request.ts";
 import type { LibraryDirectory } from "#/lib/api/library-directory.ts";
 import RecoveryAction from "#/lib/components/RecoveryAction.svelte";
+import { iconImages } from "#/lib/presentation/artwork.ts";
 import { libraryName } from "#/lib/presentation/connections.ts";
 import { strategies } from "#/lib/presentation/policy.ts";
 import { isActive, isPreparing, isReviewable } from "#/lib/presentation/synchronization.ts";
@@ -50,7 +61,7 @@ const reviewable = $derived(detail.run.writeCount > 0 && isReviewable(detail.run
 const activeSection = $derived(section ?? (!detail.run.writeCount && detail.run.findingCount ? "findings" : "changes"));
 const route = $derived(
   detail.route?.sources.length === 1 && detail.route.destinations.length === 1
-    ? [detail.route.sources[0], detail.route.destinations[0]].map((id) => libraryName(directory.byId.get(id)))
+    ? [detail.route.sources[0], detail.route.destinations[0]].map((id) => directory.byId.get(id))
     : undefined,
 );
 const impact = $derived(detail.impact);
@@ -125,6 +136,7 @@ function review(decision: ReviewDecision, write?: string) {
     libraries={directory.byId}
     busy={busy || paging}
     {nested}
+    single={detail.run.writeCount === 1}
     showRoute={!route && !nested}
     onresolve={(action) =>
       void perform((signal) =>
@@ -135,33 +147,53 @@ function review(decision: ReviewDecision, write?: string) {
 {/snippet}
 
 <section
-  class="flex min-h-0 flex-1 flex-col"
+  class="flex min-h-0 flex-auto flex-col"
   aria-label="Run details"
 >
   <Tabs.Root
     value={activeSection}
-    class="flex min-h-0 flex-1 flex-col"
+    class="flex min-h-0 flex-auto flex-col"
     onValueChange={changeSection}
   >
-    <div
-      class="flex shrink-0 flex-col border-b border-border-subtle px-(--dialog-padding) sm:flex-row-reverse sm:items-center sm:justify-between sm:gap-4"
-    >
+    <div class="shrink-0 border-b border-border-subtle px-(--dialog-padding)">
       {#if route}
-        <div class="flex min-w-0 items-center gap-2 pt-2.5 text-meta text-text-secondary sm:pt-0">
-          {#each route as library, index}
+        <div
+          class="flex items-center gap-3 pt-3 pb-1 sm:gap-5"
+          aria-label="Sync direction"
+        >
+          {#each route as entry, index}
             {#if index}
               <ArrowRight
-                size={14}
+                size={16}
                 class="shrink-0 text-text-muted"
                 aria-hidden="true"
-              /><span class="sr-only">to</span>
+              />
+              <span class="sr-only">to</span>
             {/if}
-            <span
-              class="truncate"
-              title={library}
-            >
-              {library}
-            </span>
+            {#if entry}
+              {const images = $derived(
+                iconImages(entry.library.icon, entry.connection.icon, entry.connection.providerIcon),
+              )}
+              <div
+                class="flex min-w-0 items-center gap-2.5"
+                title={libraryName(entry)}
+              >
+                {#if images.length}<MediaArtwork
+                    shape="square"
+                    frame="thumbnail"
+                    class="size-7 shrink-0 sm:size-8"
+                    {images}
+                  />{/if}
+                <div class="min-w-0">
+                  <p class="truncate text-label font-semibold">{entry.connection.displayName}</p>
+                  <p class="truncate text-meta text-text-muted">
+                    {joined(entry.library.displayName, entry.library.accountDisplayName)}
+                  </p>
+                </div>
+              </div>
+            {:else}
+              <p class="min-w-0 text-meta text-text-muted">Unavailable library</p>
+            {/if}
           {/each}
         </div>
       {/if}
@@ -191,13 +223,13 @@ function review(decision: ReviewDecision, write?: string) {
       </Tabs.List>
     </div>
     <div
-      class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      class="min-h-0 flex-auto overflow-y-auto overscroll-contain"
       bind:this={viewport}
     >
       <Tabs.Content
         flush
         value="changes"
-        class="pb-3"
+        class="pb-1"
       >
         {#if detail.run.writeCount && ["completed", "cancelled", "failed"].includes(detail.run.status)}
           <Disclosure
@@ -253,9 +285,6 @@ function review(decision: ReviewDecision, write?: string) {
         value="findings"
         class="space-y-3 p-(--dialog-padding)"
       >
-        {#if reviewable && detail.run.findingCount}
-          <p class="text-label text-text-secondary">These findings stay open when you approve changes.</p>
-        {/if}
         <FindingsPanel
           runId={detail.run.id}
           revision={detail.run.findingCount}
@@ -310,9 +339,14 @@ function review(decision: ReviewDecision, write?: string) {
   {#if active || reviewable}
     <Dialog.Footer>
       {#snippet feedback()}
-        {#if reviewable && impact?.pending}
+        {#if reviewable && impact?.pending && (summary || detail.run.findingCount)}
           <div class="max-h-[22dvh] space-y-1.5 overflow-y-auto">
-            {#if summary}<p class="mb-2 text-meta text-text-secondary">{summary}</p>{/if}
+            {#if summary}<p class="text-meta text-text-secondary">{summary}</p>{/if}
+            {#if detail.run.findingCount}
+              <p class="text-meta text-text-muted">
+                Approving changes leaves {countLabel(detail.run.findingCount, "finding")} open.
+              </p>
+            {/if}
             {#if impact.entryRemovals}
               <Notice
                 class="mb-2"
@@ -340,7 +374,14 @@ function review(decision: ReviewDecision, write?: string) {
       >
         Cancel run
       </Button>
-      {#if reviewable}
+      {#if reviewable && activeSection !== "changes"}
+        <Button
+          variant="primary"
+          onclick={() => changeSection("changes")}
+        >
+          Review changes
+        </Button>
+      {:else if reviewable}
         <Button
           variant="primary"
           class="max-sm:flex-1"
@@ -348,7 +389,7 @@ function review(decision: ReviewDecision, write?: string) {
           disabled={busy || impact?.pending === 0 || !!impact?.entryRemovals}
           onclick={() => review({ action: "approve" })}
         >
-          Approve all changes
+          {detail.run.writeCount === 1 && !impact?.entryRemovals ? "Approve change" : "Approve all changes"}
         </Button>
       {/if}
     </Dialog.Footer>

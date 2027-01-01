@@ -66,6 +66,7 @@ test("findings load when they are opened and an item can be mapped from there", 
   });
   await page.goto("/synchronization?tab=findings");
   const latest = page.getByRole("region", { name: "Latest findings" });
+  await expect(latest.getByRole("heading", { name: "Needs attention" })).toBeVisible();
   const summary = latest.getByRole("button", { name: /No destination match/ });
   await expect(summary).toContainText("2,051 items");
   expect(reads).toEqual([]);

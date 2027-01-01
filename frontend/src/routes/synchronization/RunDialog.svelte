@@ -29,9 +29,9 @@ const run = $derived(detail?.run);
   }}
 >
   <Dialog.Content
-    size="wide"
+    size={run && run.writeCount <= 1 && !run.findingCount ? "xl" : "wide"}
     expandable
-    class="not-data-dialog-sheet:h-[min(52rem,90dvh)]"
+    class="not-data-dialog-sheet:max-h-[90dvh]"
   >
     <Dialog.Header
       title={run?.name ?? "Synchronization run"}

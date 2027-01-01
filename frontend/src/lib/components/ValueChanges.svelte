@@ -1,9 +1,12 @@
 <script lang="ts">
 import ArrowRight from "@lucide/svelte/icons/arrow-right";
 
-type Props = { changes: { key: string; label: string; before?: string; after: string; cleared: boolean }[] };
+type Props = {
+  highlight?: boolean;
+  changes: { key: string; label: string; before?: string; after: string; cleared: boolean }[];
+};
 
-let { changes }: Props = $props();
+let { changes, highlight = false }: Props = $props();
 </script>
 
 {#if changes.length}
@@ -17,7 +20,7 @@ let { changes }: Props = $props();
       <div
         class={[
           "flex min-w-0 gap-x-3 gap-y-1 wrap-anywhere",
-          long ? "flex-col" : "flex-wrap items-baseline justify-between",
+          long ? "flex-col" : "flex-wrap items-center justify-between",
         ]}
       >
         <dt class="text-meta text-text-muted">{change.label}</dt>
@@ -39,7 +42,17 @@ let { changes }: Props = $props();
               class="shrink-0 self-center text-text-muted"
             />
           {/if}
-          <span class={["min-w-0 whitespace-pre-wrap", !long && "min-w-[2ch] text-right"]}>
+          <span
+            class={[
+              "min-w-0 whitespace-pre-wrap",
+              !long && "min-w-[2ch] text-right",
+              highlight &&
+                !long && [
+                  "rounded-control px-2 py-0.5 font-semibold",
+                  change.cleared ? "bg-warning/10 text-warning" : "bg-accent/10 text-accent",
+                ],
+            ]}
+          >
             <span class="sr-only">After:&nbsp;</span>{change.after}
           </span>
         </dd>

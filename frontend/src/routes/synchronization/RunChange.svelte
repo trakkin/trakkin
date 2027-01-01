@@ -22,11 +22,12 @@ type Props = {
   busy: boolean;
   showRoute: boolean;
   nested: boolean;
+  single: boolean;
   onresolve: (action: AttemptAction) => void;
   onreview: (decision: ReviewDecision) => void;
 };
 
-let { write, libraries, busy, showRoute, nested, onresolve, onreview }: Props = $props();
+let { write, libraries, busy, showRoute, nested, single, onresolve, onreview }: Props = $props();
 
 const tones: Partial<Record<WriteStatus, ChipTone>> = {
   queued: "info",
@@ -83,8 +84,8 @@ const warnings = $derived.by(() => {
 });
 </script>
 
-<li class={["min-w-0", expanded && "bg-surface-raised/50"]}>
-  <div class="interactive-row relative flex min-w-0 items-center gap-3 px-(--dialog-padding) py-2.5">
+<li class={["min-w-0", removing ? "bg-warning/5" : expanded && "bg-surface-raised/50"]}>
+  <div class="interactive-row relative flex min-w-0 items-center gap-3 px-(--dialog-padding) py-3.5">
     <RunArtwork
       artwork={write.artwork}
       {title}
@@ -152,7 +153,10 @@ const warnings = $derived.by(() => {
           </p>
         {/each}
       {:else}
-        <div class="w-fit max-w-full"><ValueChanges changes={visibleChanges} /></div>
+        <ValueChanges
+          changes={visibleChanges}
+          highlight
+        />
       {/if}
       {#if write.outcome === "unchanged"}
         <p class="text-meta text-text-muted">Already matched. No change to undo.</p>
@@ -226,34 +230,46 @@ const warnings = $derived.by(() => {
       id={detailsId}
       class="mx-(--dialog-padding) space-y-2 border-t border-border-subtle pt-2.5 pb-3"
     >
-      <div class="flex flex-wrap items-center gap-1.5 text-meta wrap-anywhere text-text-muted">
-        {#if document.origin !== "policy" || sources.length}
-          <span>
-            {document.origin === "edit"
-              ? "Catalog edit"
-              : document.origin === "recovery"
-                ? "Recovery"
-                : sources.join(", ")}
-          </span>
-          <ArrowRight
-            size={12}
-            aria-hidden="true"
-          /><span class="sr-only">to</span>
-        {/if}
-        {#if destination && document.operation !== "create"}
-          <a
-            class="inline-flex items-center gap-1 font-medium text-text-secondary hover:text-accent"
-            href={catalogHref(destination.connection.id, document.destination, document.itemKey)}
-          >
-            {libraryName(destination)}<ArrowUpRight
+      {#if showRoute || nested || document.origin !== "policy"}
+        <div class="flex flex-wrap items-center gap-1.5 text-meta wrap-anywhere text-text-muted">
+          {#if document.origin !== "policy" || sources.length}
+            <span>
+              {document.origin === "edit"
+                ? "Catalog edit"
+                : document.origin === "recovery"
+                  ? "Recovery"
+                  : sources.join(", ")}
+            </span>
+            <ArrowRight
               size={12}
               aria-hidden="true"
-            />
-          </a>
-        {:else}
-          <span>{libraryName(destination)}</span>
-        {/if}
-      </div>
+            /><span class="sr-only">to</span>
+          {/if}
+          {#if destination && document.operation !== "create"}
+            <a
+              class="inline-flex items-center gap-1 font-medium text-text-secondary hover:text-accent"
+              href={catalogHref(destination.connection.id, document.destination, document.itemKey)}
+            >
+              {libraryName(destination)}<ArrowUpRight
+                size={12}
+                aria-hidden="true"
+              />
+            </a>
+          {:else}
+            <span>{libraryName(destination)}</span>
+          {/if}
+        </div>
+      {:else if destination && document.operation !== "create"}
+        <a
+          class="inline-flex items-center gap-1 text-meta text-text-secondary hover:text-accent"
+          href={catalogHref(destination.connection.id, document.destination, document.itemKey)}
+        >
+          Open in catalog <ArrowUpRight
+            size={12}
+            aria-hidden="true"
+          />
+        </a>
+      {/if}
       {#if document.operation === "create" && write.status === "review"}
         <p class="text-meta text-text-secondary">
           The provider may set defaults for the new entry, including its list status.
@@ -309,12 +325,13 @@ const warnings = $derived.by(() => {
                 <Button
                   size="sm"
                   disabled={busy}
+                  variant="danger"
                   onclick={() => (confirming = true)}
                 >
                   Review removal
                 </Button>
               {/if}
-            {:else}
+            {:else if !single}
               <Button
                 size="sm"
                 icon={Check}
