@@ -5,14 +5,60 @@ description: "Check the executable against its manifest, then test service behav
 
 ## Conformance check
 
-Download `trakkin-provider-conformance-linux-amd64` or `trakkin-provider-conformance-linux-arm64` from the same [Trakkin release](https://github.com/trakkin/trakkin/releases) as your [protocol files](./protocol.mdx). On Linux ARM64, for example, run the following from your provider directory.
+The checker starts your provider and compares the ID and version it reports with [`provider.toml`](/provider-release). It also tests how the provider handles invalid requests and shuts down. You don't need a service account.
+
+Check out [Trakkin](https://github.com/trakkin/trakkin) at the same tag or commit you used for the [protocol files](./protocol.mdx). The checker runs the executable outside Trakkin's sandbox. Only test code you trust.
+
+<Tabs items={["Docker", "Cargo"]}>
+<Tab value="Docker">
+From the root of the Trakkin checkout, build the checker image. Docker handles the Rust build.
 
 ```sh
-chmod +x ./trakkin-provider-conformance-linux-arm64
-./trakkin-provider-conformance-linux-arm64 ./provider provider.toml
+docker build --target provider-checker -t trakkin-provider-checker .
 ```
 
-The checker runs the executable directly, outside Trakkin's sandbox. Only use it with code you trust. It needs no service account. It checks startup and the identity in [`provider.toml`](/provider-release), tries invalid requests and asks the process to shut down. It doesn't sign in or scan your service.
+Switch to the directory containing your Linux executable and `provider.toml`. The executable must match the image's CPU architecture. If yours has a different name, keep the `./` prefix.
+
+```sh
+docker run --rm --network none -v "$PWD:/provider:ro" trakkin-provider-checker ./provider provider.toml
+```
+
+Rebuild your provider and repeat `docker run` after each change. You can reuse the checker image until you change Trakkin versions.
+
+</Tab>
+<Tab value="Cargo">
+From the root of the Trakkin checkout, pass the paths to your executable and manifest after `--`.
+
+```sh
+cargo run --locked --manifest-path crates/Cargo.toml \
+  -p trakkin-provider-sdk --features testing --bin trakkin-provider-conformance -- \
+  ../my-provider/provider ../my-provider/provider.toml
+```
+
+<details>
+<summary>Try the official AniList provider</summary>
+
+Check out [trakkin-providers](https://github.com/trakkin/trakkin-providers) beside `trakkin`. From `trakkin-providers`, build and test AniList.
+
+```sh
+mise run //anilist:build
+mise run //anilist:test
+```
+
+Back in `trakkin`, run the checker against the debug build.
+
+```sh
+cargo run --locked --manifest-path crates/Cargo.toml \
+  -p trakkin-provider-sdk --features testing --bin trakkin-provider-conformance -- \
+  ../trakkin-providers/target/debug/trakkin-provider-anilist \
+  ../trakkin-providers/providers/anilist/provider.toml
+```
+
+</details>
+</Tab>
+</Tabs>
+
+## Troubleshooting
 
 | Where the check stopped        | What to check                                                                                         |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
@@ -21,24 +67,6 @@ The checker runs the executable directly, outside Trakkin's sandbox. Only use it
 | Session handshake              | Reply to the first message before waiting for a credential change.                                    |
 | ListItems                      | Reject invalid page limits before looking up the library.                                             |
 | Process exit after Shutdown    | Return from the session handler on end of stream. Check for other streams still waiting for messages. |
-
-## Build from source
-
-For a working example, check out [trakkin](https://github.com/trakkin/trakkin) and [trakkin-providers](https://github.com/trakkin/trakkin-providers) side by side. Build and test the AniList provider from `trakkin-providers`.
-
-```sh
-mise run //anilist:build
-mise run //anilist:test
-```
-
-From the `trakkin` checkout, pass the executable and its manifest to the checker.
-
-```sh
-mise exec -- cargo run --locked --manifest-path crates/Cargo.toml \
-  -p trakkin-provider-sdk --features testing --bin trakkin-provider-conformance -- \
-  ../trakkin-providers/target/debug/trakkin-provider-anilist \
-  ../trakkin-providers/providers/anilist/provider.toml
-```
 
 ## Service fixtures
 

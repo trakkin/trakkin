@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
-FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS builder
+FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS base
+
+FROM base AS toolchain
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends build-essential ca-certificates curl git && \
@@ -22,7 +24,30 @@ COPY .config/mise.toml .config/mise.lock .config/
 COPY --parents backend/mise.toml crates/mise.toml frontend/mise.toml ./
 
 RUN --mount=type=cache,target=/mise/cache \
-    mise install core:rust core:node aqua:pnpm/pnpm
+    mise install core:rust
+
+FROM toolchain AS checker-builder
+
+COPY crates/ crates/
+
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    mise exec -- cargo build --locked --release --manifest-path crates/Cargo.toml \
+    -p trakkin-provider-sdk --features testing --bin trakkin-provider-conformance
+
+FROM base AS provider-checker
+
+# Some providers load trust roots at startup, even when the check runs offline.
+COPY --from=toolchain /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=checker-builder /app/target/release/trakkin-provider-conformance /usr/local/bin/
+
+WORKDIR /provider
+
+ENTRYPOINT ["trakkin-provider-conformance"]
+
+FROM toolchain AS builder
+
+RUN --mount=type=cache,target=/mise/cache \
+    mise install core:node aqua:pnpm/pnpm
 
 COPY frontend/.npmrc frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml frontend/
 
@@ -42,7 +67,7 @@ RUN --mount=type=cache,target=/root/.cargo/git \
     mise run build && \
     install -D -m 755 target/release/trakkin /rootfs/usr/local/bin/trakkin
 
-FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+FROM base
 
 ARG TRAKKIN_APP_UID=65532
 ARG TRAKKIN_APP_GID=65532

@@ -106,12 +106,6 @@ jobs:
         uses: trakkin/.github/release@0285fd88ad27137a7efcd9b891ffcac1338a5e7b
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-      - name: Build the provider conformance checker
-        if: steps.release.outputs.tag
-        run: |
-          mise install core:rust
-          mise exec -- bash .github/scripts/build-provider-checker.sh "$RUNNER_TEMP/release-assets"
-          "$RUNNER_TEMP/release-assets/trakkin-provider-conformance-linux-amd64" --version
       - name: Assemble the tested images
         id: index
         env:
@@ -131,7 +125,7 @@ jobs:
           for arch in amd64 arm64; do
             container=$(docker create --platform "linux/$arch" "$IMAGE@$(<digests/$arch)")
             trap 'docker rm -v "$container"' EXIT
-            docker cp "$container:/usr/local/bin/trakkin" "$RUNNER_TEMP/release-assets/trakkin-linux-$arch"
+            docker cp "$container:/usr/local/bin/trakkin" "$RUNNER_TEMP/trakkin-linux-$arch"
             docker rm -v "$container"
             trap - EXIT
           done
@@ -158,6 +152,7 @@ jobs:
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             args=()
             if [[ "$TAG" == *-* ]]; then args+=(--prerelease); fi
-            gh release create "$TAG" "$RUNNER_TEMP/release-assets/"* --verify-tag --title "$TAG" --notes-file "$NOTES" --latest="$LATEST" "${args[@]}"
+            gh release create "$TAG" "$RUNNER_TEMP"/trakkin-linux-{amd64,arm64} \
+              --verify-tag --title "$TAG" --notes-file "$NOTES" --latest="$LATEST" "${args[@]}"
           fi
           if [[ "$LATEST" == true ]]; then gh workflow run docs.yaml --ref main; fi
