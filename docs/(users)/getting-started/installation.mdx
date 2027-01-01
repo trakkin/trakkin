@@ -3,16 +3,16 @@ title: "Installation"
 description: "Run Trakkin with Docker, on Unraid or directly on Linux."
 ---
 
-**Docker is the recommended way to run Trakkin.** All four options include the web interface and an embedded PostgreSQL database. Trakkin connects to your services over the network, so you can leave your media folders where they are.
+We recommend Docker. Trakkin includes the web interface and an embedded PostgreSQL database. It connects to your services over the network, so you don't need to mount your media folders.
 
 <Tabs items={["Docker", "Unraid", "Binary", "Source"]}>
 <Tab value="Docker">
-Save this as `compose.yaml`. The `data` volume keeps the database and master key between updates.
+Save this as `compose.yaml`. The image supports AMD64 and ARM64. The `data` volume keeps your database and master key between updates.
 
 ```yaml
 services:
   trakkin:
-    image: ghcr.io/trakkin/trakkin:main
+    image: ghcr.io/trakkin/trakkin:{{appTag}}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8725:8725"
@@ -28,22 +28,43 @@ docker compose up -d
 docker compose logs trakkin
 ```
 
-The image runs on AMD64 and ARM64. `main` tracks development builds. For a stable release, use a [published image tag](../maintenance/updating.mdx#image-tags).
+### Image tags
 
+This guide was built from `{{appTag}}`. The Compose example uses the same tag. To choose another one, change the part after the colon in `image`. Release tags follow semantic versioning with a leading `v`.
+
+| Tag          | What you get on the next pull                            |
+| ------------ | -------------------------------------------------------- |
+| `v0.2.1`     | That exact release.                                      |
+| `v0.2`       | The newest stable patch in the 0.2 series.               |
+| `v0` or `v1` | The newest stable release in the selected major version. |
+| `latest`     | The newest stable release across all major versions.     |
+| `main`       | The latest published build of the main branch.           |
+
+The version numbers are examples. For a prerelease, use its exact tag, such as `v0.2.1-rc.1`. Check [GitHub Releases](https://github.com/trakkin/trakkin/releases) for published versions.
+
+<details>
+<summary>Build from a branch or commit</summary>
+
+We publish images for `main` and tagged releases. To build from Git yourself, replace the `image` line in the service above with a [Git build context](https://docs.docker.com/reference/compose-file/build/). Keep the ports and volumes as they are.
+
+```yaml
+services:
+  trakkin:
+    build: "https://github.com/trakkin/trakkin.git#main"
+```
+
+Replace `main` after the `#` with a branch name or the [full 40-character commit hash](https://docs.docker.com/build/building/context/#url-fragments). Run this again whenever you want to rebuild.
+
+```sh
+docker compose up -d --build trakkin
+```
+
+</details>
 </Tab>
 <Tab value="Unraid">
-In **Docker > Add Container**, name the container `trakkin`. Add these [container settings](https://docs.unraid.net/unraid-os/using-unraid-to/run-docker-containers/managing-and-customizing-containers/).
+The official Trakkin listing for Unraid is coming soon.
 
-| Setting         | Value                                                   |
-| --------------- | ------------------------------------------------------- |
-| Repository      | `ghcr.io/trakkin/trakkin:main`                          |
-| Network type    | Bridge                                                  |
-| TCP port        | Host `8725` to container `8725`                         |
-| Read/write path | Host `/mnt/user/appdata/trakkin` to container `/config` |
-
-The container runs as UID and GID `65532`. Give that user write access to the Trakkin appdata directory. Choose **Apply**, then open the container logs for the setup code.
-
-Use your HTTPS address for setup. The plain HTTP address on your LAN won't accept the code.
+{/* TODO: Link the official Unraid listing and document the setup code once the template is published. */}
 
 </Tab>
 <Tab value="Binary">

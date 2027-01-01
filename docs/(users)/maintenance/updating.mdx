@@ -3,28 +3,13 @@ title: "Server and provider updates"
 description: "Update the server and choose when to install new versions of individual providers."
 ---
 
-## Image tags
-
-| Tag      | Image selected on pull                      |
-| -------- | ------------------------------------------- |
-| `main`   | A development build from the main branch    |
-| `latest` | The newest stable release                   |
-| `v0`     | The newest stable release in the 0.x series |
-| `v1`     | The newest stable release in the 1.x series |
-| `v0.2`   | The newest stable patch in the 0.2 series   |
-| `v0.2.1` | That exact release                          |
-
-The version numbers above are examples. A major tag follows new minor releases, so `v0` can move from `v0.2.1` to `v0.3.0`. Use `v0.2` to stay on the 0.2 series. Prereleases require an exact tag.
-
-Check [published releases](https://github.com/trakkin/trakkin/releases) for available tags and upgrade notes.
-
 ## Server update
 
 Trakkin checks for updates but leaves installation to you. [Make a backup](./backup-and-restore.mdx) and wait for active syncs to finish. If you need to roll back after a database change, restore the backup with its matching key and server version.
 
 ### Docker Compose
 
-Edit the image tag in `compose.yaml` if you pin a particular release.
+Check the [release notes](https://github.com/trakkin/trakkin/releases) and choose an [image tag](../getting-started/installation.mdx#image-tags). If you pinned an exact version, update the tag in `compose.yaml` first.
 
 ```sh
 docker compose pull trakkin
@@ -34,10 +19,6 @@ docker compose logs --tail=50 trakkin
 ```
 
 Check that the container becomes healthy and that your existing libraries appear. If you see first-run setup, check which volume is mounted at `/config` before creating a new administrator.
-
-### Unraid
-
-Update the `trakkin` container in Unraid. If you pinned an exact version, edit the container's **Repository** field to select the new tag. Keep the existing appdata path mounted at `/config`.
 
 ### Standalone server
 

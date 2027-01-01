@@ -1,14 +1,14 @@
 ---
-title: "Title and episode mappings"
+title: "Matching entries across services"
 description: "Check how Trakkin matches entries across libraries and correct a match on your server."
 ---
 
-A mapping identifies the entries or parts of entries that cover the same content. For example, one catalog may list 24 episodes in a single season while another lists two series of 12. A mapping can link episode 13 to episode 1 of the second series.
+A mapping tells Trakkin which entries cover the same content. It can also match part of an entry. For example, two editions of a book may put the same chapters in different volumes.
 
 ## Check a match
 
-1. Open the entry in **Catalog** and select its **Mappings** tab. Compare its identifiers with the destination entry. Check the release year and the order of specials.
-2. Look up the identifiers under **Mappings > Records**. Inspect the source of each result and the episode or chapter range it covers.
+1. Open the entry in **Catalog** and select its **Mappings** tab. Compare the identifiers and release details with the destination entry.
+2. Look up the identifiers under **Mappings > Records**. Check where each result came from and which parts of the entry it covers.
 3. Compare the record with the [official mappings](/mappings). If a correction has already been published, ask an administrator to refresh the source.
 
 ## Local corrections
@@ -16,8 +16,8 @@ A mapping identifies the entries or parts of entries that cover the same content
 Administrators can change the mappings used by everyone on the server. Pause affected automatic policies before editing a match.
 
 1. In **Mappings > Records**, open the shared record and choose **Replace mapping**. If no record exists, choose **New mapping**.
-2. Use **Choose an entry** on each side. Limit the selection to the matching season or range. You can also enter a rule in the [mappings language](/mappings-language) directly or use **Upload file** when creating a mapping.
-3. Save the record and preview the policy again. Check the first and last episodes of the affected range.
+2. Use **Choose an entry** on each side. Select the whole entry or limit the match to a range. You can also write a rule in the [mappings language](/mappings-language) or use **Upload file** when creating a mapping.
+3. Save the record and preview the policy again. Check the first and last items in each range.
 
 To ignore a shared match without replacing it, choose **Exclude mapping**. Use **Restore mapping** to include it again. To undo a local replacement, choose **Revert mapping** where available.
 

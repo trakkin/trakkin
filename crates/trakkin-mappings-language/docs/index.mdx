@@ -1,6 +1,6 @@
 ---
 title: "Reading and writing rules"
-description: "Use the mappings language to match titles, episodes and chapters across services in a .trk file."
+description: "Use the mappings language to match whole entries or parts of them across catalogs in a .trk file."
 ---
 
 A mapping rule tells Trakkin how two entries relate. You can use the same rule in a [local correction](/user-guide/mappings#local-corrections) or a [shared mapping](/mappings/contributing). The guided editor writes these rules for you.
@@ -13,7 +13,7 @@ This rule pairs a movie in one catalog with the same movie in another.
 example.anime-tracker://movie/41 <=> example.tv-tracker://movie/51
 ```
 
-Each side of this statement is a [catalog reference](/identifiers). The `<=>` operator says that the two entries cover the same content. To match only part of an entry, add a [selector](./language.mdx) with an episode or chapter range.
+Each side of this statement is a [catalog reference](/identifiers). The `<=>` operator says that the two entries cover the same content. To match only part of an entry, add a [selector](./language.mdx) with a range, such as chapters 1 through 8.
 
 ## Operators
 

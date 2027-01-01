@@ -1,13 +1,13 @@
 ---
 title: "Overview"
-description: "Trakkin is a self-hosted app that keeps your watch and reading lists in sync across media servers and tracking services."
+description: "Put your media tracking on autopilot. Trakkin keeps progress, ratings and lists in sync across the services you use."
 full: true
 ---
 
 <div className="intro">
-  <h1>Keep your watch and reading lists <span>in sync.</span></h1>
+  <h1>Put your media tracking <span>on autopilot.</span></h1>
 
-Finish an episode on Jellyfin and let Trakkin update AniList. Keep your place in a manga across reading lists. It all runs on your own server.
+Keep your progress, ratings and lists in sync across services. Trakkin runs on your own server, and you choose what each account shares.
 
 [Install Trakkin](./getting-started/installation.mdx) [Your first sync](./getting-started/first-synchronization.mdx)
 
@@ -24,10 +24,10 @@ Finish an episode on Jellyfin and let Trakkin update AniList. Keep your place in
 
 <Cards>
   <Card title="Choose what to sync" icon="SlidersHorizontal" href="./user-guide/synchronization.mdx">
-    Send watched episodes from your server to a tracker. Bring ratings back with a separate policy.
+    Send progress to your trackers and bring ratings back to your library. Keep personal notes private.
   </Card>
-  <Card title="Match different episode orders" icon="Waypoints" href="./user-guide/mappings.mdx">
-    When one catalog splits a season in two, Trakkin can match episode 13 to episode 1 of the second part.
+  <Card title="Keep your place across catalogs" icon="Waypoints" href="./user-guide/mappings.mdx">
+    If one catalog splits a title into two parts, Trakkin can work out how far you are into each one.
   </Card>
   <Card title="Preview changes" icon="ListChecks" href="./user-guide/runs.mdx">
     Compare the old and new values for each title. Approve individual changes or let a policy run automatically.
@@ -39,8 +39,8 @@ Finish an episode on Jellyfin and let Trakkin update AniList. Keep your place in
 
 ## How Trakkin works
 
-Providers connect your accounts to Trakkin. Your server stores a local catalog of tracking data. Your media files stay where they are.
+Providers connect Trakkin to your accounts. One sync policy can read from several libraries and update several others. Here, Trakkin combines progress from three media servers and updates the matching entries on each tracker.
 
-<SyncFlow source="jellyfin" destination="anilist" />
+<SyncFlow sources={["plex", "jellyfin", "emby"]} destinations={["anilist", "myanimelist", "simkl"]} />
 
-In this example, Trakkin [matches the episodes](/mappings), counts the ones you've watched and sends the new progress to AniList. [See all official providers](/providers).
+Each policy runs in one direction. You can also sync between trackers or use a second policy to bring ratings back to a server. [See what each provider supports](/providers).

@@ -13,30 +13,30 @@ A field needs a source that can read it and a destination that can write it. Che
 
 | Field                      | What it controls                                                                  |
 | -------------------------- | --------------------------------------------------------------------------------- |
-| **Progress**               | Completed items or a count of episodes, chapters or volumes.                      |
+| **Progress**               | Which items you've completed or how many you've finished.                         |
 | **Ratings**                | Scores converted to the destination's scale. A narrower scale can lose precision. |
-| **List status**            | The current state of a title, such as watching or completed.                      |
+| **List status**            | Where you are with a title, such as in progress or completed.                     |
 | **List membership**        | Which titles belong to a paired list, such as favorites.                          |
 | **Start and finish dates** | Dates associated with the title.                                                  |
 | **Times completed**        | How many times you've finished the title.                                         |
 | **Notes**                  | Plain text on private entries.                                                    |
-| **History**                | Individual completed plays with their original dates.                             |
+| **History**                | Individual events, such as completed plays, with their original dates.            |
 
 For **List membership**, pair the source list with a destination list. Enable **Mirror this list** only if you want Trakkin to propose removals when the source confirms that an item is off the list.
 
 ## Gaps in progress
 
-When a destination accepts only a number, choose how to convert individual episodes into a count. For example, if you've watched episodes 1, 2 and 4, the policy can report three different values.
+When a destination accepts only a number, choose how to count completed items. Suppose you've finished items 1, 2 and 4, skipping 3.
 
-| Setting                    | Result | Reason                                    |
-| -------------------------- | ------ | ----------------------------------------- |
-| **Stop at the first gap**  | 2      | Episode 3 is the first unwatched episode. |
-| **Use the highest number** | 4      | Episode 4 is the furthest you've reached. |
-| **Count completed items**  | 3      | You've watched three episodes in total.   |
+| Setting                    | Result | Reason                                 |
+| -------------------------- | ------ | -------------------------------------- |
+| **Stop at the first gap**  | 2      | The first gap is at item 3.            |
+| **Use the highest number** | 4      | Item 4 is the furthest you've reached. |
+| **Count completed items**  | 3      | You've finished three items in total.  |
 
 ## Multiple sources
 
-Set a rule for each field. You can combine the episodes watched on two servers and still give one server priority for ratings.
+Set a rule for each field. You can combine progress from two libraries and still give one library priority for ratings.
 
 | Rule                      | Result                                                                                 |
 | ------------------------- | -------------------------------------------------------------------------------------- |

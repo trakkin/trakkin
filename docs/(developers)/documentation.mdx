@@ -30,6 +30,8 @@ mise run dev
 
 The first run compiles the API exporter. Restart the dev task after editing a guide to refresh the copied sources. Run `mise run build` to generate the static site.
 
+The installation example uses the same tag as the app checkout in CI. Local builds and builds before the first release use `main`. To preview a release tag locally, run `DOCS_APP_REF=v0.2.1 mise run build`.
+
 Local previews use the provider files in your checkout. Once providers have release tags, the published site selects the latest stable release available in the registry for each provider. Two provider guides can come from different commits.
 
 ## Screenshots and recordings
