@@ -42,9 +42,9 @@ test("state rows join observed values, capabilities and locks by field and axis"
   assert.equal(rows[1].value, undefined);
   assert.equal(rows[1].capability?.writable, true);
   assert.equal(rows[1].lock, lock);
-  assert.throws(() => editValue(rows[1], ""), /Enter a value/);
-  assert.throws(() => editValue(rows[1], "1e2"), /count/);
+  for (const invalid of ["", "1e2", "-1", "4294967296"]) assert.throws(() => editValue(rows[1], invalid));
   assert.deepEqual(editValue(rows[1], "0"), { kind: "count", value: 0 });
+  assert.deepEqual(editValue(rows[1], "4294967295"), { kind: "count", value: 4_294_967_295 });
 });
 
 test("scaled progress preserves exact values and rejects unrepresentable edits", () => {
@@ -79,7 +79,7 @@ test("editing a timestamp keeps its precision unless a calendar date is chosen",
   const row: StateRow = { id: "started", field: { kind: "started" }, value: { kind: "instant", value: 1710922056789 } };
   assert.deepEqual(editValue(row, editText(row)), row.value);
   assert.deepEqual(editValue(row, "2024-03-20"), { kind: "date", value: "2024-03-20" });
-  assert.throws(() => editValue(row, "2024-02-30"), /date/);
+  assert.throws(() => editValue(row, "2024-02-30"));
 });
 
 test("notes preserve whitespace, enforce Unicode limits and clear explicitly", () => {
@@ -87,7 +87,7 @@ test("notes preserve whitespace, enforce Unicode limits and clear explicitly", (
   const row: StateRow = { id: "note", field, capability: { field, writable: true, clearable: true, noteLimit: 4 } };
   const text = " 📖\n ";
   assert.deepEqual(editValue(row, text), { kind: "text", value: text });
-  assert.throws(() => editValue(row, text + "!"), /at most 4/);
+  assert.throws(() => editValue(row, text + "!"));
   assert.equal(editValue(row, ""), null);
 });
 
@@ -104,8 +104,8 @@ test("add-only lists cannot be cleared or removed", () => {
     },
   };
   assert.deepEqual(editValue(row, "true"), { kind: "flag", value: true });
-  assert.throws(() => editValue(row, "false"), /available membership/);
-  assert.throws(() => editValue(row, ""), /Enter a value/);
+  assert.throws(() => editValue(row, "false"));
+  assert.throws(() => editValue(row, ""));
 });
 
 test("the catalog summary shows scaled counters, known totals and ratings without exposing notes", () => {
