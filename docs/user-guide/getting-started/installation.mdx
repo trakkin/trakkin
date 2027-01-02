@@ -1,0 +1,128 @@
+---
+title: "Installation"
+description: "We recommend Docker. All installation methods include the web interface and an embedded database."
+---
+
+<Tabs items={["Docker", "Unraid", "Binary", "Source"]}>
+<Tab value="Docker">
+Save this as `compose.yaml`. The `data` volume keeps your database and master key between updates. You can leave your media folders unmounted.
+
+```yaml
+services:
+  trakkin:
+    image: ghcr.io/trakkin/trakkin:{{appTag}}
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:8725:8725
+    volumes:
+      - data:/config
+
+volumes:
+  data:
+```
+
+Start Trakkin and look for **Trakkin setup code** in the logs.
+
+```sh
+docker compose up -d
+docker compose logs trakkin
+```
+
+<details id="image-tags">
+<summary>Choose a Docker image tag</summary>
+
+The example uses the same tag as this guide, `{{appTag}}`. The image supports AMD64 and ARM64.
+
+Change the tag after the colon in `image` to choose a different version. Release tags follow semantic versioning with a leading `v`.
+
+| Tag          | What you get on the next pull                            |
+| ------------ | -------------------------------------------------------- |
+| `v0.2.1`     | That exact release.                                      |
+| `v0.2`       | The newest stable patch in the 0.2 series.               |
+| `v0` or `v1` | The newest stable release in the selected major version. |
+| `latest`     | The newest stable release across all major versions.     |
+| `main`       | The latest published build of the main branch.           |
+
+The version numbers are examples. For a prerelease, use its exact tag, such as `v0.2.1-rc.1`. Check [GitHub Releases](https://github.com/trakkin/trakkin/releases) for published versions.
+
+</details>
+
+<details>
+<summary>Build from a branch or commit</summary>
+
+We publish images for `main` and tagged releases. To build from Git yourself, replace the `image` line in the service above with a [Git build context](https://docs.docker.com/reference/compose-file/build/). Keep the ports and volumes as they are.
+
+```yaml
+services:
+  trakkin:
+    build: https://github.com/trakkin/trakkin.git#main
+```
+
+Replace `main` after the `#` with a branch name or the [full 40-character commit hash](https://docs.docker.com/build/building/context/#url-fragments). Run this again whenever you want to rebuild.
+
+```sh
+docker compose up -d --build trakkin
+```
+
+</details>
+</Tab>
+<Tab value="Unraid">
+The official Trakkin listing for Unraid is coming soon. In the meantime, the Docker tab has instructions for Compose.
+
+{/* TODO: Link the official Unraid listing and document the setup code once the template is published. */}
+
+</Tab>
+<Tab value="Binary">
+Open [GitHub Releases](https://github.com/trakkin/trakkin/releases) and expand **Assets** for the version you want. Download the server for your CPU.
+
+| Linux architecture | Server executable     |
+| ------------------ | --------------------- |
+| AMD64              | `trakkin-linux-amd64` |
+| ARM64              | `trakkin-linux-arm64` |
+
+We build the server on Debian 13. Install Git, CA certificates and `util-linux`. To run providers, the host needs a kernel with Landlock enabled, `prlimit` and a version of `setpriv` that supports `--landlock-access`.
+
+Run the server as a regular user in a writable directory. These commands use the x86-64 download.
+
+```sh
+chmod +x trakkin-linux-amd64
+./trakkin-linux-amd64
+```
+
+The server saves its database and master key in `.trakkin` under the working directory. Set [`TRAKKIN_APP_DATA_DIR`](../reference/environment-variables.mdx) to use a fixed path.
+
+</Tab>
+<Tab value="Source">
+Use a Linux host with Git, CA certificates, a C toolchain and [mise](https://mise.jdx.dev/). Running providers also requires `prlimit` and a version of `setpriv` with Landlock support, both from `util-linux`.
+
+```sh
+git clone https://github.com/trakkin/trakkin.git
+cd trakkin
+mise trust
+mise install core:rust core:node aqua:pnpm/pnpm
+mise run //frontend:setup:deps
+mise run build
+./target/release/trakkin
+```
+
+The build downloads PostgreSQL and embeds it alongside the web interface. Run the server as a regular user. By default, data goes into `.trakkin` in the directory where you start it.
+
+</Tab>
+</Tabs>
+
+## Create the first administrator
+
+1. Open [localhost:8725](http://localhost:8725) on the host, or open the server address in your browser.
+2. Enter the most recent **Trakkin setup code** from the server output or container logs.
+3. Create the administrator account with a password or [OpenID Connect](../maintenance/authentication.mdx#openid-connect).
+
+You may also opt-out of an admin account entirely by selecting **Continue without sign-in**. However, that will leave your Trakkin instance exposed without a password, so is generally not recommended without another security layer in front.
+
+<Screenshot name="setup" alt="The administrator setup form after the setup code has been accepted." />
+
+<details>
+<summary>My setup code doesn't work</summary>
+
+The code changes when the server restarts. OpenID Connect setup requires HTTPS or localhost. [Troubleshoot setup](../help/troubleshooting.mdx#setup-code-rejected).
+
+</details>

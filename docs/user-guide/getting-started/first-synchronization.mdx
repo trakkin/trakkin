@@ -1,0 +1,61 @@
+---
+title: "Your first sync"
+description: "Preview one change, approve it and check the result on the other service."
+---
+
+Pick a title with different progress on each service. This example uses _Delicious in Dungeon_ (8 episodes watched on Jellyfin, 5 on AniList).
+
+<Steps>
+<Step>
+## Connect both accounts
+
+1. In **Integrations > Providers**, [install the providers](../using-trakkin/integrations.mdx#install-a-provider) for both services. If you're not an administrator, ask one to install them.
+2. Open **Integrations > Connections > New connection**. Choose a service and [sign in](/providers).
+3. Under **Libraries**, select the library that contains your title and choose **Save and scan**. Repeat for the other account.
+
+Once both scans finish, check the progress in **Catalog** for each library.
+
+</Step>
+
+<Step>
+## Choose what to sync
+
+Open **Synchronization > New policy** and give the policy a name. A policy copies the fields you select in one direction.
+
+- **Read from** the library with the correct progress (**TV Shows** on Jellyfin).
+- **Write to** the library to update (**Anime** on AniList).
+
+<Screenshot
+  name="direction"
+  alt="The policy reads TV Shows on Living room and writes to Anime on AniList. Only Progress is selected."
+/>
+
+Select only **Progress** so ratings stay as they are. Leave **Enable automatic runs** off and **Review changes before applying** on. Choose **Create policy**.
+
+</Step>
+
+<Step>
+## Preview and approve one change
+
+Choose **Preview** and expand your title. Check the destination account and the new value. In this example, AniList will go from 5 to 8.
+
+<Screenshot
+  name="preview"
+  alt="The Delicious in Dungeon preview shows the old and new progress with an Approve button for that change."
+/>
+
+Choose **Approve** on the expanded row. If the preview contains only one change, choose **Approve change** at the bottom instead. Check your progress on the destination service.
+
+<Callout type="warn">**Approve all changes** also applies updates to titles you haven't opened.</Callout>
+
+<details>
+<summary>The preview is empty or the count looks wrong</summary>
+
+Check [Findings](../help/troubleshooting.mdx#empty-preview) and [verify the match](../using-trakkin/mappings.mdx). With **Stop at the first gap**, progress stays at 5 if episode 6 is missing, even if you've watched episode 8. See [gaps in progress](../using-trakkin/synchronization.mdx#gaps-in-progress).
+
+</details>
+
+</Step>
+</Steps>
+
+For future changes, see [Automatic runs](../using-trakkin/synchronization.mdx#automatic-runs).

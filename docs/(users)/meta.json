@@ -1,6 +1,0 @@
-{
-  "title": "User Guide",
-  "icon": "BookOpen",
-  "root": true,
-  "pages": ["index", "getting-started", "user-guide", "maintenance", "reference", "help"]
-}

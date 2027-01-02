@@ -1,0 +1,4 @@
+{
+  "title": "Server Administration",
+  "pages": ["authentication", "updating", "postgresql", "backup-and-restore", "security"]
+}

@@ -1,0 +1,35 @@
+---
+title: "Developer overview"
+full: true
+---
+
+<Cards>
+  <Card title="Use the HTTP API" icon="Terminal" href="/developer-guide/api">
+    Read a user's catalog or manage sync policies on a running server.
+  </Card>
+  <Card title="Add a service" icon="Plug" href="./provider-sdk/index.mdx">
+    Connect a new service with the Rust SDK or implement the provider protocol in another language.
+  </Card>
+  <Card title="Write a mapping rule" icon="Waypoints" href="./mappings-language/index.mdx">
+    Use the mappings language to match entries across catalogs when the numbering differs.
+  </Card>
+  <Card title="Read a mapping repository" icon="Library" href="./mappings-corpus/index.mdx">
+    Load a collection of rules from Git and compare revisions.
+  </Card>
+</Cards>
+
+## Your first API request
+
+Start with [authentication](/developer-guide/api/authentication). Check the current session with `GET /api/v1/auth/session`, then use the session cookie to list connections with `GET /api/v1/connections`.
+
+The [OpenAPI document](/openapi.json) describes the request and response types. If a request fails, look for its `X-Request-ID` in the server's diagnostic logs.
+
+## Provider development
+
+Trakkin handles scheduling and [synchronization](../index.mdx#how-trakkin-works). A provider runs as a separate process and translates between the service's API and the [provider protocol](./provider-sdk/protocol.mdx).
+
+Once you can sign in and scan a library, [test the executable](./provider-sdk/testing.mdx) before [packaging a release](./provider-release/index.mdx).
+
+## Mapping tools
+
+For a single correction, use the [mapping editor](../user-guide/using-trakkin/mappings.mdx#local-corrections). In a Rust application, use [`trakkin-identifiers`](./identifiers/index.mdx) for catalog references and [`trakkin-mappings-language`](./mappings-language/rust.mdx) to parse and evaluate rules.

@@ -1,0 +1,37 @@
+---
+title: "Troubleshooting"
+description: "Diagnose setup errors, missing libraries and unexpected sync results."
+---
+
+## Setup code rejected
+
+Use the latest code in the server logs. With Docker Compose, run `docker compose logs --tail=100 trakkin`. Restarting Trakkin invalidates the previous code. On a LAN address, HTTP allows password setup but sends your credentials without encryption. Use HTTPS for OpenID Connect.
+
+If a previously configured server asks you to create an administrator, check the volume mounted at `/config` before continuing.
+
+## Missing library
+
+Open **Integrations > Connections**, check the account and choose **Discover**. Select the library and choose **Save and scan**. If discovery fails, verify that the Trakkin host can reach the server address and that the account can access the library. Check the [provider guide](/providers) for sign-in requirements.
+
+## Missing progress
+
+Follow one title from the source to the destination. Stop at the first place the expected value is missing.
+
+| Check                                                        | Next step                                                                                                                                |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| The source service shows the wrong value.                    | Verify the user or profile and correct the value on the service.                                                                         |
+| The service is correct but **Catalog** shows an older value. | Scan the source library. If that works, check [how the connection detects changes](../using-trakkin/integrations.mdx#check-for-changes). |
+| **Catalog** is current but there's no run.                   | Check **Read from**, **Progress** and **Enable automatic runs** on the policy. Try **Preview**.                                          |
+| The run is waiting for review.                               | [Inspect the change](../using-trakkin/runs.mdx) and approve it if it's correct.                                                          |
+
+## Empty preview
+
+Check whether the destination already has the proposed value. Open **Synchronization > Findings** and look for an unmatched title, a [gap in progress](../using-trakkin/synchronization.mdx#gaps-in-progress) or a safeguard protecting the destination. For a title missing from the destination list, check whether **Create missing entries** is available.
+
+## Progress applied to the wrong item
+
+Pause automatic runs. Compare the numbering on both services and find the first item where they differ. One catalog might count a special or a bonus chapter that the other skips. [Correct the mapping](../using-trakkin/mappings.mdx) and preview again. If Trakkin already wrote the change, review [undo options](../using-trakkin/runs.mdx#undo-a-run) for that run.
+
+## Timeout during an update
+
+Open the run and choose [Check again](../using-trakkin/runs.mdx#unconfirmed-changes) to read the destination without resending the update. If the result is still unclear, pause automatic runs for the policy and [report the problem](./community.mdx).

@@ -27,14 +27,14 @@
 </p>
 
 <p align="center">
-  <a href="https://trakkin.dev/getting-started/installation/">Installation</a> &middot;
-  <a href="https://trakkin.dev/getting-started/first-synchronization/">Your first sync</a> &middot;
+  <a href="https://trakkin.dev/user-guide/getting-started/installation/">Installation</a> &middot;
+  <a href="https://trakkin.dev/user-guide/getting-started/first-synchronization/">Your first sync</a> &middot;
   <a href="https://trakkin.dev/mappings/">Mappings</a> &middot;
   <a href="https://github.com/trakkin/trakkin/discussions">Discussions</a>
 </p>
 
 Trakkin is a self-hosted app that keeps your media libraries in sync. A single sync policy can send progress from several media servers to all your tracking accounts. You can sync ratings and history in a different direction or leave them out entirely.
 
-You can add support for a new service without changing Trakkin itself. Each provider runs as a separate program, so you can build one with the [Rust SDK](crates/trakkin-provider-sdk/docs/index.mdx) or implement the [gRPC protocol](crates/trakkin-provider-sdk/docs/protocol.mdx) in another language.
+You can add support for a new service without changing Trakkin itself. Each provider runs as a separate program, so you can build one with the [Rust SDK](docs/developer-guide/provider-sdk/index.mdx) or implement the [gRPC protocol](docs/developer-guide/provider-sdk/protocol.mdx) in another language.
 
 Trakkin's open-source mapping databases cover millions of catalog entries. They help Trakkin match individual episodes and chapters across services, even when the numbering differs. You can suggest a missing match or correct an existing one in the [print](https://mappings.trakkin.dev/print) or [video](https://mappings.trakkin.dev/video) database.

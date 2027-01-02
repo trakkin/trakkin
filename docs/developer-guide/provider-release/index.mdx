@@ -1,0 +1,44 @@
+---
+title: "Release metadata and packaging"
+description: "Describe a provider release and publish platform-specific executables under one OCI index."
+---
+
+## Provider manifest
+
+The official publisher reads `provider.toml` from the provider directory. This example describes a single release for two Linux architectures.
+
+```toml
+schema = "trakkin.provider/v1"
+id = "org.example.tracker"
+version = "0.2.0"
+platforms = ["linux/amd64", "linux/arm64"]
+protocol = "1.0"
+```
+
+| Field       | Purpose                                                                           |
+| ----------- | --------------------------------------------------------------------------------- |
+| `schema`    | Selects the metadata format.                                                      |
+| `id`        | Identifies the provider across releases. Keep it stable.                          |
+| `version`   | Identifies this build and must match the running adapter.                         |
+| `platforms` | Lists the operating system and architecture of each executable.                   |
+| `protocol`  | Specifies the compatible [provider protocol](../provider-sdk/index.mdx) versions. |
+
+A fix to sign-in can change the provider version while retaining the same protocol requirement.
+
+## Validation
+
+The publisher converts the manifest to `provider.json`. For a custom publisher, check the JSON against the [metadata schema](/schemas/provider-v1.schema.json).
+
+In Rust, deserialize into `trakkin_provider_release::ProviderMetadata` and call `validate()`. Validation checks for duplicate platforms and oversized tags, among other constraints. Call `tags()` to validate the metadata and obtain the registry tags and media types together.
+
+## OCI layout
+
+Create one manifest per platform containing the executable and `provider.json`. Put those manifests in one OCI index. The example above produces the following tags.
+
+| Target        | Tag                                               |
+| ------------- | ------------------------------------------------- |
+| Release index | `org.example.tracker_v0.2.0`                      |
+| Linux AMD64   | `org.example.tracker_platform_linux-amd64_v0.2.0` |
+| Linux ARM64   | `org.example.tracker_platform_linux-arm64_v0.2.0` |
+
+Use `release_tag` and `platform_tag` to construct individual tags. Both return `None` for invalid inputs, including versions with build metadata such as `+local` or tags longer than 128 characters.

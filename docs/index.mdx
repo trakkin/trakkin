@@ -1,0 +1,32 @@
+---
+title: "Overview"
+description: "Put your media tracking on autopilot."
+full: true
+---
+
+<div className="intro">
+  <h1>Put your media tracking <span>on autopilot.</span></h1>
+
+[Install Trakkin](./user-guide/getting-started/installation.mdx) [Your first sync](./user-guide/getting-started/first-synchronization.mdx)
+
+</div>
+
+<ProviderCards compact />
+
+<Screenshot
+  name="catalog"
+  alt="Elias's TV Shows library in Trakkin, with posters for Delicious in Dungeon, Severance and eight other shows."
+/>
+
+## How Trakkin works
+
+Trakkin matches entries in the source and destination libraries. The sync policy determines which fields to copy.
+
+<SyncFlow sources={["plex", "jellyfin", "emby"]} destinations={["anilist", "myanimelist", "simkl"]} />
+
+<Cards>
+  <Card title="Sync policies" icon="SlidersHorizontal" href="./user-guide/using-trakkin/synchronization.mdx" />
+  <Card title="Mappings" icon="Waypoints" href="./user-guide/using-trakkin/mappings.mdx" />
+  <Card title="Sync runs and approvals" icon="ListChecks" href="./user-guide/using-trakkin/runs.mdx" />
+  <Card title="Catalog and recovery" icon="History" href="./user-guide/using-trakkin/catalog.mdx" />
+</Cards>

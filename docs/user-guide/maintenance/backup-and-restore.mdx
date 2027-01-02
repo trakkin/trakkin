@@ -1,0 +1,82 @@
+---
+title: "Backup and restore"
+description: "Keep the database and its matching master key together. You need both to recover saved credentials."
+---
+
+These commands use [Docker Compose](../getting-started/installation.mdx) with the embedded database. For a database you manage, follow [External PostgreSQL](#external-postgresql).
+
+<details>
+<summary>Running a standalone server?</summary>
+
+Run the [server commands](../reference/cli.mdx) directly, using the same working directory and environment as the server. Look for `master.key` in your data directory.
+
+</details>
+
+## Back up the included database
+
+Run this in your Compose directory. The dump is an **unencrypted** PostgreSQL archive.
+
+```sh
+umask 077
+docker compose exec -T trakkin trakkin dump > trakkin.dump
+```
+
+Keep `-T` so the terminal cannot alter the binary output.
+
+### Save the master key
+
+If Trakkin manages the key, copy it from the data volume.
+
+```sh
+docker compose exec -T trakkin cat /config/master.key > master.key
+```
+
+If you set `TRAKKIN_APP_MASTER_KEY`, save that value instead. Save your Compose file and any externally supplied settings with the backup. After [key rotation](./security.mdx#master-key-rotation), retain the previous key for as long as you keep dumps that depend on it.
+
+## Restore the included database
+
+<Callout type="warn">
+  Restoring replaces every workspace in the target database. Changes already sent to other services remain there. To fix
+  a single update, use [Undo changes](../using-trakkin/runs.mdx#undo-a-run) or [catalog
+  recovery](../using-trakkin/catalog.mdx).
+</Callout>
+
+<details>
+<summary>Test a backup separately</summary>
+
+Use a separate Compose project with an empty volume and the same image version. Avoid starting a second live server with the same accounts.
+
+</details>
+
+Check the Compose project and volume, then stop Trakkin.
+
+```sh
+docker compose stop trakkin
+```
+
+On a fresh volume, copy the saved key before restoring. Skip this step if the correct key is already in place or you supply the key through the environment.
+
+```sh
+docker compose run --rm -T --entrypoint sh trakkin -c 'umask 077; set -C; cat > /config/master.key' < master.key
+```
+
+The copy refuses to overwrite an existing file. If it fails, check the volume and key before continuing. Once the matching key is available, restore the archive.
+
+```sh
+docker compose run --rm -T trakkin restore - < trakkin.dump
+```
+
+Read the restore report. Trakkin removes credentials it can't open, which can include OpenID Connect credentials. If that was unexpected, put the right key in place and repeat the restore from the original dump.
+
+### After a restore
+
+1. Run `docker compose up -d` and sign in again. Old sessions have been cleared.
+2. Refresh **Integrations > Sources**, check provider installations and reconnect accounts as needed. Replace old webhook URLs at the sending services.
+3. Scan your libraries and check uncertain writes against the actual destination. A change made after the dump may already be there.
+4. Preview each policy before turning automatic runs back on. Trakkin leaves them off after a restore.
+
+## External PostgreSQL
+
+Use [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) and [pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html) with your database server. Keep the matching master key just as you would for the included database.
+
+With the app stopped and `TRAKKIN_APP_DATABASE_URL` pointing at the restored database, run `docker compose run --rm -T trakkin restore` **without a file**. This performs the session and credential cleanup. Then follow the [restart checks](#after-a-restore).

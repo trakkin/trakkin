@@ -1,0 +1,6 @@
+{
+  "title": "User Guide",
+  "icon": "BookOpen",
+  "root": true,
+  "pages": ["../index", "getting-started", "using-trakkin", "maintenance", "reference", "help"]
+}

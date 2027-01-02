@@ -1,0 +1,32 @@
+---
+title: "Catalog references"
+description: "Use trakkin-identifiers to preserve a catalog's identity and the exact key it assigned to an entry."
+---
+
+## Native references
+
+A `NativeRef` combines a namespace and an opaque key separated by `://`. The namespace identifies the catalog that issued the key. The same key can refer to unrelated titles in different catalogs.
+
+```rust
+use trakkin_identifiers::NativeRef;
+
+let series: NativeRef = "example.tv-tracker://series/0042".parse()?;
+assert_eq!(series.namespace(), "example.tv-tracker");
+assert_eq!(series.opaque(), "series/0042");
+```
+
+Keep the key exactly as the catalog supplies it. Converting `0042` to an integer would change the reference to `series/42`. A URL parser may also normalize parts of the key.
+
+## Validation rules
+
+| Part           | Requirement                                                                                                                       |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Namespace      | Starts with a lowercase ASCII letter. Subsequent characters can be lowercase ASCII letters, digits, dots, underscores or hyphens. |
+| Key            | Contains at least one character and no control characters.                                                                        |
+| Full reference | At most 4,096 bytes, including the namespace and separator.                                                                       |
+
+## Provider item keys
+
+A provider uses the service's own item key to read or update an entry. That key may be unique only within a library. For matching across services, report a reference in a namespace recognized by the [mapping corpus](../mappings-corpus/index.mdx).
+
+If a catalog identifies a whole series, keep the series reference and express season and episode positions in a [selector](../mappings-language/language.mdx). This lets one reference participate in several mappings.

@@ -1,0 +1,141 @@
+---
+title: "Provider protocol"
+description: "Generate gRPC bindings, start a provider and return its first library page without the Rust SDK."
+---
+
+Trakkin installs one static Linux executable per [target platform](../provider-release/index.mdx). Check that your language can produce a self-contained binary for Linux AMD64 or ARM64 before writing the adapter. The host won't install a runtime or run a setup script.
+
+## Generate bindings
+
+The [protocol directory](https://github.com/trakkin/trakkin/tree/main/crates/trakkin-provider-sdk/proto) contains the Protobuf definitions the Rust SDK uses. Choose the Git tag for the Trakkin release you're targeting. Use `crates/trakkin-provider-sdk/proto` as the import root and preserve the directory structure under it.
+
+Generate server bindings for `trakkin.control.v1.ControlService` and `trakkin.library.v1.LibraryService`. You'll also need the bootstrap messages for startup.
+
+<details>
+<summary>Generate bindings and build a provider in Go</summary>
+
+Install Buf, `protoc-gen-go` and `protoc-gen-go-grpc`. Save this as `buf.gen.yaml` beside `go.mod`. Replace `example.com/provider` with your module path. Buf supplies the Go import paths so you can leave the shared definitions untouched.
+
+```yaml
+version: v2
+managed:
+  enabled: true
+  disable:
+    - path: google/protobuf
+  override:
+    - file_option: go_package_prefix
+      value: example.com/provider
+plugins:
+  - local: protoc-gen-go
+    out: .
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: .
+    opt: paths=source_relative
+```
+
+From your Go module, point Buf at a Trakkin release tag. Replace the example tag with the release you want.
+
+```sh
+buf generate "https://github.com/trakkin/trakkin.git#tag=v0.2.1,subdir=crates/trakkin-provider-sdk/proto"
+```
+
+If you have a local checkout, you can run `buf generate ../trakkin/crates/trakkin-provider-sdk/proto` instead.
+
+Once you've implemented the services, build the provider for your host. Use `GOARCH=amd64` for x86-64.
+
+```sh
+go mod tidy
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o provider .
+```
+
+</details>
+
+## Start the process
+
+<Diagram
+  chart={`sequenceDiagram
+  participant H as Trakkin
+  participant P as Provider
+  H->>P: LaunchRequest (stdin)
+  P->>H: ReadyMessage (stdout)
+  H->>P: Session: HandshakeRequest
+  P->>H: HandshakeResponse
+  H->>P: Health
+  P->>H: Ready`}
+  alt="Trakkin sends the launch request. The provider announces its listening address. Both sides exchange a handshake on Session before Trakkin checks health."
+/>
+
+Read one newline-terminated JSON object from stdin. The example below is expanded for readability. Use camelCase field names on the wire. Each line can be at most 16 KiB, including the newline.
+
+```json
+{
+  "bootstrapVersion": 1,
+  "processInstanceId": "demo",
+  "bindAddress": "127.0.0.1:0",
+  "launchToken": "example-only"
+}
+```
+
+Check the bootstrap version and bind a plaintext gRPC server to the supplied loopback address. Port zero asks the OS to choose a free port. Once the listener is ready, write a single line like this to stdout and flush it.
+
+```json
+{ "bootstrapVersion": 1, "processInstanceId": "demo", "address": "127.0.0.1:41235", "launchToken": "example-only" }
+```
+
+Copy the instance ID and launch token from the request. Keep logs on stderr and leave the token out of them. Check the `x-trakkin-launch-token` metadata on every RPC, including streams. Reject a missing or incorrect token with gRPC `UNAUTHENTICATED`.
+
+## Open the session
+
+The host opens one bidirectional `Session` per process. Its first `HostMessage` contains a `HandshakeRequest`. Check that the instance ID matches the launch request and that the protocol major version matches yours. Reject a mismatch with `FAILED_PRECONDITION`.
+
+Reply immediately with a `ProviderMessage` containing a `HandshakeResponse`. Include your provider ID and version from [`provider.toml`](../provider-release/index.mdx), the same instance ID and your protocol version (currently `1.0.0`). The provider version can differ from the protocol version.
+
+Keep reading the stream while other RPCs run. Even a provider with no sign-in needs to send the handshake. If you wait for the first credential change, Trakkin will still be waiting for your reply.
+
+## Return a library
+
+A useful first test is a read-only provider with a single account and a single movie. You can implement the following calls before connecting to an external API.
+
+| RPC                                                  | What to return                                                                                                                       |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `Health`                                             | `HEALTH_STATUS_READY` once the provider can accept requests, even before sign-in.                                                    |
+| `DescribeConnection` and `ListAuthenticationMethods` | An empty result for each if there's nothing to configure.                                                                            |
+| `ValidateConnection`                                 | Any field problems, or an empty result if the configuration is valid.                                                                |
+| `OpenConnection`                                     | An account with a stable key and a display name.                                                                                     |
+| `DiscoverLibraries`                                  | A library with its own key, the account key, display name, kind and availability.                                                    |
+| `Describe`                                           | A profile with a capability ID such as `movie`. Declare the fields it can read. Leave `maximum_writes` at zero for read-only access. |
+| `ListItems`                                          | An item with a stable key, title, matching capability ID, [catalog reference](../identifiers/index.mdx) and observed state.          |
+
+For responses with an `outcome`, set either `result` or `failure`. An empty success still needs the `result` field. Reject a write to an unopened connection. If a method is unsupported, use a failure with kind `FAILURE_KIND_UNSUPPORTED`, a code, a message and a retry decision.
+
+Accept page limits from 1 through 500. Return `FAILURE_KIND_INVALID_INPUT` for any other limit, even if the library is unknown. For a multi-page scan, return a new cursor with each page. On the last page, set `complete` and omit the cursor. Keep each library response within 4 MiB.
+
+For a real service, implement `GetItems` so Trakkin can recheck a specific item. Add `Lookup` for the external identifiers you support. Only advertise capabilities such as writes or event history once the corresponding calls work.
+
+## Keep a library up to date
+
+Trakkin scans each selected library when it first appears. With automatic scanning on, it schedules another full scan after the interval in `Profile.scan_interval_seconds`. Leave it at zero for the daily default. For a service that needs a scan every twelve hours, return `43200`. The host keeps the timer even when the provider process stops.
+
+For faster updates, set `Profile.follow` to a short description such as `checks for new plays every 45 seconds` and implement `Follow`. Poll the service or subscribe to its events. Set `rescan` on the first signal to cover any gap since the last stream. After that, send affected item keys or events when you can identify them.
+
+Set `Profile.callbacks` when you implement `Callback`. Validate the webhook against the connected account before returning signals. The host forwards the POST body and content type. It applies signals only for a successful response and selected libraries on that connection.
+
+Users can schedule additional full scans independently of automatic scanning. Webhooks work even when both are off.
+
+## Sign in and refresh credentials
+
+If the service needs interactive sign-in, advertise the methods in `ListAuthenticationMethods` and handle `StartAuthentication`, `ContinueAuthentication` and `CancelAuthentication`.
+
+Trakkin stores the secrets. Configuration and authentication requests include a revision alongside the current values. A provider that refreshes a token while scanning needs to save it before another request uses it.
+
+1. Send a `CredentialsUpdate` on the session with a nonzero request ID, the revision you read and the patches to save. Keep one update in flight at a time.
+2. Match the reply by request ID. A `CredentialsAck` confirms the new revision. A `CredentialsStale` means another process saved credentials first. Use the values in that reply and discard your stale update.
+
+The host can also send `CredentialsChanged` while a request is running. Keep the newest revision. A late reply must never replace a newer token.
+
+## Shut down
+
+Trakkin closes its sending side of the session and calls `Shutdown`. Either can reach your handlers first. Return from the session handler on end of stream. Send the `Shutdown` response before stopping the gRPC server, then exit successfully. Waiting for the server to drain inside the shutdown handler can leave it waiting on its own response.
+
+Run the [conformance checker](./testing.mdx) before packaging the provider.

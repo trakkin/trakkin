@@ -1,4 +1,0 @@
-{
-  "title": "Server Administration",
-  "pages": ["../user-guide/authentication", "updating", "postgresql", "backup-and-restore", "security"]
-}

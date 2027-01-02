@@ -3,7 +3,7 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: [docs/**, crates/*/docs/**, frontend/docs.config.ts, frontend/tests/docs/**]
+    paths: [docs/**, frontend/docs.config.ts, frontend/tests/docs/**]
   workflow_dispatch:
 
 permissions: {}

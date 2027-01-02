@@ -1,0 +1,81 @@
+---
+title: "Provider testing"
+description: "Check the executable against its manifest, then test service behavior with a local fixture."
+---
+
+## Conformance check
+
+The checker starts your provider and compares the ID and version it reports with [`provider.toml`](../provider-release/index.mdx). It also tests how the provider handles invalid requests and shuts down. You don't need a service account.
+
+Check out [Trakkin](https://github.com/trakkin/trakkin) at the same tag or commit you used for the [protocol files](./protocol.mdx). The checker runs the executable outside Trakkin's sandbox. Only test code you trust.
+
+<Tabs items={["Docker", "Cargo"]}>
+<Tab value="Docker">
+From the root of the Trakkin checkout, build the checker image. Docker handles the Rust build.
+
+```sh
+docker build --target provider-checker -t trakkin-provider-checker .
+```
+
+Switch to the directory containing your Linux executable and `provider.toml`. The executable must match the image's CPU architecture. If yours has a different name, keep the `./` prefix.
+
+```sh
+docker run --rm --network none -v "$PWD:/provider:ro" trakkin-provider-checker ./provider provider.toml
+```
+
+Rebuild your provider and repeat `docker run` after each change. You can reuse the checker image until you change Trakkin versions.
+
+</Tab>
+<Tab value="Cargo">
+From the root of the Trakkin checkout, pass the paths to your executable and manifest after `--`.
+
+```sh
+cargo run --locked --manifest-path crates/Cargo.toml \
+  -p trakkin-provider-sdk --features testing --bin trakkin-provider-conformance -- \
+  ../my-provider/provider ../my-provider/provider.toml
+```
+
+<details>
+<summary>Try the official AniList provider</summary>
+
+Check out [trakkin-providers](https://github.com/trakkin/trakkin-providers) beside `trakkin`. From `trakkin-providers`, build and test AniList.
+
+```sh
+mise run //anilist:build
+mise run //anilist:test
+```
+
+Back in `trakkin`, run the checker against the debug build.
+
+```sh
+cargo run --locked --manifest-path crates/Cargo.toml \
+  -p trakkin-provider-sdk --features testing --bin trakkin-provider-conformance -- \
+  ../trakkin-providers/target/debug/trakkin-provider-anilist \
+  ../trakkin-providers/providers/anilist/provider.toml
+```
+
+</details>
+</Tab>
+</Tabs>
+
+## Troubleshooting
+
+| Where the check stopped        | What to check                                                                                         |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Ready message                  | Write one line of JSON to stdout and flush it. Send logs to stderr.                                   |
+| Session without a launch token | Apply the token check to streaming RPCs as well as ordinary calls.                                    |
+| Session handshake              | Reply to the first message before waiting for a credential change.                                    |
+| ListItems                      | Reject invalid page limits before looking up the library.                                             |
+| Process exit after Shutdown    | Return from the session handler on end of stream. Check for other streams still waiting for messages. |
+
+## Service fixtures
+
+Use a local server to reproduce responses from the upstream API. The [AniList tests](https://github.com/trakkin/trakkin-providers/tree/main/providers/anilist/tests) show how to exercise the adapter without personal credentials.
+
+| Scenario                                                            | Expected behavior                                                               |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Two scan pages contain different IDs with the same display title.   | Both entries appear with distinct keys.                                         |
+| A user updates only progress.                                       | The request preserves the existing rating and notes.                            |
+| A service saves a play and closes the connection before responding. | The adapter reports uncertainty so Trakkin can verify the play before retrying. |
+
+Remove tokens from fixture URLs and headers as well as response bodies.

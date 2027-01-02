@@ -1,0 +1,20 @@
+---
+title: "Rust API"
+description: "Parse, format and evaluate mapping documents with trakkin-mappings-language."
+---
+
+The Rust API separates syntax from meaning. `parse` returns a document with source spans. `evaluate` resolves a record into the positions and relationships it describes. Share one evaluation budget across the document to bound the total work.
+
+```rust
+use trakkin_mappings_language::{Diagnostic, EvaluationBudget, Meaning, evaluate, parse};
+
+fn meanings(source: &str) -> Result<Vec<Meaning>, Diagnostic> {
+    let document = parse(source)?;
+    let mut budget = EvaluationBudget::default();
+    document.records().iter().map(|record| evaluate(record, &mut budget)).collect()
+}
+```
+
+Use `Document::format` to write a formatted document. Use `Record::assertion_id` to identify the canonical statement and `Record::revision` to detect edits to the record, including its comments.
+
+For collections shared through Git, the [corpus crate](../mappings-corpus/index.mdx) handles the manifest and file layout.

@@ -1,0 +1,40 @@
+---
+title: "Contributing to the docs"
+description: "Edit the guide in its source repository and preview the assembled site locally."
+---
+
+## Source directories
+
+The [documentation site](https://github.com/trakkin/trakkin-docs) assembles MDX pages from sibling checkouts. Edit the source files in the repository that owns the feature.
+
+| Guide                     | Source                                        | URL                     |
+| ------------------------- | --------------------------------------------- | ----------------------- |
+| User and developer guides | `trakkin/docs`                                | `/`                     |
+| Provider overview         | `trakkin-providers/docs`                      | `/providers`            |
+| Individual provider       | `trakkin-providers/providers/<provider>/docs` | `/providers/<provider>` |
+| Official mappings         | `trakkin-mappings/docs`                       | `/mappings`             |
+
+Paths inside each source directory match the URL. For example, `trakkin/docs/user-guide/help/community.mdx` becomes `/user-guide/help/community`. An `index.mdx` file uses its directory's URL. Each `meta.json` file sets the sidebar order.
+
+The API reference comes from the app's OpenAPI exporter. Update the operation or schema in the backend to change the reference.
+
+## Local preview
+
+Clone [trakkin](https://github.com/trakkin/trakkin) and [trakkin-docs](https://github.com/trakkin/trakkin-docs) into the same parent directory. Include [trakkin-providers](https://github.com/trakkin/trakkin-providers) and [trakkin-mappings](https://github.com/trakkin/trakkin-mappings) for their guides.
+
+```sh
+cd trakkin-docs
+mise install
+mise run setup
+mise run dev
+```
+
+The first run compiles the API exporter. Restart the dev task after editing a guide to refresh the copied sources. Run `mise run build` to generate the static site.
+
+The installation example uses the same tag as the app checkout in CI. Local builds and builds before the first release use `main`. To preview a release tag locally, run `DOCS_APP_REF=v0.2.1 mise run build`.
+
+Local previews use the provider files in your checkout. Once providers have release tags, the published site selects the latest stable release available in the registry for each provider. Two provider guides can come from different commits.
+
+## Screenshots and recordings
+
+The app and mapping site keep capture scenarios in `frontend/tests/docs`. After setting up the relevant frontend, run `mise run docs:capture` from that repository's root. Restart the docs task to include the new assets. If the UI changes, update the scenario that produces the capture.
